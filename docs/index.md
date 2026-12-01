@@ -53,6 +53,11 @@ how long to wait.
 - **Tests without sleeping.** See
   [Testing your app](learn/rate-limiting/testing.md).
 
+## Coming from slowapi
+
+[Migrating from slowapi](migrating/slowapi.md) says what each thing you wrote
+becomes, and what behaves differently.
+
 ## What is planned
 
 - **Caching** for functions and HTTP responses, organised by namespace so

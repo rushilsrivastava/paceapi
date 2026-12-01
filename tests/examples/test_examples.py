@@ -55,6 +55,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "anonymous_or_user",
         "every_response",
         "fastapi_users",
+        "from_slowapi",
         "logging_observer",
         "login_attempts",
         "openapi_429",
@@ -222,6 +223,41 @@ def test_fastapi_users_counts_a_caller_who_is_not_signed_in_by_address() -> None
         assert codes(client, "/articles", 4) == [200, 200, 200, 429]
         # Signing in is a way out of the crowd at that address, into an allowance of one's own.
         assert codes(client, "/articles", 4, ada) == [200, 200, 200, 429]
+
+
+def test_from_slowapi_gives_every_route_of_the_router_a_default_of_its_own() -> None:
+    app, _ = build("from_slowapi")
+    with TestClient(app) as client:
+        assert codes(client, "/items", 101) == [*[200] * 100, 429]
+        # Each route has the default to itself: the one above is used up, this one is not.
+        assert client.get("/reports/daily").status_code == 200
+
+
+def test_from_slowapi_limits_one_route_more_tightly_and_answers_as_paceapi_does() -> None:
+    app, _ = build("from_slowapi")
+    with TestClient(app) as client:
+        assert codes(client, "/search", 5) == [200] * 5
+        over = client.get("/search")
+    assert over.status_code == 429
+    assert over.json() == {"detail": "Rate limit exceeded. Try again in 60 seconds."}
+    assert over.headers["retry-after"] == "60"
+    assert (over.headers["x-ratelimit-limit"], over.headers["x-ratelimit-remaining"]) == ("5", "0")
+
+
+def test_from_slowapi_shares_one_allowance_between_two_routes() -> None:
+    app, _ = build("from_slowapi")
+    with TestClient(app) as client:
+        assert codes(client, "/reports/daily", 6) == [200] * 6
+        assert codes(client, "/reports/weekly", 5) == [200, 200, 200, 200, 429]
+        assert client.get("/reports/daily").status_code == 429
+
+
+def test_from_slowapi_leaves_a_route_off_the_router_without_any_limit() -> None:
+    app, _ = build("from_slowapi")
+    with TestClient(app) as client:
+        replies = [client.get("/health") for _ in range(150)]
+    assert {reply.status_code for reply in replies} == {200}
+    assert "x-ratelimit-limit" not in replies[0].headers
 
 
 def test_the_logging_observer_logs_requests_turned_away_and_not_who_sent_them(
