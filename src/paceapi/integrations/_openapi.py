@@ -25,9 +25,9 @@ _OTHER: Final = "Where the caller stands against the rate limit."
 def too_many(limiters: Sequence[Limiter]) -> dict[str, object]:
     """Describe the 429 that limits counted by some limiters answer with.
 
-    A header style is asked for the headers of one denial, and the response
-    is described by the names it gives. A style that sends different names
-    for different decisions is described by those of a denial.
+    A header style is asked for the headers of one made-up denial, and the
+    response is described by the names it gives. A style that sends
+    different names for different decisions is described by those.
 
     Args:
         limiters: The limiters whose header styles to describe.
@@ -37,9 +37,7 @@ def too_many(limiters: Sequence[Limiter]) -> dict[str, object]:
     """
     headers = {"Retry-After": _header("Whole seconds to wait before trying again.", "1")}
     for limiter in limiters:
-        style = limiter.headers
-        sent: Mapping[str, str] = {} if style is None else style.headers(_DENIED)
-        for name, value in sent.items():
+        for name, value in _sample(limiter).items():
             headers.setdefault(name, _header(_KNOWN.get(name, _OTHER), value))
     return {
         "description": "Too many requests",
@@ -57,6 +55,22 @@ def too_many(limiters: Sequence[Limiter]) -> dict[str, object]:
     }
 
 
-def _header(description: str, sample: str) -> dict[str, object]:
-    kind = "integer" if sample.isdecimal() else "string"
+def _sample(limiter: Limiter) -> Mapping[str, object]:
+    """The headers a limiter's style sends for a request that was turned away."""
+    style = limiter.headers
+    if style is None:
+        return {}
+    try:
+        return style.headers(_DENIED)
+    except Exception as error:
+        error.add_note(
+            f"too_many_requests() asked {type(style).__name__} for the headers of a sample "
+            f"request turned away at a rate of {_DENIED.rate}, to learn their names."
+        )
+        raise
+
+
+def _header(description: str, sample: object) -> dict[str, object]:
+    # Typed loosely: a style may hand back a number where its type says text.
+    kind = "integer" if str(sample).isdecimal() else "string"
     return {"description": description, "schema": {"type": kind}}

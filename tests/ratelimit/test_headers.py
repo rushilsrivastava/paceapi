@@ -79,22 +79,53 @@ def test_for_a_request_turned_away_the_ietf_window_is_the_wait() -> None:
 
 
 def test_the_ietf_wait_is_never_reported_as_zero_either() -> None:
-    soon = Decision(
-        allowed=False, rate=Rate(1, SECOND), remaining=0, reset_after=0.2, retry_after=0.2
-    )
-    assert IETF_RATE_LIMIT.headers(soon)["RateLimit"] == '"1/1s";a=0;w=1'
+    for wait in (0.2, 0.0):
+        soon = Decision(
+            allowed=False, rate=Rate(1, SECOND), remaining=0, reset_after=0.2, retry_after=wait
+        )
+        assert IETF_RATE_LIMIT.headers(soon) == {
+            "RateLimit-Policy": '"1/1s";q=1;w=1',
+            "RateLimit": '"1/1s";a=0;w=1',
+        }
 
 
-def test_a_full_allowance_has_a_window_of_zero() -> None:
+def test_a_full_allowance_is_described_without_a_window() -> None:
+    # Nothing has been counted, so there is nothing to wait for. A window of zero seconds
+    # would say that nothing can be used in no time at all.
     fresh = Decision(
         allowed=True, rate=Rate(5, SECOND), remaining=5, reset_after=0.0, retry_after=0.0
     )
-    assert IETF_RATE_LIMIT.headers(fresh)["RateLimit"] == '"5/1s";a=5;w=0'
+    assert IETF_RATE_LIMIT.headers(fresh)["RateLimit"] == '"5/1s";a=5'
+
+
+def test_numbers_too_long_for_a_structured_field_are_brought_down_to_the_longest() -> None:
+    # A structured field's Integer has fifteen digits at most, and a strict parser refuses more.
+    vast = Decision(
+        allowed=True,
+        rate=Rate(10**18, 1e18),
+        remaining=10**18 - 1,
+        reset_after=1e17,
+        retry_after=0.0,
+    )
+    longest = "9" * 15
+    assert IETF_RATE_LIMIT.headers(vast) == {
+        "RateLimit-Policy": f'"{vast.rate}";q={longest};w={longest}',
+        "RateLimit": f'"{vast.rate}";a={longest};w={longest}',
+    }
+
+
+def test_a_period_that_is_whole_but_for_rounding_keeps_its_window() -> None:
+    # "100/1.1 hours" is 3960.0000000000005 seconds once it has been multiplied out.
+    rate = Rate.parse("100/1.1 hours")
+    odd = Decision(allowed=True, rate=rate, remaining=99, reset_after=10.0, retry_after=0.0)
+    assert rate.period != 3960
+    assert IETF_RATE_LIMIT.headers(odd)["RateLimit-Policy"] == f'"{rate}";q=100;w=3960'
 
 
 def test_a_period_that_is_not_whole_seconds_is_left_out_of_the_policy() -> None:
-    # The draft counts a policy's window in whole seconds, of at least one.
-    for period, name in ((0.5, "10/0.5s"), (1.5, "10/1.5s")):
+    # The draft counts a policy's window in whole seconds, of at least one. The last of
+    # these is as good as no time at all, which is not a window of zero seconds either.
+    for period, name in ((0.5, "10/0.5s"), (1.5, "10/1.5s"), (1e-7, "10/1e-07s")):
         quick = Decision(
             allowed=True, rate=Rate(10, period), remaining=9, reset_after=0.05, retry_after=0.0
         )

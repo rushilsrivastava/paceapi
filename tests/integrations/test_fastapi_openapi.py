@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from paceapi import Decision, FixedWindow, Limiter
 from paceapi.integrations.fastapi import too_many_requests
 from paceapi.integrations.starlette import PaceMiddleware
-from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
+from paceapi.ratelimit.headers import IETF_RATE_LIMIT, X_RATE_LIMIT, HeaderStyle
 from paceapi.testing import FrozenClock
 
 X_HEADERS = {"X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"}
@@ -149,6 +149,73 @@ def test_a_header_style_of_ones_own_is_documented_by_the_names_it_sends() -> Non
         "schema": {"type": "integer"},
     }
     assert headers["X-Plan"]["schema"] == {"type": "string"}
+
+
+def test_every_header_paceapi_sends_itself_is_described_in_its_own_words() -> None:
+    def described(style: HeaderStyle) -> dict[str, object]:
+        documented = too_many_requests(new_limiter(headers=style))
+        headers = cast("dict[str, dict[str, object]]", documented[429]["headers"])
+        return {name: header["description"] for name, header in headers.items()}
+
+    assert described(X_RATE_LIMIT) == {
+        "Retry-After": "Whole seconds to wait before trying again.",
+        "X-RateLimit-Limit": "How many requests the rate allows in one period.",
+        "X-RateLimit-Remaining": "How many requests are left right now.",
+        "X-RateLimit-Reset": "Whole seconds until the full allowance is back.",
+    }
+    assert described(IETF_RATE_LIMIT) == {
+        "Retry-After": "Whole seconds to wait before trying again.",
+        "RateLimit-Policy": "The rate that applies: its quota, and its window in seconds.",
+        "RateLimit": "How much of the quota is available, and for how many seconds.",
+    }
+
+
+class ByOutcome:
+    """A style that sends one header to a caller let in, and another to one turned away."""
+
+    def headers(self, decision: Decision) -> Mapping[str, str]:
+        return {"X-Welcome": "yes"} if decision.allowed else {"X-Come-Back": "later"}
+
+
+def test_a_style_is_asked_about_a_request_that_was_turned_away() -> None:
+    documented = too_many_requests(new_limiter(headers=ByOutcome()))
+    assert set(cast("dict[str, object]", documented[429]["headers"])) == {
+        "Retry-After",
+        "X-Come-Back",
+    }
+
+
+class Insistent:
+    """A style that sends a Retry-After of its own, and a number where text belongs."""
+
+    def headers(self, decision: Decision) -> Mapping[str, str]:
+        return {"Retry-After": "soon", "X-Left": cast("str", decision.remaining)}
+
+
+def test_a_style_cannot_change_how_retry_after_is_described() -> None:
+    documented = too_many_requests(new_limiter(headers=Insistent()))
+    headers = cast("dict[str, dict[str, object]]", documented[429]["headers"])
+    assert headers["Retry-After"] == {
+        "description": "Whole seconds to wait before trying again.",
+        "schema": {"type": "integer"},
+    }
+    # A value that is not text, which a style's type forbids, is still described.
+    assert headers["X-Left"]["schema"] == {"type": "integer"}
+
+
+class ByRate:
+    """A style that only knows the rates its app uses."""
+
+    def headers(self, decision: Decision) -> Mapping[str, str]:
+        return {"X-Plan": {"100/60s": "free"}[str(decision.rate)]}
+
+
+def test_a_style_that_cannot_describe_the_sample_request_is_told_what_it_was_asked() -> None:
+    with pytest.raises(KeyError) as caught:
+        too_many_requests(new_limiter(headers=ByRate()))
+    note = " ".join(getattr(caught.value, "__notes__", []))
+    assert "asked ByRate for the headers of a sample request" in note
+    assert "1/60s" in note
 
 
 def test_several_limiters_document_the_headers_of_them_all() -> None:

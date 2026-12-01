@@ -48,7 +48,8 @@ and pass an instance of it as `headers`. See
 ## The IETF headers
 
 An IETF draft is working towards standard rate limit headers. paceapi can send
-them in place of `X-RateLimit-*`:
+them in place of `X-RateLimit-*`, with `IETF_RATE_LIMIT` from
+`paceapi.ratelimit.headers`:
 
 ```python
 --8<-- "examples/openapi_429.py:ietf"
@@ -57,11 +58,23 @@ them in place of `X-RateLimit-*`:
 | Header | What it says |
 |---|---|
 | `RateLimit-Policy: "100/60s";q=100;w=60` | The rate: a quota of 100 in a window of 60 seconds. The name in quotes is the rate itself |
-| `RateLimit: "100/60s";a=42;w=18` | 42 are available, and no more than those can be used in the next 18 seconds |
+| `RateLimit: "100/60s";a=42;w=18` | 42 are available, and the whole allowance is back in 18 seconds |
 
-On a 429 the seconds in `RateLimit` are the wait, the same number `Retry-After`
-carries. A rate whose period is not a whole number of seconds is described
-without its window, because the draft counts in whole seconds.
+The seconds in `RateLimit` depend on what happened to the request:
+
+- On a 429 they are the wait, the same number `Retry-After` carries.
+- On any other response they are the seconds until the whole allowance is
+  back, the number `X-RateLimit-Reset` carries. With the sliding window that
+  can be up to two periods.
+- While nothing is counted against the caller they are left out.
+
+Under a sliding window or a token bucket, part of the allowance comes back
+sooner than all of it. A client that waits those seconds out is never turned
+away, and sends less than the limit allows.
+
+A rate whose period is not a whole number of seconds is described without its
+window, because the draft counts in whole seconds. See
+[`IETFRateLimitHeaders`][paceapi.ratelimit.headers.IETFRateLimitHeaders].
 
 !!! warning "Experimental"
 
@@ -112,10 +125,17 @@ wherever FastAPI takes `responses`:
 - On one route, beside its `dependencies`.
 - On the app, as `FastAPI(responses=too_many_requests(limiter))`, for every
   route. That is how to document a limit in `PaceMiddleware`, which no route
-  knows of.
+  knows of. An app mounted inside this one documents itself.
+
+A `responses` nearer the route replaces the 429 of one further out, and is not
+merged with it. Where limits from two limiters apply to a route, pass both:
+`too_many_requests(app_limiter, route_limiter)`.
 
 To document other responses on the same route, merge them where you pass them:
 `responses={**too_many_requests(limiter), 404: {"description": "No such report"}}`.
+A merge kept in a variable of its own needs a type before mypy accepts it.
 
 It describes the response paceapi sends. If a handler of yours answers
-`RateLimitExceeded` in its own way, describe that response yourself.
+`RateLimitExceeded` in its own way, describe that response yourself, under the
+number `429`, and it replaces this one. Under the text `"429"`, FastAPI blends
+the two.

@@ -137,7 +137,8 @@ def too_many_requests(*limiters: Limiter) -> dict[int | str, dict[str, object]]:
     Args:
         *limiters: The limiters whose limits can turn a request away. The
             response is described with the headers their header styles
-            send, as well as `Retry-After`.
+            send, as well as `Retry-After`. Each style is asked about a
+            made-up request, turned away at a rate of `1/minute`.
 
     Returns:
         A mapping with the one key 429, to pass as `responses` or to merge
