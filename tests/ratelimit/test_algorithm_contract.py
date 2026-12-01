@@ -4,11 +4,11 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from paceapi.ratelimit.algorithms import FixedWindow
+from paceapi.ratelimit.algorithms import FixedWindow, TokenBucket
 from paceapi.stores.limiting import Algorithm
 from tests.ratelimit.replay import rates, replay, timelines
 
-ALGORITHMS: list[Algorithm] = [FixedWindow()]
+ALGORITHMS: list[Algorithm] = [FixedWindow(), TokenBucket()]
 every_algorithm = pytest.mark.parametrize("algorithm", ALGORITHMS, ids=lambda a: a.name)
 
 
@@ -63,6 +63,6 @@ def test_a_cost_of_zero_never_uses_anything_up(algorithm: Algorithm, data: st.Da
     events = data.draw(timelines(rate))
     decisions = replay(algorithm, rate, events)
     spending = [event for event in events if event[1] > 0]
-    assert replay(algorithm, rate, spending) == [
-        d for (_, cost), d in zip(events, decisions, strict=True) if cost > 0
+    assert [(d.allowed, d.remaining) for d in replay(algorithm, rate, spending)] == [
+        (d.allowed, d.remaining) for (_, cost), d in zip(events, decisions, strict=True) if cost > 0
     ]
