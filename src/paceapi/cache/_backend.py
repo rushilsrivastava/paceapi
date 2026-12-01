@@ -1,10 +1,13 @@
 """What every handle of one cache shares: its store, its clock and its prefix."""
 
-from typing import final
+from typing import Final, final
 
 from paceapi.cache._names import Place
 from paceapi.clock import Clock
 from paceapi.stores.caching import CacheStore
+
+_BATCH: Final = 500
+"""How many values a purge asks the store to remove at a time."""
 
 
 @final
@@ -46,6 +49,23 @@ class Backend:
     async def remove(self, where: Place) -> None:
         """Remove one value."""
         await self._store.remove(where.key)
+
+    async def replace(self, token: str) -> None:
+        """Give a token a new value, which makes everything written under it stale."""
+        await self._store.replace(token)
+
+    async def sweep(self, prefix: str) -> int:
+        """Remove every value whose key starts with a prefix, a batch at a time.
+
+        Returns:
+            How many were removed.
+        """
+        total = 0
+        while True:
+            removed = await self._store.sweep(prefix, limit=_BATCH)
+            total += removed
+            if removed < _BATCH:
+                return total
 
     def _now(self) -> float | None:
         return None if self._clock is None else self._clock.now()

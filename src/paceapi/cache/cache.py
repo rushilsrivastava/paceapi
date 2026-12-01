@@ -5,7 +5,15 @@ from typing import final
 
 from paceapi.cache._backend import Backend
 from paceapi.cache._checks import an_instance, entity_text, named
-from paceapi.cache._names import Place, place
+from paceapi.cache._names import (
+    Place,
+    cache_token,
+    entity_token,
+    keys_under,
+    namespace_token,
+    place,
+    resource_token,
+)
 from paceapi.cache._values import decode, encode, lifetime
 from paceapi.clock import Clock
 from paceapi.stores._names import part
@@ -79,6 +87,27 @@ class Cache:
         """
         keep = self._ttl if ttl is None else lifetime(ttl)
         return Namespace(self._backend, named("namespace", name), None, ttl=keep)
+
+    async def invalidate(self) -> None:
+        """Make everything in this cache stale, in one step.
+
+        Nothing is removed from the store. What was cached can no longer be
+        read, and is replaced as values are set again or runs out its time.
+        """
+        await self._backend.replace(cache_token(self._backend.prefix))
+
+    async def purge(self) -> int:
+        """Invalidate everything in this cache, and remove it from the store.
+
+        The removing is housekeeping, for when the room is wanted back:
+        after `invalidate()` alone nothing stale can be read. It works
+        through the store a batch at a time.
+
+        Returns:
+            How many values were removed.
+        """
+        await self.invalidate()
+        return await self._backend.sweep(keys_under(self._backend.prefix))
 
 
 @final
@@ -183,6 +212,45 @@ class Namespace:
         # an invalidation in the meantime leaves it stale from the start.
         await self._backend.write(where, made, seen=seen, ttl=keep)
         return decode(made)
+
+    async def invalidate(self, resource: str | None = None) -> None:
+        """Make what is cached here stale, in one step.
+
+        On a namespace that is everything in it, for every entity and for
+        none. On a handle with a scope it is everything of that entity.
+        With a resource it is that one resource. Nothing is removed from
+        the store: what was cached can no longer be read.
+
+        Args:
+            resource: One resource to invalidate, or `None` for everything
+                this handle covers.
+
+        Raises:
+            TypeError: If the resource is not text.
+            ValueError: If the resource is empty.
+        """
+        prefix = self._backend.prefix
+        if resource is not None:
+            name = named("resource", resource)
+            token = resource_token(prefix, self._name, self._entity, name)
+        elif self._entity is not None:
+            token = entity_token(prefix, self._name, self._entity)
+        else:
+            token = namespace_token(prefix, self._name)
+        await self._backend.replace(token)
+
+    async def purge(self) -> int:
+        """Invalidate everything this handle covers, and remove it from the store.
+
+        The removing is housekeeping, for when the room is wanted back:
+        after `invalidate()` alone nothing stale can be read.
+
+        Returns:
+            How many values were removed.
+        """
+        await self.invalidate()
+        under = keys_under(self._backend.prefix, self._name, self._entity)
+        return await self._backend.sweep(under)
 
     async def _look(self, where: Place) -> tuple[bool, object, tuple[str, ...]]:
         """Whether a value is cached, the value, and the tokens as they are now."""

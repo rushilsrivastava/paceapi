@@ -70,6 +70,19 @@ def place(prefix: str, namespace: str, entity: str | None, resource: str) -> Pla
     return Place(namespace, entity, resource, key, tuple(tokens))
 
 
+def keys_under(prefix: str, namespace: str | None = None, entity: str | None = None) -> str:
+    """What the key of every value in a cache, a namespace or an entity starts with.
+
+    Each ends in a ":", which closes the last part, so the namespace `user`
+    never answers for `users`.
+    """
+    if namespace is None:
+        return f"{prefix}:c:"
+    if entity is None:
+        return f"{prefix}:c:{part(namespace)}:"
+    return f"{prefix}:c:{part(namespace)}:{_slot(entity)}:"
+
+
 def _slot(entity: str | None) -> str:
     # An escaped part never holds "=", so no entity can be taken for the
     # place of values that have none.

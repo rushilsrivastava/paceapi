@@ -210,6 +210,11 @@ async def test_a_cache_has_the_documented_types() -> None:
         return 3
 
     assert_type(await users.get_or_set("count", make, ttl=10), object)
+    assert_type(await users.invalidate("count"), None)
+    assert_type(await users.scope(42).invalidate(), None)
+    assert_type(await users.purge(), int)
+    assert_type(await cache.invalidate(), None)
+    assert_type(await cache.purge(), int)
 
 
 def test_third_party_parts_satisfy_the_protocols() -> None:
