@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Literal, assert_type
 
 import pytest
+import redis.asyncio
 from starlette.requests import HTTPConnection
 
 import paceapi
@@ -36,6 +37,7 @@ from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle, XRateLimitHeade
 from paceapi.ratelimit.limiter import RateLimitDependency
 from paceapi.rates import as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, LimiterStore, State, evaluate
+from paceapi.stores.redis import RedisStore
 from paceapi.testing import FrozenClock
 
 
@@ -150,6 +152,20 @@ def test_third_party_parts_satisfy_the_protocols() -> None:
     assert isinstance(_as_observer(Counter()), Counter)
 
 
+def test_the_redis_store_has_the_documented_types() -> None:
+    client = redis.asyncio.from_url("redis://localhost:1")  # never connected to
+    store = RedisStore(client)
+    assert_type(store, RedisStore)
+    assert _as_store(store) is store
+    assert_type(Limiter(store).enabled, bool)
+
+
+async def a_redis_store_call_returns_decisions(store: RedisStore) -> None:
+    bucket = Bucket("k", SlidingWindow(), Rate(5, MINUTE))
+    assert_type(await store.apply([bucket], cost=1, force=False), list[Decision])
+    assert_type(await store.apply([bucket], cost=1, force=False, now=0.0), list[Decision])
+
+
 async def limiter_and_store_calls_return_decisions(limiter: Limiter, store: MemoryStore) -> None:
     assert_type(await limiter.hit("k", "1/second", Rate(5, MINUTE)), Decision)
     bucket = Bucket("k", SlidingWindow(), Rate(5, MINUTE))
@@ -256,6 +272,7 @@ if TYPE_CHECKING:
     # Calls the type checkers must reject. Each ignore is itself checked, so if
     # one of these calls ever becomes valid, type-checking fails here.
     Rate("5", MINUTE)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    RedisStore("redis://localhost:6379")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter(on_store_error="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter(headers="none")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit(5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

@@ -98,5 +98,5 @@ consequences when you run more than one:
   four times the limit.
 - The counts are gone when the process restarts.
 
-A store on Redis, which every process shares, is planned for the next
-milestone.
+When that matters, keep the counts in Redis, which every process shares.
+[Stores](stores.md) shows how; it is one line.

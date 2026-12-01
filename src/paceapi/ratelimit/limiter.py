@@ -242,7 +242,12 @@ class Limiter:
                 self._report.observer_failed(error)
 
     def _bucket_key(self, scope: str, key: str, rate: Rate) -> str:
-        return ":".join((self._prefix, _part(scope), _part(key), str(rate), self._algorithm.name))
+        # The braces are a hash tag: a Redis cluster picks the slot from what is
+        # inside them alone, so every rate of one call lands in the same slot
+        # and one script can update them together. The parts are encoded, so
+        # they hold no braces of their own.
+        caller = f"{{{_part(scope)}:{_part(key)}}}"
+        return f"{self._prefix}:{caller}:{rate}:{self._algorithm.name}"
 
     def _store_failed(self, error: Exception, rate: Rate) -> Decision:
         event = StoreErrorEvent(error, self._on_store_error)
@@ -297,13 +302,14 @@ def _part(text: str) -> str:
     """Make one part of a storage key.
 
     Percent-encoding leaves no ":" inside a part, so two parts can never run
-    together. A long part is replaced by a digest, so a caller who controls
-    the key cannot make the store hold arbitrarily large strings. The "#" that
-    marks a digest never appears in an encoded part.
+    together. A part that is long once encoded is replaced by a digest, so a
+    caller who controls the key cannot make the store hold arbitrarily large
+    strings. The "#" that marks a digest never appears in an encoded part.
     """
-    if len(text) > _LONGEST_PART:
+    encoded = quote(text, safe="", errors="surrogatepass")
+    if len(encoded) > _LONGEST_PART:
         return "#" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-    return quote(text, safe="", errors="surrogatepass")
+    return encoded
 
 
 def _open(rate: Rate) -> Decision:

@@ -29,12 +29,21 @@ types:
     uv run pyright --pythonversion 3.15
     uv run mypy --python-version 3.15
 
+# Start the Redis and Valkey servers the tests use. Needs Docker.
+services:
+    docker compose up -d --wait
+
+# Stop those servers and remove them.
+services-down:
+    docker compose down --volumes
+
 # Run the test suite. Extra arguments go to pytest.
 test *args:
     uv run pytest {{ args }}
 
-# Run the test suite under the 100% coverage gate.
-cov:
+# Run the test suite under the 100% coverage gate. The Redis store's tests
+# need the servers, and without them the gate fails.
+cov: services
     uv run coverage erase
     uv run coverage run -m pytest
     uv run coverage combine

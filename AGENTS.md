@@ -10,6 +10,8 @@ and FastAPI. It is async-native, strictly typed, and depends only on Starlette.
   docs and the package build.
 - `just fmt` formats and applies safe lint fixes.
 - `just test -k name` runs a subset of the tests.
+- `just services` starts the Redis and Valkey servers that the Redis store's
+  tests need, with Docker. `just check` starts them for you.
 
 ## Rules
 
@@ -19,7 +21,10 @@ and FastAPI. It is async-native, strictly typed, and depends only on Starlette.
   no `# type: ignore` without an error code and a reason.
 - A change to a public signature needs a case in `tests/typing/`.
 - Public names need Google-style docstrings.
-- Do not add a runtime dependency. Starlette is the only one.
+- Do not add a required runtime dependency. Starlette is the only one.
+  Anything else is an optional extra, imported only by the one module that
+  needs it: `redis` by `paceapi/stores/redis.py`.
+- Test the Redis store against the real servers, never a fake.
 - No global mutable state, metaclasses or monkeypatching.
 - Keep modules small: one concept each, roughly 300 lines at most.
 - Only modules under `paceapi/integrations/` may import FastAPI.
