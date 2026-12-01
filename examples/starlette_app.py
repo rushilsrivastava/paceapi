@@ -37,12 +37,28 @@ def create_app(limiter: Limiter) -> Starlette:
 
     # --8<-- [end:endpoint]
 
+    # --8<-- [start:failures]
+    # Only a login that ends in a 401 counts. The decorator sees the status
+    # of the response, whether the endpoint returns it or raises it.
+    @limited(limiter, "3/minute", count="failures", failures={401})
+    async def login(request: Request) -> JSONResponse:
+        credentials = await request.json()
+        if credentials.get("password") != "correct horse":
+            return JSONResponse({"detail": "Wrong password."}, status_code=401)
+        return JSONResponse({"signed in": True})
+
+    # --8<-- [end:failures]
+
     async def home(request: Request) -> JSONResponse:
         return JSONResponse({"path": request.url.path})
 
     # --8<-- [start:app]
     return Starlette(
-        routes=[Route("/", home), Route("/search", search)],
+        routes=[
+            Route("/", home),
+            Route("/search", search),
+            Route("/login", login, methods=["POST"]),
+        ],
         middleware=[
             # Authentication goes first, so that the limit can see who is calling.
             Middleware(AuthenticationMiddleware, backend=TokenAuth()),

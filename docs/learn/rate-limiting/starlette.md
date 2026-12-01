@@ -15,8 +15,9 @@ The middleware is for FastAPI apps as well. For a FastAPI route, keep using
 ## A limit for the whole app
 
 [`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] counts every
-HTTP request before the app chooses a route. Here `caller` is a key and
-`TokenAuth` is the app's own authentication, both shown further down:
+HTTP request before the app chooses a route. Here `caller` is a key,
+`TokenAuth` is the app's own authentication and `search` and `login` are
+endpoints, all shown further down or in the example itself:
 
 ```python
 --8<-- "examples/starlette_app.py:app"
@@ -67,6 +68,19 @@ A request over the limit raises
 sends it as a 429 with a plain-text body. To answer in your own way, register
 an exception handler for the class, as on
 [Headers and errors](headers-and-errors.md#the-429-response).
+
+## Counting only failures
+
+The decorator and the middleware both take `count="failures"`, which counts a
+request only if it ends in an error, and `failures` to name the statuses:
+
+```python
+--8<-- "examples/starlette_app.py:failures"
+```
+
+They see the status of every response, so an error counts whether the endpoint
+returns it or raises it. [Counting what matters](counting.md#only-the-requests-that-failed)
+has the rest, including why a limit like this wants an ordinary one beside it.
 
 ## Keys
 

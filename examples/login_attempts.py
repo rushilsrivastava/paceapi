@@ -1,26 +1,39 @@
 """Slow down password guessing without getting in the way of people who sign in."""
 
 from fastapi import Depends, FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from paceapi import Limiter
+from paceapi import Limiter, client_ip, combine
 
 PASSWORDS = {"ada": "correct horse"}  # a stand-in for your user table
 
 
+# --8<-- [start:key]
 class Credentials(BaseModel):
-    username: str
+    # Without a longest length, a made-up name could be a key of any size.
+    username: str = Field(max_length=255)
     password: str
+
+
+async def account(credentials: Credentials) -> str:
+    # The name as you would look it up, so that "Ada " and "ada" are one account.
+    return "account:" + credentials.username.strip().casefold()
+
+
+# --8<-- [end:key]
 
 
 def create_app(limiter: Limiter) -> FastAPI:
     app = FastAPI()
 
     # --8<-- [start:route]
-    # Five wrong passwords from one address in fifteen minutes, and that
-    # address has to wait. A login that works counts for nothing.
-    wrong_passwords = limiter.limit("5/15 minutes", count="failures", failures={401})
-    # Every attempt counts against this one, whatever comes of it.
+    # Five wrong passwords for one account from one address in fifteen
+    # minutes, and that address has to wait before it tries that account
+    # again. A login that works counts for nothing.
+    wrong_passwords = limiter.limit(
+        "5/15 minutes", count="failures", failures={401}, key=combine(account, client_ip)
+    )
+    # Every attempt from an address counts against this one, whatever comes of it.
     attempts = limiter.limit("20/minute")
 
     @app.post("/login", dependencies=[Depends(attempts), Depends(wrong_passwords)])
