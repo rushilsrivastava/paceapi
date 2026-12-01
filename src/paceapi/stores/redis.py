@@ -4,8 +4,11 @@ This module needs redis-py, which comes with the `redis` extra:
 `pip install "paceapi[redis]"`. Nothing else in paceapi imports it.
 """
 
+import asyncio
 import hashlib
 import math
+import random
+import weakref
 from collections.abc import Sequence
 from typing import Final, cast, final
 
@@ -47,6 +50,15 @@ _READ: Final = _Script(scripts.READ)
 _WRITE: Final = _Script(scripts.WRITE)
 _STEP: Final = _Script(scripts.STEP)
 
+_FORMAT: Final = "p1"
+"""What every stored value starts with. See `_redis_scripts` for the format."""
+
+_MOST_AT_ONCE: Final = 64
+"""The most calls a store has in flight at once, whatever the pool allows."""
+
+_ATTEMPTS: Final = 32
+"""How often a write that keeps losing races is tried before the call gives up."""
+
 _OWN_CLOCK_GRACE: Final = 60_000
 """Extra milliseconds a key is kept when the caller brings its own clock.
 
@@ -87,8 +99,13 @@ class RedisStore:
     The built-in algorithms run inside Redis as one script, so a call is one
     round trip however many rates it has. An algorithm of your own works too:
     its `step` runs in your process between a read and a write that only goes
-    through if nothing changed, which costs two round trips and more when
-    many callers hit one key at the same moment.
+    through if nothing changed. That costs two round trips, callers in one
+    process take turns at a key, and a call that keeps losing to other
+    processes is in the end answered as over the limit, never let through.
+
+    The store has at most half of the client's connection pool in use at
+    once, and no more than 64 calls. A burst waits its turn, where the pool
+    on its own would raise once it ran out.
 
     Args:
         client: A redis-py asyncio client, standalone or cluster, that your
@@ -97,6 +114,10 @@ class RedisStore:
 
     def __init__(self, client: Redis | RedisCluster) -> None:
         self._client = client
+        self._room = asyncio.Semaphore(_most_at_once(client))
+        # One lock for each key that callers are waiting at, forgotten as
+        # soon as nobody is.
+        self._turns: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
     async def apply(
         self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None = None
@@ -116,25 +137,19 @@ class RedisStore:
         twins = [_TWINS.get(type(bucket.algorithm)) for bucket in buckets]
         if None not in twins:
             at = "" if now is None else f"{now:.17g}"
-            args = [str(cost), "1" if force else "0", at, str(grace)]
+            args = [f"{cost:d}", "1" if force else "0", at, str(grace)]
             return await self._run_in_redis(buckets, keys, twins, args)
-        while True:
-            # Read, decide here, and write only if nothing changed in between.
-            # A write that lost a race is simply tried again: it lost because
-            # another caller's write went through, so someone always gets on.
-            seconds, micros, stored = cast(
-                "tuple[object, object, list[object]]", await _READ.run(self._client, keys, ())
-            )
-            moment = _seconds(seconds, micros) if now is None else now
-            states = [_decode(value, moment) for value in stored]
-            new_states, decisions = evaluate(buckets, states, cost=cost, force=force, now=moment)
-            if new_states is None:
-                return decisions
-            changes: list[str | bytes] = []
-            for value, state, decision in zip(stored, new_states, decisions, strict=True):
-                changes += _change(value, state, moment, decision.reset_after, grace)
-            if await _WRITE.run(self._client, keys, changes) == 1:
-                return decisions
+        # Callers in this process take turns at a key. Racing each other
+        # would cost every loser another read and write for nothing.
+        turn = self._turns.get(keys[0])
+        if turn is None:
+            turn = self._turns[keys[0]] = asyncio.Lock()
+        async with turn:
+            return await self._run_here(buckets, keys, cost=cost, force=force, now=now, grace=grace)
+
+    async def _run(self, script: _Script, keys: Sequence[str], args: Sequence[str]) -> object:
+        async with self._room:
+            return await script.run(self._client, keys, args)
 
     async def _run_in_redis(
         self,
@@ -145,7 +160,7 @@ class RedisStore:
     ) -> list[Decision]:
         for bucket, twin in zip(buckets, twins, strict=True):
             args += [str(twin), str(bucket.rate.limit), f"{bucket.rate.period:.17g}"]
-        reply = cast("list[object]", await _STEP.run(self._client, keys, args))
+        reply = cast("list[object]", await self._run(_STEP, keys, args))
         return [
             Decision(
                 allowed=_text(reply[4 * index]) == "1",
@@ -157,17 +172,77 @@ class RedisStore:
             for index, bucket in enumerate(buckets)
         ]
 
+    async def _run_here(  # noqa: PLR0913 - one private call carrying a step's inputs
+        self,
+        buckets: Sequence[Bucket],
+        keys: Sequence[str],
+        *,
+        cost: int,
+        force: bool,
+        now: float | None,
+        grace: int,
+    ) -> list[Decision]:
+        """Read, decide in this process, and write only if nothing changed in between."""
+        decisions: list[Decision] = []
+        for attempt in range(_ATTEMPTS):
+            seconds, micros, stored, digests = cast(
+                "tuple[object, object, list[object], list[object]]",
+                await self._run(_READ, keys, ()),
+            )
+            moment = _seconds(seconds, micros) if now is None else now
+            states = [_decode(value, moment) for value in stored]
+            new_states, decisions = evaluate(buckets, states, cost=cost, force=force, now=moment)
+            if new_states is None:
+                return decisions
+            changes: list[str] = []
+            for digest, state, decision in zip(digests, new_states, decisions, strict=True):
+                changes += _change(_text(digest), state, moment, decision.reset_after, grace)
+            if await self._run(_WRITE, keys, changes) == 1:
+                return decisions
+            # Another process changed a key first. Wait a moment, a little
+            # longer each time and never the same as the others, then look again.
+            await asyncio.sleep(random.uniform(0, 0.001 * (attempt + 1)))  # noqa: S311 - jitter
+        # The keys never stood still. Nothing was counted, so the cost cannot
+        # be said to fit, and letting it through would make contention a way
+        # around a limit.
+        return [_too_busy(decision) for decision in decisions]
+
+
+def _too_busy(decision: Decision) -> Decision:
+    """The decision for a cost that could not be counted because its key kept changing."""
+    return Decision(
+        allowed=False,
+        rate=decision.rate,
+        remaining=0,
+        reset_after=decision.reset_after,
+        retry_after=max(1.0, decision.retry_after),
+    )
+
+
+def _most_at_once(client: object) -> int:
+    """How many calls a store may have in flight: half the client's pool, within reason.
+
+    A redis-py pool raises when it runs out of connections. Half leaves the
+    rest of an app that shares the client room of its own.
+    """
+    pool = getattr(client, "connection_pool", None)
+    size: object = getattr(pool, "max_connections", None)
+    if size is None:  # a cluster client keeps a pool for each node instead
+        size = getattr(client, "connection_kwargs", {}).get("max_connections")
+    if not isinstance(size, int):
+        return _MOST_AT_ONCE
+    return max(1, min(size // 2, _MOST_AT_ONCE))
+
 
 def _change(
-    stored: object, state: State, moment: float, keep: float, grace: int
-) -> tuple[str | bytes, str | bytes, str, str]:
-    """The four arguments the write script takes for one key."""
-    had, expected = ("0", "") if stored is None else ("1", cast("str | bytes", stored))
+    digest: str, state: State, moment: float, keep: float, grace: int
+) -> tuple[str, str, str]:
+    """The three arguments the write script takes for one key."""
     if keep <= 0:
-        return had, expected, "", "0"
+        return digest, "", "0"
     numbers = (moment + keep, *state)
-    value = " ".join(f"{number:.17g}" for number in numbers)
-    return had, expected, value, str(max(1, math.ceil(keep * 1000)) + grace)
+    value = " ".join((_FORMAT, *(f"{number:.17g}" for number in numbers)))
+    return digest, value, str(max(1, math.ceil(keep * 1000)) + grace)
 
 
 def _decode(stored: object, moment: float) -> State | None:
@@ -180,10 +255,11 @@ def _decode(stored: object, moment: float) -> State | None:
     if stored is None:
         return None
     try:
-        expires_at, *numbers = (float(part) for part in _text(stored).split())
+        marker, *parts = _text(stored).split()
+        expires_at, *numbers = (float(part) for part in parts)
     except ValueError:
         return None
-    if not numbers or moment >= expires_at:
+    if marker != _FORMAT or moment >= expires_at:
         return None
     return tuple(numbers)
 

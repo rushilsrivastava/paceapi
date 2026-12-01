@@ -11,7 +11,7 @@ import uuid
 from dataclasses import dataclass
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from redis.exceptions import RedisError
 
@@ -31,6 +31,14 @@ class Call:
     cost: int
     force: bool
     rates: tuple[int, ...]
+
+
+def take(advance: float, cost: int, *rates: int) -> Call:
+    return Call(advance, cost, force=False, rates=rates)
+
+
+def forced(advance: float, cost: int, *rates: int) -> Call:
+    return Call(advance, cost, force=True, rates=rates)
 
 
 def calls() -> st.SearchStrategy[list[Call]]:
@@ -83,8 +91,21 @@ async def compare(server: str, algorithm: Algorithm, script: list[Call]) -> None
 
 @pytest.mark.parametrize("server", sorted(SERVERS))
 @pytest.mark.parametrize("algorithm", BUILT_IN, ids=lambda algorithm: algorithm.name)
-@settings(max_examples=30, deadline=None)
+@settings(max_examples=50, deadline=None)
 @given(script=calls())
+# Hypothesis finds most of these by itself most of the time. They are too
+# important to leave to chance. RATES[0] is 5 a second, RATES[1] is 3 every ten
+# seconds and RATES[4] is 1 a minute; time starts on a boundary of every window.
+@example(script=[take(0.0, 5, 0), take(0.0, 1, 0)])  # this window is full
+@example(script=[take(0.0, 5, 0), take(1.0, 1, 0)])  # the last one was
+@example(script=[take(0.0, 5, 0), take(1.5, 3, 0), take(0.1, 2, 0)])  # a bit of each
+@example(script=[take(0.0, 5, 0), take(2.5, 1, 0)])  # two windows on
+@example(script=[take(0.0, 12, 0)])  # more than the rate ever allows
+@example(script=[forced(0.0, 12, 0), take(0.0, 0, 0), take(0.5, 1, 0)])  # in debt
+@example(script=[take(0.0, 3, 1), take(-2.0, 1, 1), take(5.0, 1, 1)])  # the clock set back
+@example(script=[take(0.0, 2, 1), take(-25.0, 1, 1)])  # and set back a long way
+@example(script=[take(0.0, 1, 4), take(0.0, 1, 4, 0), take(0.0, 0, 0)])  # one of two is full
+@example(script=[take(0.0, 0, 0, 1, 4)])  # a look at nothing
 def test_lua_and_python_agree_after_every_call(
     server: str, algorithm: Algorithm, script: list[Call]
 ) -> None:

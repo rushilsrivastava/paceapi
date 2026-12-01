@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 from redis.asyncio import Redis, RedisCluster
-from redis.exceptions import RedisError
+from redis.exceptions import RedisClusterException, RedisError
 
 from tests.stores.servers import CLUSTER, SERVERS, address, connect
 
@@ -38,7 +38,7 @@ async def cluster_client(anyio_backend: str) -> AsyncIterator[RedisCluster]:
     client = RedisCluster.from_url(address("cluster", CLUSTER))
     try:
         await client.initialize()
-    except (RedisError, OSError):
+    except (RedisError, RedisClusterException, OSError):
         await client.aclose()
         pytest.skip("the cluster is not running; start it with `just services`")
     yield client

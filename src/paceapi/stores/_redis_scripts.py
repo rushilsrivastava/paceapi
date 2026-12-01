@@ -4,40 +4,53 @@ Redis runs a script as one atomic step, which is what makes a store's "all or
 nothing" true with many callers. Numbers cross between Python and Lua as text
 with every digit (`%.17g`), because a Lua number in a reply is cut down to a
 whole number.
+
+A stored value is `p1`, then the time its state stops meaning anything, then
+the state's numbers. The marker names the format, so a value that something
+else wrote is never mistaken for state, and state that holds no numbers at all
+is still told apart from nothing.
 """
 
 from typing import Final
 
 READ: Final = """
     local time = redis.call('TIME')
-    return {time[1], time[2], redis.call('MGET', unpack(KEYS))}
+    local values = redis.call('MGET', unpack(KEYS))
+    local digests = {}
+    for i = 1, #KEYS do
+        digests[i] = values[i] and redis.sha1hex(values[i]) or ''
+    end
+    return {time[1], time[2], values, digests}
     """
-"""Read every key in one consistent look, along with the server's clock."""
+"""Read every key in one consistent look, along with the server's clock.
+
+Each value comes with its digest, which is what a later write is checked
+against. A client may not be able to hand a value back byte for byte, but it
+can always hand back a digest.
+"""
 
 WRITE: Final = """
     for i, key in ipairs(KEYS) do
         local current = redis.call('GET', key)
-        if ARGV[4 * i - 3] == '1' then
-            if current ~= ARGV[4 * i - 2] then return 0 end
-        elseif current then
-            return 0
-        end
+        local digest = current and redis.sha1hex(current) or ''
+        if digest ~= ARGV[3 * i - 2] then return 0 end
     end
     for i, key in ipairs(KEYS) do
-        local value = ARGV[4 * i - 1]
+        local value = ARGV[3 * i - 1]
         if value == '' then
             redis.call('DEL', key)
         else
-            redis.call('SET', key, value, 'PX', ARGV[4 * i])
+            redis.call('SET', key, value, 'PX', ARGV[3 * i])
         end
     end
     return 1
     """
 """Write every key, but only if none has changed since it was read.
 
-Each key has four arguments: whether it held a value when it was read, that
-value, the value to store (empty to delete the key), and how long to keep it
-in milliseconds. The reply is 1 if everything was written and 0 if nothing was.
+Each key has three arguments: the digest of what it held when it was read
+(empty if it held nothing), the value to store (empty to delete the key), and
+how long to keep it in milliseconds. The reply is 1 if everything was written
+and 0 if nothing was.
 """
 
 STEP: Final = """
@@ -58,17 +71,22 @@ STEP: Final = """
         return string.format('%.17g', number)
     end
 
-    -- A stored value is when the state stops meaning anything, then the state.
-    local function load(key)
+    -- The state stored at a key, if it is in paceapi's format, has the number
+    -- of fields its algorithm keeps, and has not expired on the caller's clock.
+    local function load(key, fields)
         local stored = redis.call('GET', key)
         if not stored then return nil end
-        local numbers = {}
+        local marker, numbers = nil, {}
         for part in string.gmatch(stored, '%S+') do
-            local number = tonumber(part)
-            if not number then return nil end
-            numbers[#numbers + 1] = number
+            if not marker then
+                marker = part
+            else
+                local number = tonumber(part)
+                if not number then return nil end
+                numbers[#numbers + 1] = number
+            end
         end
-        if #numbers < 2 or now >= numbers[1] then return nil end
+        if marker ~= 'p1' or #numbers ~= fields + 1 or now >= numbers[1] then return nil end
         table.remove(numbers, 1)
         return numbers
     end
@@ -78,8 +96,9 @@ STEP: Final = """
     -- change to both, and tests/stores/test_redis_parity.py holds them together.
     -- Each returns the new state, whether the cost fits, remaining,
     -- reset_after and retry_after.
-    local step = {}
+    local step, fields = {}, {}
 
+    fields['fixed-window'] = 2
     step['fixed-window'] = function(state, limit, period)
         local window, used = math.floor(now / period), 0
         if state and window <= state[1] and state[1] <= window + 1 then
@@ -97,6 +116,7 @@ STEP: Final = """
         return {window, used}, fits, math.max(0, limit - math.floor(used)), reset_after, retry_after
     end
 
+    fields['token-bucket'] = 2
     step['token-bucket'] = function(state, limit, period)
         local refill = limit / period
         local tokens, updated = limit, now
@@ -123,6 +143,7 @@ STEP: Final = """
         return {tokens, updated}, fits, remaining, reset_after, retry_after
     end
 
+    fields['sliding-window'] = 3
     step['sliding-window'] = function(state, limit, period)
         local natural = math.floor(now / period)
         local window, current, previous = natural, 0, 0
@@ -168,7 +189,7 @@ STEP: Final = """
         local name = ARGV[3 * i + 2]
         local limit, period = tonumber(ARGV[3 * i + 3]), tonumber(ARGV[3 * i + 4])
         local state, fits, remaining, reset_after, retry_after =
-            step[name](load(key), limit, period)
+            step[name](load(key, fields[name]), limit, period)
         every_cost_fits = every_cost_fits and fits
         outcomes[i] = {state, reset_after}
         reply[#reply + 1] = fits and '1' or '0'
@@ -182,7 +203,7 @@ STEP: Final = """
         for i, key in ipairs(KEYS) do
             local state, keep = outcomes[i][1], outcomes[i][2]
             if keep > 0 then
-                local parts = {text(now + keep)}
+                local parts = {'p1', text(now + keep)}
                 for _, number in ipairs(state) do parts[#parts + 1] = text(number) end
                 local milliseconds = math.max(1, math.ceil(keep * 1000)) + grace
                 local value = table.concat(parts, ' ')

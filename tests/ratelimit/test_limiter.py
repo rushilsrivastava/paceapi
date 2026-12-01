@@ -380,6 +380,17 @@ async def test_a_very_long_key_is_stored_as_a_short_digest() -> None:
     assert all(len(bucket.key) < 200 for call in store.calls for bucket in call)
 
 
+async def test_a_key_that_grows_when_encoded_is_stored_as_a_digest_too() -> None:
+    # Each of these characters is twelve bytes once it is percent-encoded.
+    store = RelayStore()
+    limiter = Limiter(store, clock=FrozenClock(), algorithm=FixedWindow())
+    first = await limiter.hit("\N{GRINNING FACE}" * 128, "1/minute", scope="\N{ROCKET}" * 128)
+    other = await limiter.hit("\N{WINKING FACE}" * 128, "1/minute", scope="\N{ROCKET}" * 128)
+    again = await limiter.hit("\N{GRINNING FACE}" * 128, "1/minute", scope="\N{ROCKET}" * 128)
+    assert (first.allowed, other.allowed, again.allowed) == (True, True, False)
+    assert all(len(bucket.key) < 200 for call in store.calls for bucket in call)
+
+
 async def test_a_short_key_that_looks_like_a_digest_is_a_different_bucket() -> None:
     store = RelayStore()
     limiter = Limiter(store, clock=FrozenClock(), algorithm=FixedWindow())

@@ -202,8 +202,11 @@ jobs:
       - name: Check the public API of the built wheel is completely typed
         # Run from an empty directory: in the checkout, pyright would find the
         # package in src/ and never look at the wheel that was just built.
+        # The Redis store's signature names redis-py's client types, so the
+        # wheel is installed with that extra, as anyone using the store has it.
         run: |
-          uv pip install dist/*.whl
+          wheel=$(echo dist/*.whl)
+          uv pip install "paceapi[redis] @ file://$GITHUB_WORKSPACE/$wheel"
           venv="$GITHUB_WORKSPACE/.venv"
           mkdir "$RUNNER_TEMP/typed"
           cd "$RUNNER_TEMP/typed"

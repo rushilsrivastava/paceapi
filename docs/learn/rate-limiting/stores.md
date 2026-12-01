@@ -43,6 +43,10 @@ Nothing else about your limits changes.
   even when their own clocks do not.
 - **Nothing left behind.** A bucket's key expires when its count no longer
   matters, so callers who stop calling cost nothing.
+- **A burst waits its turn.** redis-py's connection pool raises when it runs
+  out of connections, and a limiter that treated that as a failure would let
+  the burst through. The store never has more than half of the client's pool
+  in use at once, and the rest of a burst queues.
 - **Valkey works too.** The store is tested against Redis 7, Redis 8 and
   Valkey 8.
 
@@ -54,13 +58,26 @@ counts, give each limiter its own prefix: `Limiter(store, prefix="billing")`.
 ### Clusters
 
 Pass a `redis.asyncio.RedisCluster` client and the store works the same way. A
-cluster only runs a script whose keys all live on one node, so the keys of one
-limit are written to land together. You do not need to do anything.
+cluster only runs a script whose keys all hash to one slot, so the keys of one
+limit are written to land in the same one. You do not need to do anything.
+
+### Sharing a client
+
+The store leaves half of the client's connection pool to the rest of your app.
+If the app can use more than that half at the same moment, give the limiter a
+client of its own, or give the shared client a pool that waits when it is
+empty (`redis.asyncio.BlockingConnectionPool`).
+
+With access control lists, the user the limiter connects as needs `EVAL`,
+`EVALSHA`, `GET`, `MGET`, `SET`, `DEL` and `TIME`.
 
 ### When Redis is short of memory
 
-Counts are small and expire on their own, but a server can still fill up with
-other data. What happens then depends on its `maxmemory-policy`:
+A key is small and expires on its own, so what Redis holds at any moment is
+roughly the callers of the last period. The store sets no limit of its own
+beyond that, as the memory store does, so a flood of made-up keys takes memory
+until those keys expire. When the server is full, what happens depends on its
+`maxmemory-policy`:
 
 - With an eviction policy, Redis may drop a counter early. That caller's count
   starts again, so the limit is briefly more generous than you set it.
@@ -81,9 +98,13 @@ store's error for your own handling.
 
 The three built-in algorithms run inside Redis. One you write yourself works
 too, without any Lua: its `step` runs in your process, between a read and a
-write that only goes through if nothing changed in the meantime. That costs two
-round trips for each limit, and more when many requests for one caller arrive
-at the same moment.
+write that only goes through if nothing changed in the meantime.
+
+That costs two round trips for each limit. Requests for one caller that arrive
+in the same process take turns. Across processes a write can lose to another
+and has to be tried again; one that keeps losing is in the end answered as over
+the limit, never let through uncounted. For a limit that is busy across many
+processes, the built-in algorithms are the better choice.
 
 ## A store of your own
 

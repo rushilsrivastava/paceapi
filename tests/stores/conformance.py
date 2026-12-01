@@ -43,8 +43,38 @@ class Probe:
         return (now,), decision
 
 
+@dataclass(frozen=True)
+class Once:
+    """An algorithm that only remembers having been used: its state holds nothing."""
+
+    @property
+    def name(self) -> str:
+        return "once"
+
+    def step(
+        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[State, Decision]:
+        fresh = state is None
+        decision = Decision(
+            allowed=fresh,
+            rate=rate,
+            remaining=0,
+            reset_after=rate.period,
+            retry_after=0.0 if fresh else rate.period,
+        )
+        return (), decision
+
+
 class LimiterStoreContract:
     pytestmark = pytest.mark.anyio
+
+    async def test_state_that_holds_nothing_is_still_state(self, store: LimiterStore) -> None:
+        bucket = Bucket("k", Once(), Rate(1, 60.0))
+        taken = [
+            (await store.apply([bucket], cost=1, force=False, now=now))[0].allowed
+            for now in (0.0, 1.0, 2.0)
+        ]
+        assert taken == [True, False, False]
 
     async def test_allowed_steps_are_stored(self, store: LimiterStore) -> None:
         bucket = Bucket("k", FW, Rate(2, 10.0))

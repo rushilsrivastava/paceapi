@@ -302,13 +302,14 @@ def _part(text: str) -> str:
     """Make one part of a storage key.
 
     Percent-encoding leaves no ":" inside a part, so two parts can never run
-    together. A long part is replaced by a digest, so a caller who controls
-    the key cannot make the store hold arbitrarily large strings. The "#" that
-    marks a digest never appears in an encoded part.
+    together. A part that is long once encoded is replaced by a digest, so a
+    caller who controls the key cannot make the store hold arbitrarily large
+    strings. The "#" that marks a digest never appears in an encoded part.
     """
-    if len(text) > _LONGEST_PART:
+    encoded = quote(text, safe="", errors="surrogatepass")
+    if len(encoded) > _LONGEST_PART:
         return "#" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-    return quote(text, safe="", errors="surrogatepass")
+    return encoded
 
 
 def _open(rate: Rate) -> Decision:

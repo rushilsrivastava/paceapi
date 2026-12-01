@@ -7,27 +7,33 @@ services:
     ports: ["127.0.0.1:6390:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 1s
+      start_period: 30s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
 
   redis8:
     image: redis:8
     ports: ["127.0.0.1:6391:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 1s
+      start_period: 30s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
 
   valkey8:
     image: valkey/valkey:8
     ports: ["127.0.0.1:6392:6379"]
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
-      interval: 1s
+      start_period: 30s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
 
   # One node that owns every slot. It enforces the rule that the keys of one
   # command share a slot exactly as a larger cluster does. The health check
@@ -35,7 +41,8 @@ services:
   #
   # Redis refuses to start a cluster node whose bus port is open without TLS.
   # This node's bus port is not published at all, so only the node itself can
-  # reach it, which is what the last option acknowledges.
+  # reach it, which is what the last option acknowledges. An image older than
+  # Redis 8.2 does not know the option: `docker compose pull` fetches a new one.
   cluster:
     image: redis:8
     command:
@@ -52,7 +59,9 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - redis-cli -p 6393 cluster addslotsrange 0 16383 > /dev/null; redis-cli -p 6393 cluster info | grep -q cluster_state:ok
-      interval: 1s
+        - redis-cli -p 6393 cluster info | grep -q cluster_state:ok || { redis-cli -p 6393 cluster addslotsrange 0 16383; exit 1; }
+      start_period: 30s
+      start_interval: 1s
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 3
