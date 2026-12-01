@@ -6,6 +6,8 @@ from collections import OrderedDict
 from collections.abc import Sequence
 from typing import final
 
+from paceapi.stores._memory_cache import CacheTable
+from paceapi.stores.caching import Entry
 from paceapi.stores.limiting import Bucket, Decision, State, evaluate
 
 _SLACK = 64
@@ -14,31 +16,40 @@ _SLACK = 64
 
 @final
 class MemoryStore:
-    """Keep bucket state in a dictionary in this process.
+    """Keep a limiter's counts, a cache's values, or both, in this process.
 
     It needs no setup, which makes it the default and the natural choice for
-    tests and single-process apps. State is not shared: with several worker
-    processes each one keeps its own counts, so a limit applies per worker.
-    Use a shared store when that matters.
+    tests and single-process apps. Nothing is shared: with several worker
+    processes each one keeps its own counts and its own cache, so a limit
+    applies per worker. Use a shared store when that matters.
 
-    Memory is bounded. Entries are removed as they expire. If `max_entries`
-    live keys are held all the same, the key written longest ago is dropped to
-    make room, so a flood of distinct keys cannot grow the store without
-    limit. Keep `max_entries` well above the number of rates used in one call,
-    or a call can drop its own buckets.
+    Memory is bounded. A limiter's counts and a cache's values are kept
+    apart, each with a bound of its own, so neither can push the other out.
+
+    - Counts are removed as they expire. If `max_entries` live keys are held
+      all the same, the key written longest ago is dropped to make room, so
+      a flood of distinct keys cannot grow the store without limit. Keep
+      `max_entries` well above the number of rates used in one call, or a
+      call can drop its own buckets.
+    - Cached values are bounded by number and not by size. At `max_cached`,
+      the value used longest ago makes room. A value past its time is
+      removed when it is next asked for, or when room is needed.
 
     Args:
-        max_entries: The most keys to hold at once. At least 1.
+        max_entries: The most counts to hold at once. At least 1.
+        max_cached: The most cached values to hold at once. At least 1.
 
     Raises:
-        ValueError: If `max_entries` is less than 1.
+        ValueError: If either bound is less than 1.
     """
 
-    def __init__(self, *, max_entries: int = 100_000) -> None:
-        if max_entries < 1:
-            msg = f"max_entries must be at least 1, not {max_entries!r}."
-            raise ValueError(msg)
+    def __init__(self, *, max_entries: int = 100_000, max_cached: int = 10_000) -> None:
+        for name, bound in (("max_entries", max_entries), ("max_cached", max_cached)):
+            if bound < 1:
+                msg = f"{name} must be at least 1, not {bound!r}."
+                raise ValueError(msg)
         self._max_entries = max_entries
+        self._cached = CacheTable(max_cached)
         # Ordered by when each key was last written, oldest first.
         self._entries: OrderedDict[str, tuple[State, float]] = OrderedDict()
         # A heap of (expires_at, key), soonest first. An item can be out of
@@ -69,6 +80,41 @@ class MemoryStore:
                 self._entries.popitem(last=False)
             self._compact()
         return decisions
+
+    async def read(
+        self, key: str, tokens: Sequence[str], *, now: float | None = None
+    ) -> tuple[Entry | None, tuple[str, ...]]:
+        """Read a cached value and the tokens that say whether it is still good.
+
+        The rules are set out on [`CacheStore`][paceapi.stores.caching.CacheStore].
+        """
+        return self._cached.read(key, tokens, time.time() if now is None else now)
+
+    async def write(  # noqa: PLR0913 - the protocol's own arguments
+        self,
+        key: str,
+        value: bytes,
+        *,
+        tokens: Sequence[str],
+        seen: Sequence[str] | None = None,
+        ttl: float,
+        now: float | None = None,
+    ) -> None:
+        """Store a cached value, replacing what was under its key."""
+        moment = time.time() if now is None else now
+        self._cached.write(key, value, tokens=tokens, seen=seen, ttl=ttl, moment=moment)
+
+    async def remove(self, key: str) -> None:
+        """Remove a cached value, if it is there."""
+        self._cached.remove(key)
+
+    async def replace(self, token: str) -> None:
+        """Give a token a new value, which makes everything written under it stale."""
+        self._cached.replace(token)
+
+    async def sweep(self, prefix: str, *, limit: int) -> int:
+        """Remove up to `limit` cached values whose keys start with `prefix`."""
+        return self._cached.sweep(prefix, limit)
 
     def _state(self, key: str) -> State | None:
         entry = self._entries.get(key)

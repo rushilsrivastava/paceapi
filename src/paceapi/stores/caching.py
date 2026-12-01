@@ -1,0 +1,104 @@
+"""What a cache needs from a store: values, and the tokens they were written under."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Protocol, final
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """A value as a cache store holds it.
+
+    Attributes:
+        value: The value, as bytes.
+        tokens: The tokens' values when it was written, in the order they
+            were named.
+        expires_in: How many seconds it has left.
+    """
+
+    value: bytes
+    tokens: tuple[str, ...]
+    expires_in: float
+
+
+class CacheStore(Protocol):
+    """Where a cache keeps its values.
+
+    A store knows nothing of namespaces. It holds values under keys, and
+    tokens under names. A token is a unique value that stands for "nothing
+    under this name has been invalidated since". Each value records the
+    tokens it was written under, and the cache calls a value stale when one
+    of them has changed. A store obeys these rules:
+
+    - A token that is asked for and does not exist is made, with a value it
+      has never had. A store may drop a token at any time: the next one of
+      that name is new, which makes everything written under the old one
+      stale and can never make a stale value fresh.
+    - `read` gives the value and the tokens as they are at one moment.
+    - A value is gone once its time to live has passed.
+    - `now=None` means the store's own clock.
+    """
+
+    async def read(
+        self, key: str, tokens: Sequence[str], *, now: float | None
+    ) -> tuple[Entry | None, tuple[str, ...]]:
+        """Read a value, and the tokens that say whether it is still good.
+
+        Args:
+            key: The value's key.
+            tokens: The names of the tokens to read, making any that do not
+                exist.
+            now: The current time in seconds, or `None` for the store's clock.
+
+        Returns:
+            The entry, or `None` if there is none or its time has passed, and
+            the value of each token in the order they were named.
+        """
+        ...
+
+    async def write(  # noqa: PLR0913 - what a value is, what it was written under, and for how long
+        self,
+        key: str,
+        value: bytes,
+        *,
+        tokens: Sequence[str],
+        seen: Sequence[str] | None,
+        ttl: float,
+        now: float | None,
+    ) -> None:
+        """Store a value, replacing what was under its key.
+
+        Args:
+            key: The value's key.
+            value: The value.
+            tokens: The names of the tokens it is written under.
+            seen: The values those tokens had when the writer last read
+                them, to record on the entry as they are. A value worked
+                out before an invalidation is then stale from the start.
+                `None` records the tokens as they are now.
+            ttl: How many seconds to keep it. Zero or less stores nothing,
+                and removes what was there.
+            now: The current time in seconds, or `None` for the store's clock.
+        """
+        ...
+
+    async def remove(self, key: str) -> None:
+        """Remove the value under a key, if there is one."""
+        ...
+
+    async def replace(self, token: str) -> None:
+        """Give a token a value it has never had, making it if it does not exist."""
+        ...
+
+    async def sweep(self, prefix: str, *, limit: int) -> int:
+        """Remove values whose keys start with a prefix, a few at a time.
+
+        Args:
+            prefix: What the keys start with.
+            limit: The most to remove in this call.
+
+        Returns:
+            How many were removed. Fewer than `limit` means none are left.
+        """
+        ...

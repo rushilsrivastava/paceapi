@@ -50,6 +50,7 @@ from paceapi.ratelimit.headers import (
 )
 from paceapi.ratelimit.limiter import MeterDependency, RateLimitDependency
 from paceapi.rates import as_rate
+from paceapi.stores.caching import CacheStore, Entry
 from paceapi.stores.limiting import (
     Algorithm,
     Bucket,
@@ -128,6 +129,10 @@ def _as_store(store: LimiterStore) -> LimiterStore:
     return store
 
 
+def _as_cache_store(store: CacheStore) -> CacheStore:
+    return store
+
+
 def _as_clock(clock: Clock) -> Clock:
     return clock
 
@@ -168,6 +173,22 @@ class Counter:
 
     def on_store_error(self, event: StoreErrorEvent) -> None:
         raise NotImplementedError
+
+
+@pytest.mark.anyio
+async def test_the_memory_store_keeps_a_caches_values_as_well() -> None:
+    store = MemoryStore(max_entries=10, max_cached=10)
+    assert _as_cache_store(store) is store
+    assert _as_store(store) is store
+    await store.write("key", b"value", tokens=["t"], ttl=60.0)
+    entry, tokens = await store.read("key", ["t"])
+    assert_type(entry, Entry | None)
+    assert_type(tokens, tuple[str, ...])
+    assert entry is not None
+    assert_type(entry.value, bytes)
+    assert_type(entry.tokens, tuple[str, ...])
+    assert_type(entry.expires_in, float)
+    assert_type(await store.sweep("k", limit=10), int)
 
 
 def test_third_party_parts_satisfy_the_protocols() -> None:
