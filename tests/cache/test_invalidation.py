@@ -6,7 +6,7 @@ from typing import cast
 import pytest
 
 from paceapi import Cache, MemoryStore
-from paceapi.cache.cache import Namespace
+from paceapi.cache.namespace import Namespace
 from paceapi.stores.caching import Entry
 from paceapi.testing import FrozenClock
 

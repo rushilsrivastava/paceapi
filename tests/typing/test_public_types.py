@@ -36,13 +36,20 @@ from paceapi import (
     combine,
     first_of,
 )
-from paceapi.cache.cache import Namespace
+from paceapi.cache.namespace import Namespace
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
 from paceapi.integrations.otel import OTelObserver
 from paceapi.integrations.starlette import PaceMiddleware, limited
 from paceapi.keys import ConnectionKey, Key, resolve, takes_connection
-from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
+from paceapi.observe import (
+    CacheErrorEvent,
+    CacheEvent,
+    CacheObserver,
+    DecisionEvent,
+    Observer,
+    StoreErrorEvent,
+)
 from paceapi.ratelimit.headers import (
     IETF_RATE_LIMIT,
     X_RATE_LIMIT,
@@ -215,6 +222,31 @@ async def test_a_cache_has_the_documented_types() -> None:
     assert_type(await users.purge(), int)
     assert_type(await cache.invalidate(), None)
     assert_type(await cache.purge(), int)
+
+
+class _CacheWatcher:
+    """A cache observer, written against nothing but the protocol's shape."""
+
+    def on_cache(self, event: CacheEvent) -> None: ...
+
+    def on_cache_error(self, event: CacheErrorEvent) -> None: ...
+
+
+def _as_cache_observer(observer: CacheObserver) -> CacheObserver:
+    return observer
+
+
+def test_cache_events_have_the_documented_types() -> None:
+    happened = CacheEvent("user", "42", "profile", "hit")
+    assert_type(happened.namespace, str | None)
+    assert_type(happened.entity, str | None)
+    assert_type(happened.resource, str | None)
+    assert_type(happened.outcome, Literal["hit", "miss", "set", "delete", "invalidate", "purge"])
+    failed = CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))
+    assert_type(failed.operation, Literal["get", "set", "delete", "invalidate", "purge"])
+    assert_type(failed.error, Exception)
+    watcher = _as_cache_observer(_CacheWatcher())
+    assert_type(Cache(observers=[watcher]), Cache)
 
 
 def test_third_party_parts_satisfy_the_protocols() -> None:

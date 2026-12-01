@@ -4,6 +4,11 @@ The arguments are typed loosely on purpose: these guard callers the type
 checker never saw.
 """
 
+import inspect
+from collections.abc import Sequence
+
+from paceapi.observe import CacheObserver
+
 
 def an_instance(what: str, value: object) -> None:
     """Refuse a class where an instance was meant.
@@ -43,3 +48,21 @@ def entity_text(entity: object) -> str:
         msg = f"scope must be text or a whole number; got {entity!r}."
         raise TypeError(msg)
     return named("scope", str(entity))
+
+
+def plain_observers(observers: Sequence[CacheObserver]) -> tuple[CacheObserver, ...]:
+    """Refuse an observer whose methods are async, which would never run.
+
+    Raises:
+        TypeError: If a method of an observer is async.
+    """
+    for observer in observers:
+        for method in (observer.on_cache, observer.on_cache_error):
+            if inspect.iscoroutinefunction(method):
+                owner = type(observer).__name__
+                msg = (
+                    f"{owner}.{method.__name__} is async, but observers are called "
+                    "synchronously and would never run. Make it a plain method."
+                )
+                raise TypeError(msg)
+    return tuple(observers)

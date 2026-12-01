@@ -74,3 +74,69 @@ class Observer(Protocol):
     def on_store_error(self, event: StoreErrorEvent) -> None:
         """Handle a store failure."""
         ...
+
+
+type CacheOutcome = Literal["hit", "miss", "set", "delete", "invalidate", "purge"]
+"""What a cache did: found a value or did not, kept one, removed one, or made
+everything at some level stale, with or without removing it from the store."""
+
+type CacheOperation = Literal["get", "set", "delete", "invalidate", "purge"]
+"""What a cache was doing when its store failed."""
+
+
+@dataclass(frozen=True, slots=True)
+class CacheEvent:
+    """A cache did something.
+
+    Attributes:
+        namespace: The namespace, or `None` for the whole cache.
+        entity: The entity within the namespace, or `None` if there is none
+            or the event covers every entity.
+        resource: The resource, or `None` for everything at that level.
+        outcome: What happened.
+    """
+
+    namespace: str | None
+    entity: str | None
+    resource: str | None
+    outcome: CacheOutcome
+
+
+@dataclass(frozen=True, slots=True)
+class CacheErrorEvent:
+    """A cache's store failed.
+
+    A read that fails is a miss, and the miss is told as an event of its
+    own. A change that fails is raised to whoever asked for it as well.
+
+    Attributes:
+        namespace: The namespace, or `None` for the whole cache.
+        entity: The entity within the namespace, or `None`.
+        resource: The resource, or `None` for everything at that level.
+        operation: What the cache was doing.
+        error: What the store raised.
+    """
+
+    namespace: str | None
+    entity: str | None
+    resource: str | None
+    operation: CacheOperation
+    error: Exception
+
+
+class CacheObserver(Protocol):
+    """Something that wants to know what a cache is doing.
+
+    The methods are called inline, so they should return quickly and must
+    not raise. Their names differ from an
+    [`Observer`][paceapi.observe.Observer]'s, so one object can watch a
+    limiter and a cache.
+    """
+
+    def on_cache(self, event: CacheEvent) -> None:
+        """Handle something a cache did."""
+        ...
+
+    def on_cache_error(self, event: CacheErrorEvent) -> None:
+        """Handle a failure of a cache's store."""
+        ...

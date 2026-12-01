@@ -39,6 +39,11 @@ class Place:
     key: str
     tokens: tuple[str, ...]
 
+    @property
+    def about(self) -> tuple[str, str | None, str]:
+        """The namespace, entity and resource, as an event names them."""
+        return self.namespace, self.entity, self.resource
+
 
 def cache_token(prefix: str) -> str:
     """The token that everything in a cache is written under."""

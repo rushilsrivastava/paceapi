@@ -1,0 +1,207 @@
+"""A namespace of a cache, or one entity within it: where values are got, set and invalidated."""
+
+from collections.abc import Awaitable, Callable
+from typing import final
+
+from paceapi.cache._backend import About, Backend
+from paceapi.cache._checks import entity_text, named
+from paceapi.cache._names import (
+    Place,
+    entity_token,
+    keys_under,
+    namespace_token,
+    place,
+    resource_token,
+)
+from paceapi.cache._values import decode, encode, lifetime
+
+
+@final
+class Namespace:
+    """The values of one namespace, or of one entity within it.
+
+    Made by [`Cache.namespace`][paceapi.cache.cache.Cache.namespace], and
+    narrowed to one entity by [`scope`][paceapi.cache.namespace.Namespace.scope].
+    A handle holds nothing itself, so it can be made once and shared, or
+    made each time it is needed.
+    """
+
+    def __init__(
+        self, backend: Backend, name: str, entity: str | None, *, ttl: float | None
+    ) -> None:
+        self._backend = backend
+        self._name = name
+        self._entity = entity
+        self._ttl = ttl
+
+    def __repr__(self) -> str:
+        scope = "" if self._entity is None else f", scope={self._entity!r}"
+        return f"Namespace({self._name!r}{scope})"
+
+    def scope(self, entity: str | int) -> "Namespace":
+        """Narrow the handle to one entity, such as one user.
+
+        Args:
+            entity: Which one, as text or a whole number: a user's id, say.
+
+        Raises:
+            TypeError: If the entity is neither, or this handle already has a scope.
+            ValueError: If the entity is empty.
+        """
+        if self._entity is not None:
+            msg = f"{self!r} already has a scope; call scope() on the namespace itself."
+            raise TypeError(msg)
+        return Namespace(self._backend, self._name, entity_text(entity), ttl=self._ttl)
+
+    async def get(self, resource: str, default: object = None) -> object:
+        """Get a value, or `default` if there is none.
+
+        Args:
+            resource: The value's name within this namespace or entity.
+            default: What to return when nothing is cached under that name.
+
+        Returns:
+            The value, as a copy of its own: changing it changes nothing in
+            the cache.
+        """
+        found, value, _ = await self._look(self._place(resource))
+        return value if found else default
+
+    async def set(self, resource: str, value: object, *, ttl: float | None = None) -> None:
+        """Keep a value, replacing what was under that name.
+
+        Args:
+            resource: The value's name within this namespace or entity.
+            value: The value. For now, something JSON can write.
+            ttl: How many seconds to keep it. Defaults to the namespace's,
+                and then to the cache's.
+
+        Raises:
+            TypeError: If no time to live was given anywhere, it is not a
+                number, or the value cannot be kept as JSON.
+            ValueError: If the time to live is not more than zero and finite.
+            Exception: Whatever the store raised, if it could not keep the
+                value. What was there before may then still be served.
+        """
+        where, keep = self._place(resource), self._keep("set", ttl)
+        await self._backend.write(where, encode(value), seen=None, ttl=keep, must=True)
+
+    async def delete(self, resource: str) -> None:
+        """Remove one value, if it is there.
+
+        Raises:
+            Exception: Whatever the store raised, if it could not remove it.
+        """
+        await self._backend.remove(self._place(resource))
+
+    async def get_or_set(
+        self, resource: str, make: Callable[[], Awaitable[object]], *, ttl: float | None = None
+    ) -> object:
+        """Get a value, making and keeping it first if there is none.
+
+        Args:
+            resource: The value's name within this namespace or entity.
+            make: An async function of no arguments that makes the value.
+                It is called only when nothing is cached. If it raises,
+                nothing is kept and the error is the caller's.
+            ttl: How many seconds to keep a value that had to be made.
+
+        Returns:
+            The value as the cache keeps it, whether it was found or made:
+            a tuple that was made comes back as a list both times. A store
+            that fails changes nothing here: the value is made and returned.
+
+        Raises:
+            TypeError: If no time to live was given anywhere, it is not a
+                number, or what `make` returned cannot be kept as JSON.
+            ValueError: If the time to live is not more than zero and finite.
+        """
+        where, keep = self._place(resource), self._keep("get_or_set", ttl)
+        found, value, seen = await self._look(where)
+        if found:
+            return value
+        made = encode(await make())
+        if seen is not None:
+            # Written under the tokens seen before the value was made, so
+            # that an invalidation in the meantime leaves it stale from the
+            # start. If the store could not be read there are none to go
+            # by, and the value is not kept.
+            await self._backend.write(where, made, seen=seen, ttl=keep, must=False)
+        return decode(made)
+
+    async def invalidate(self, resource: str | None = None) -> None:
+        """Make what is cached here stale, in one step.
+
+        On a namespace that is everything in it, for every entity and for
+        none. On a handle with a scope it is everything of that entity.
+        With a resource it is that one resource. Nothing is removed from
+        the store: what was cached can no longer be read.
+
+        Args:
+            resource: One resource to invalidate, or `None` for everything
+                this handle covers.
+
+        Raises:
+            TypeError: If the resource is not text.
+            ValueError: If the resource is empty.
+            Exception: Whatever the store raised, if it could not do it.
+        """
+        about = (self._name, self._entity, resource)
+        await self._backend.replace(self._token(resource), about, "invalidate")
+        self._backend.tell(about, "invalidate")
+
+    async def purge(self) -> int:
+        """Invalidate everything this handle covers, and remove it from the store.
+
+        The removing is housekeeping, for when the room is wanted back:
+        after `invalidate()` alone nothing stale can be read.
+
+        Returns:
+            How many values were removed.
+
+        Raises:
+            Exception: Whatever the store raised, if it could not do it.
+        """
+        about: About = (self._name, self._entity, None)
+        await self._backend.replace(self._token(None), about, "purge")
+        under = keys_under(self._backend.prefix, self._name, self._entity)
+        removed = await self._backend.sweep(under, about)
+        self._backend.tell(about, "purge")
+        return removed
+
+    async def _look(self, where: Place) -> tuple[bool, object, tuple[str, ...] | None]:
+        """Whether a value is cached, the value, and the tokens as they are now."""
+        data, seen = await self._backend.read(where)
+        if data is not None:
+            try:
+                value = decode(data)
+            except ValueError:
+                pass  # not something this cache wrote: as good as nothing
+            else:
+                self._backend.tell(where.about, "hit")
+                return True, value, seen
+        self._backend.tell(where.about, "miss")
+        return False, None, seen
+
+    def _token(self, resource: str | None) -> str:
+        """The token to replace for one resource, or for everything this handle covers."""
+        prefix = self._backend.prefix
+        if resource is not None:
+            return resource_token(prefix, self._name, self._entity, named("resource", resource))
+        if self._entity is not None:
+            return entity_token(prefix, self._name, self._entity)
+        return namespace_token(prefix, self._name)
+
+    def _place(self, resource: str) -> Place:
+        return place(self._backend.prefix, self._name, self._entity, named("resource", resource))
+
+    def _keep(self, what: str, ttl: float | None) -> float:
+        if ttl is not None:
+            return lifetime(ttl)
+        if self._ttl is None:
+            msg = (
+                f"{what}() needs to know how long to keep the value: pass ttl=, or give "
+                "the namespace or the cache one."
+            )
+            raise TypeError(msg)
+        return self._ttl
