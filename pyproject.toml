@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",
 ]
-dependencies = ["starlette>=1.0"]
+dependencies = ["starlette>=0.44.0"]
 
 [project.urls]
 Documentation = "https://rushilsrivastava.github.io/paceapi/"
@@ -53,7 +53,12 @@ release = [
 ]
 test = [
     "coverage>=7.18.0",
-    "fastapi>=0.164.0",
+    # The floors of FastAPI and Starlette are the oldest pair the whole suite
+    # passes with. CI proves them in its lowest-direct jobs.
+    "fastapi>=0.115.7",
+    # Starlette's test client uses httpx2 where it knows of it, and httpx in
+    # the releases from before that.
+    "httpx>=0.28.1",
     "httpx2>=2.17.0",
     "hypothesis>=6.170.27",
     "pytest>=9.2.0",
@@ -125,7 +130,15 @@ minversion = "9.0"
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 xfail_strict = true
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # Older releases of Starlette and FastAPI use things that their own
+    # dependencies have since deprecated. Those warnings are theirs to fix. A
+    # deprecation about how paceapi calls them is raised against paceapi's
+    # modules, and still fails the suite.
+    "ignore::DeprecationWarning:starlette",
+    "ignore::DeprecationWarning:fastapi",
+]
 
 [tool.coverage.run]
 branch = true

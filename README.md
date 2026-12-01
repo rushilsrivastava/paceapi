@@ -129,7 +129,12 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 
 ## Requirements
 
-Python 3.12 or newer.
+- Python 3.12 or newer.
+- Starlette 0.44 or newer, which is installed with paceapi.
+- FastAPI 0.115.7 or newer for the limits shown above. paceapi does not
+  install FastAPI: it uses the one your app already has.
+
+The test suite runs against the oldest and the newest of these on every change.
 
 ## Links
 

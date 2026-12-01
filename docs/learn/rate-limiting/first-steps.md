@@ -12,8 +12,9 @@ pip install "paceapi>=0.1.0a1"
 With uv, `uv add "paceapi>=0.1.0a1"`. Naming the alpha version is what lets
 pip and uv choose a pre-release.
 
-paceapi needs Python 3.12 or newer. Its only dependency is Starlette, and the
-limits on this page use the FastAPI your app already has.
+paceapi needs Python 3.12 or newer. Its only dependency is Starlette, 0.44 or
+newer. The limits on this page use the FastAPI your app already has, which
+needs to be 0.115.7 or newer.
 
 !!! note "If that version cannot be found"
 
