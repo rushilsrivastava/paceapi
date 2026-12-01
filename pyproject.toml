@@ -1,0 +1,127 @@
+[project]
+name = "paceapi"
+version = "0.0.0"
+description = "Rate limiting, caching and traffic management for Starlette and FastAPI."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Rushil Srivastava" }]
+requires-python = ">=3.12"
+keywords = ["asgi", "cache", "caching", "fastapi", "rate-limit", "rate-limiting", "redis", "starlette", "throttling"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Framework :: AsyncIO",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = ["starlette>=1.0"]
+
+[project.urls]
+Documentation = "https://rushilsrivastava.github.io/paceapi/"
+Changelog = "https://github.com/rushilsrivastava/paceapi/blob/main/CHANGELOG.md"
+Issues = "https://github.com/rushilsrivastava/paceapi/issues"
+Source = "https://github.com/rushilsrivastava/paceapi"
+
+[dependency-groups]
+dev = [
+    { include-group = "docs" },
+    { include-group = "lint" },
+    { include-group = "release" },
+    { include-group = "test" },
+    { include-group = "types" },
+]
+docs = [
+    "mkdocstrings-python>=2.0.11",
+    "zensical>=0.1.4",
+]
+lint = [
+    "ruff>=0.17.6",
+    "typos>=1.52.2",
+    "zizmor>=1.33.1",
+]
+release = [
+    "twine>=7.0.0",
+]
+test = [
+    "coverage>=7.18.0",
+    "pytest>=9.2.0",
+]
+types = [
+    "mypy>=2.4.1",
+    "pyright>=1.1.414",
+    "ty>=0.0.115",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812", # trailing commas are the formatter's job
+    "ISC001", # implicit string concatenation is the formatter's job
+    "CPY001", # no per-file copyright headers; LICENSE covers the project
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "D",      # test names say what they check
+    "S101",   # tests assert
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+
+[tool.mypy]
+files = ["src", "tests"]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+parallel = true
+relative_files = true
+source_pkgs = ["paceapi"]
+
+[tool.coverage.paths]
+source = ["src/paceapi", "*/src/paceapi", "*\\src\\paceapi", "*/site-packages/paceapi"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "@overload"]
+
+[tool.typos.files]
+extend-exclude = ["uv.lock"]

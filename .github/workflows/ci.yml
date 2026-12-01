@@ -1,0 +1,217 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  FORCE_COLOR: "1"
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --only-group lint
+      - name: Check formatting
+        run: uv run --no-sync ruff format --check
+      - name: Lint
+        run: uv run --no-sync ruff check --output-format=github
+      - name: Check spelling
+        run: uv run --no-sync typos
+
+  types:
+    name: Types (target ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.15"]
+    env:
+      TARGET: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: uv sync --locked --no-default-groups --group types --group test
+      - name: pyright
+        run: uv run --no-sync pyright --pythonversion "$TARGET"
+      - name: mypy
+        run: uv run --no-sync mypy --python-version "$TARGET"
+      - name: ty (informational, does not gate)
+        run: uv run --no-sync ty check --python-version "$TARGET"
+        continue-on-error: true
+
+  test:
+    name: Test (${{ matrix.os }}, ${{ matrix.python }}, ${{ matrix.resolution }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.12", "3.13", "3.14", "3.15"]
+        resolution: [lowest-direct, highest]
+        include:
+          - { os: macos-latest, python: "3.12", resolution: highest }
+          - { os: macos-latest, python: "3.15", resolution: highest }
+          - { os: windows-latest, python: "3.12", resolution: highest }
+          - { os: windows-latest, python: "3.15", resolution: highest }
+    env:
+      RESOLUTION: ${{ matrix.resolution }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python }}
+      # Deliberately not --locked: this job proves the declared version ranges,
+      # from their floors (lowest-direct) to whatever is newest today (highest).
+      - name: Install
+        run: uv sync --no-default-groups --group test --resolution "$RESOLUTION" --upgrade
+      - name: Test
+        run: uv run --no-sync coverage run -m pytest
+      - name: Upload coverage data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.resolution }}
+          path: .coverage.*
+          include-hidden-files: true
+          if-no-files-found: error
+
+  coverage:
+    name: Coverage
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # lets Codecov accept the upload without a stored token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --no-default-groups --group test
+      - name: Download coverage data
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+      - name: Combine
+        run: uv run --no-sync coverage combine
+      - name: Enforce 100% coverage
+        run: uv run --no-sync coverage report
+      - name: Write XML report
+        run: uv run --no-sync coverage xml
+      - name: Upload to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: coverage.xml
+          use_oidc: true
+          fail_ci_if_error: false
+
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --no-default-groups --group docs
+      - name: Build
+        run: uv run --no-sync zensical build --strict
+
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --no-default-groups --group release --no-install-project
+      - name: Build
+        run: uv build
+      - name: Check metadata and README rendering
+        run: uv run --no-sync twine check --strict dist/*
+      - name: Check the wheel ships the type marker
+        run: unzip -Z1 dist/*.whl | grep -x "paceapi/py.typed"
+      - name: Check the sdist holds only what it should
+        run: |
+          if tar -tzf dist/*.tar.gz | grep -vE '^paceapi-[^/]+/(PKG-INFO|LICENSE|README\.md|pyproject\.toml(\.orig)?|src(/.*)?)?$'; then
+            echo "::error::unexpected files in the sdist"
+            exit 1
+          fi
+      - name: Smoke-test the installed wheel
+        run: |
+          uv venv .smoke
+          uv pip install --python .smoke dist/*.whl
+          .smoke/bin/python -c "import paceapi; print(paceapi.__version__)"
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  all-green:
+    name: all-green
+    if: always()
+    needs: [lint, types, test, coverage, docs, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}

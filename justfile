@@ -1,0 +1,56 @@
+# List the available recipes.
+default:
+    @just --list
+
+# Install every dependency group into .venv.
+install:
+    uv sync
+
+# Format the code and apply safe lint fixes.
+fmt:
+    uv run ruff format
+    uv run ruff check --fix
+
+# Lint without changing any files.
+lint:
+    uv run ruff format --check
+    uv run ruff check
+    uv run typos
+    uv run zizmor .github
+
+# Lint the GitHub workflows. Needs actionlint installed separately.
+workflows:
+    actionlint
+
+# Type-check with both gating checkers.
+types:
+    uv run pyright
+    uv run mypy
+
+# Run the test suite. Extra arguments go to pytest.
+test *args:
+    uv run pytest {{ args }}
+
+# Run the test suite under the 100% coverage gate.
+cov:
+    uv run coverage erase
+    uv run coverage run -m pytest
+    uv run coverage combine
+    uv run coverage report
+
+# Run every gate, as CI does.
+check: lint types cov docs build
+
+# Build the documentation in strict mode.
+docs:
+    uv run zensical build --strict
+
+# Serve the documentation locally with live reload.
+docs-serve:
+    uv run zensical serve
+
+# Build the sdist and wheel, then check what was built.
+build:
+    rm -rf dist
+    uv build
+    uv run twine check --strict dist/*
