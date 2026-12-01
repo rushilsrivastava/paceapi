@@ -25,6 +25,9 @@ and FastAPI. It is async-native, strictly typed, and depends only on Starlette.
   Anything else is an optional extra, imported only by the one module that
   needs it: `redis` by `paceapi/stores/redis.py`.
 - Test the Redis store against the real servers, never a fake.
+- Use asyncio for timeouts, locks and tasks. Do not import anyio in the
+  library. Where no such primitive is needed, plain `async` and `await` keep
+  the code independent of the event loop.
 - No global mutable state, metaclasses or monkeypatching.
 - Keep modules small: one concept each, roughly 300 lines at most.
 - Only modules under `paceapi/integrations/` may import FastAPI.

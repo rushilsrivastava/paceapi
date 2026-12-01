@@ -13,6 +13,10 @@ type StoreErrorPolicy = Literal["allow", "deny", "raise"]
 """What a limiter does when its store fails: let the request through, turn it
 away, or raise the store's error."""
 
+type StoreErrorOutcome = Literal["allow", "deny", "raise", "fallback"]
+"""What happened to the request whose store failed: one of the policies, or it
+was counted in the fallback store instead."""
+
 
 @dataclass(frozen=True, slots=True)
 class DecisionEvent:
@@ -37,11 +41,12 @@ class StoreErrorEvent:
 
     Attributes:
         error: What the store raised.
-        outcome: What the limiter did about it.
+        outcome: What happened to the request. `"fallback"` means it was
+            counted in the limiter's fallback store.
     """
 
     error: Exception
-    outcome: StoreErrorPolicy
+    outcome: StoreErrorOutcome
 
 
 class Observer(Protocol):

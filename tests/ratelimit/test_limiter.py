@@ -306,7 +306,8 @@ async def test_a_store_outage_is_logged_once_however_many_requests_fail(
 ) -> None:
     store = RelayStore()
     store.down = True
-    limiter = Limiter(store, clock=FrozenClock())
+    # No pause, so that all fifty requests reach the store and fail.
+    limiter = Limiter(store, clock=FrozenClock(), store_cooldown=None)
     with caplog.at_level(logging.INFO, logger="paceapi"):
         for _ in range(50):
             await limiter.hit("u", "5/minute")
@@ -319,7 +320,7 @@ async def test_intermittent_store_failures_do_not_flood_the_log(
     caplog: pytest.LogCaptureFixture, uptime: Uptime
 ) -> None:
     store = RelayStore()
-    limiter = Limiter(store, clock=FrozenClock())
+    limiter = Limiter(store, clock=FrozenClock(), store_cooldown=None)
     with caplog.at_level(logging.INFO, logger="paceapi"):
         for index in range(100):
             store.down = index % 2 == 0
@@ -332,7 +333,9 @@ async def test_an_outage_that_continues_is_logged_again_after_a_while(
 ) -> None:
     store = RelayStore()
     store.down = True
-    limiter = Limiter(store, clock=FrozenClock(), on_store_error="deny")
+    # No pause after a failure, so that every request here reaches the store and fails:
+    # this test is about how often that is logged.
+    limiter = Limiter(store, clock=FrozenClock(), on_store_error="deny", store_cooldown=None)
     with caplog.at_level(logging.INFO, logger="paceapi"):
         await limiter.hit("u", "5/minute")
         uptime.now += 30
@@ -347,7 +350,7 @@ async def test_recovery_is_logged_once_the_store_has_stayed_up(
     caplog: pytest.LogCaptureFixture, uptime: Uptime
 ) -> None:
     store = RelayStore()
-    limiter = Limiter(store, clock=FrozenClock())
+    limiter = Limiter(store, clock=FrozenClock(), store_cooldown=None)
     with caplog.at_level(logging.INFO, logger="paceapi"):
         store.down = True
         await limiter.hit("u", "5/minute")
@@ -430,3 +433,26 @@ def test_passing_a_class_where_an_instance_is_needed_fails_at_once() -> None:
 def test_a_limiter_reports_headers_in_the_default_style_unless_told_otherwise() -> None:
     assert Limiter().headers is X_RATE_LIMIT
     assert Limiter(headers=None).headers is None
+
+
+async def test_a_cost_no_rate_could_allow_is_turned_away_like_any_other_that_does_not_fit() -> None:
+    # A number this large cannot even be a float. It must not break the store, because
+    # a failing store lets requests through, and here the caller chose the number.
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow(), on_store_error="raise")
+    huge = await limiter.hit("u", "3/minute", cost=10**400)
+    assert not huge.allowed
+    assert [(await limiter.hit("u", "3/minute")).allowed for _ in range(4)] == [True] * 3 + [False]
+
+
+async def test_a_large_cost_that_a_rate_can_hold_is_counted_exactly() -> None:
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
+    decision = await limiter.hit("u", Rate(2**50, 60.0), cost=2**40)
+    assert (decision.allowed, decision.remaining) == (True, 2**50 - 2**40)
+
+
+@pytest.mark.parametrize("cost", [1.5, "2", None, True])
+async def test_a_cost_that_is_not_a_whole_number_is_the_callers_mistake(cost: object) -> None:
+    # Raised to the caller whatever the policy for a failing store, because no store failed.
+    limiter = Limiter(clock=FrozenClock(), on_store_error="allow")
+    with pytest.raises(TypeError, match="cost must be a whole number"):
+        await limiter.hit("u", "3/minute", cost=cast("int", cost))

@@ -32,9 +32,11 @@ Issues = "https://github.com/rushilsrivastava/paceapi/issues"
 Source = "https://github.com/rushilsrivastava/paceapi"
 
 [project.optional-dependencies]
-# The oldest redis-py the whole suite passes with. The floor here and in the
-# test group below are kept the same by a test, and CI proves it.
-redis = ["redis>=5.0.1"]
+# redis-py 5.3 to 7 open connections one at a time, which makes a burst on a
+# cold pool look like an outage, so the store refuses anything older than 8.
+# The floor here and in the test group below are kept the same by a test, and
+# CI proves the suite passes with it.
+redis = ["redis>=8.0.0"]
 
 [dependency-groups]
 dev = [
@@ -67,7 +69,7 @@ test = [
     "httpx2>=2.17.0",
     "hypothesis>=6.170.27",
     "pytest>=9.2.0",
-    "redis>=5.0.1",
+    "redis>=8.0.0",
 ]
 types = [
     "mypy>=2.4.1",

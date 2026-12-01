@@ -1,6 +1,7 @@
 """The Redis store, against real servers."""
 
 import asyncio
+import logging
 from typing import cast
 
 import pytest
@@ -15,6 +16,8 @@ from tests.stores.conformance import FW, LimiterStoreContract, Probe
 from tests.stores.servers import SERVERS, Counting, Plain, Prefixed, address
 
 pytestmark = pytest.mark.anyio
+
+TB = TokenBucket()
 
 
 async def test_each_server_answers(redis_client: Redis, prefix: str) -> None:
@@ -272,6 +275,30 @@ async def test_a_burst_larger_than_the_connection_pool_waits_its_turn(
     assert sum(decisions[0].allowed for decisions in results) == 10
 
 
+async def test_a_burst_over_many_keys_with_an_algorithm_of_ones_own_stays_inside_the_pool(
+    redis_client: Redis, request: pytest.FixtureRequest, prefix: str
+) -> None:
+    # Taking turns at a key does not help here: every caller has a key to itself.
+    server = request.node.callspec.params["redis_client"]
+    small = from_url(address(server, SERVERS[server]), max_connections=4)
+    try:
+        store = Prefixed(RedisStore(small), prefix)
+        results = await asyncio.gather(
+            *(
+                store.apply(
+                    [Bucket(f"caller-{n}", Plain(FW), Rate(10, 3600.0))],
+                    cost=1,
+                    force=False,
+                    now=0.0,
+                )
+                for n in range(100)
+            )
+        )
+    finally:
+        await small.aclose()
+    assert all(decisions[0].allowed for decisions in results)
+
+
 async def test_a_cost_given_as_true_counts_as_one(store: Prefixed) -> None:
     # A cost dependency can return a bool, and the memory store counts True as 1.
     bucket = Bucket("k", FW, Rate(3, 60.0))
@@ -365,3 +392,165 @@ async def test_a_client_that_decodes_replies_works_the_same(
         await decoding.aclose()
     assert [decision.allowed for decision in taken] == [True, True, False]
     assert [decision.remaining for decision in taken] == [1, 0, 0]
+
+
+def named(prefix: str, name: str, algorithm: Algorithm, rate: Rate) -> Bucket:
+    """A bucket whose key no other test uses, for a store that is not wrapped."""
+    return Bucket(f"{{{prefix}}}:{name}", algorithm, rate)
+
+
+async def test_a_turn_is_a_place_in_line_that_is_kept_until_it_is_given_up(
+    redis_client: Redis, request: pytest.FixtureRequest, prefix: str
+) -> None:
+    server = request.node.callspec.params["redis_client"]
+    small = from_url(address(server, SERVERS[server]), max_connections=2)  # room for one call
+    try:
+        store = RedisStore(small)
+        first = named(prefix, "first", FW, Rate(5, 60.0))
+        second = named(prefix, "second", FW, Rate(5, 60.0))
+        async with store.turn([first]) as ready:
+            behind = asyncio.ensure_future(store.apply([second], cost=1, force=False, now=0.0))
+            await asyncio.sleep(0.05)
+            assert not behind.done()  # it is waiting in line
+            # The one whose turn it is does not wait again, however long it took to get here.
+            (decision,) = await asyncio.wait_for(
+                ready.apply([first], cost=1, force=False, now=0.0), timeout=5
+            )
+            assert decision.remaining == 4
+            assert not behind.done()
+        (after,) = await asyncio.wait_for(behind, timeout=5)
+        assert after.remaining == 4
+    finally:
+        await small.aclose()
+
+
+async def test_with_an_algorithm_of_their_own_callers_wait_in_line_for_their_key(
+    redis_client: Redis, prefix: str
+) -> None:
+    store = RedisStore(redis_client)
+    hot = named(prefix, "hot", Plain(FW), Rate(5, 60.0))
+    other = named(prefix, "other", Plain(FW), Rate(5, 60.0))
+    async with store.turn([hot]):
+        same_key = asyncio.ensure_future(store.apply([hot], cost=1, force=False, now=0.0))
+        (elsewhere,) = await asyncio.wait_for(
+            store.apply([other], cost=1, force=False, now=0.0), timeout=5
+        )
+        await asyncio.sleep(0.05)
+        assert elsewhere.remaining == 4  # another key is not held up
+        assert not same_key.done()  # the same key is
+    (decision,) = await asyncio.wait_for(same_key, timeout=5)
+    assert decision.remaining == 4
+
+
+async def test_callers_waiting_for_a_key_hold_no_place_in_the_pool_meanwhile(
+    redis_client: Redis, request: pytest.FixtureRequest, prefix: str
+) -> None:
+    server = request.node.callspec.params["redis_client"]
+    small = from_url(address(server, SERVERS[server]), max_connections=4)  # two calls at a time
+    try:
+        store = RedisStore(small)
+        hot = named(prefix, "hot", Plain(FW), Rate(100, 60.0))
+        other = named(prefix, "other", Plain(FW), Rate(100, 60.0))
+        async with store.turn([hot]):  # the key, and one of the two places
+            waiting = [
+                asyncio.ensure_future(store.apply([hot], cost=1, force=False, now=0.0))
+                for _ in range(3)
+            ]
+            await asyncio.sleep(0.02)
+            # Were the three to take a place each before their turn at the key, one busy
+            # key would leave no place for anyone else.
+            (elsewhere,) = await asyncio.wait_for(
+                store.apply([other], cost=1, force=False, now=0.0), timeout=5
+            )
+            assert elsewhere.remaining == 99
+        await asyncio.wait_for(asyncio.gather(*waiting), timeout=5)
+    finally:
+        await small.aclose()
+
+
+@pytest.mark.parametrize("algorithm", [FW, Plain(FW)], ids=["in Redis", "in Python"])
+async def test_giving_up_a_wait_in_line_costs_nobody_their_place(
+    algorithm: Algorithm, redis_client: Redis, request: pytest.FixtureRequest, prefix: str
+) -> None:
+    server = request.node.callspec.params["redis_client"]
+    small = from_url(address(server, SERVERS[server]), max_connections=2)
+    try:
+        store = RedisStore(small)
+        bucket = named(prefix, "k", algorithm, Rate(100, 60.0))
+        async with store.turn([bucket]):
+            waiting = [
+                asyncio.ensure_future(store.apply([bucket], cost=1, force=False, now=0.0))
+                for _ in range(6)
+            ]
+            await asyncio.sleep(0.02)
+            for request_ in waiting[::2]:
+                request_.cancel()
+        answered = await asyncio.wait_for(
+            asyncio.gather(*waiting, return_exceptions=True), timeout=5
+        )
+        counted = [reply for reply in answered if not isinstance(reply, BaseException)]
+        assert len(counted) == 3
+        # The line is as it was: the next caller gets its turn at once, and nothing is owed.
+        (decision,) = await asyncio.wait_for(
+            store.apply([bucket], cost=1, force=False, now=0.0), timeout=5
+        )
+        assert decision.remaining == 100 - 4
+    finally:
+        await small.aclose()
+
+
+async def test_a_forced_cost_is_counted_however_often_its_key_changes(
+    store: Prefixed, redis_client: Redis, prefix: str
+) -> None:
+    # Forced means counted. Giving up after so many lost races would drop a cost for work
+    # that has already been done.
+    bucket = Bucket("k", Probe(keep=60.0), Rate(1, 60.0))
+    meddling = Meddling(redis_client, store, bucket, times=40)
+    racing = Prefixed(RedisStore(cast("Redis", meddling)), prefix)
+    (decision,) = await asyncio.wait_for(
+        racing.apply([bucket], cost=1, force=True, now=0.0), timeout=20
+    )
+    assert decision.allowed
+    assert meddling.left == 0
+    assert meddling.writes == 41  # forty lost races, more than an unforced cost is given
+
+
+async def test_giving_up_on_a_key_is_logged_but_not_for_every_request(
+    store: Prefixed, redis_client: Redis, prefix: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    bucket = Bucket("k", Probe(keep=60.0), Rate(1, 60.0))
+    meddling = Meddling(redis_client, store, bucket, times=10_000)
+    racing = Prefixed(RedisStore(cast("Redis", meddling)), prefix)
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        for _ in range(2):
+            (decision,) = await asyncio.wait_for(
+                racing.apply([bucket], cost=1, force=False, now=0.0), timeout=20
+            )
+            assert not decision.allowed
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert "answered as over the limit" in caplog.records[0].getMessage()
+
+
+@pytest.mark.parametrize("algorithm", [TB, Plain(TB)], ids=["in Redis", "in Python"])
+async def test_a_debt_too_long_for_redis_to_time_is_remembered_all_the_same(
+    algorithm: Algorithm, store: Prefixed, redis_client: Redis
+) -> None:
+    # Two forced costs this large take longer to pay off than Redis can express as a
+    # lifetime. Refusing them would be a store failure, and those let requests through.
+    bucket = Bucket("k", algorithm, Rate(100, 60.0))
+    for _ in range(2):
+        (forced,) = await store.apply([bucket], cost=2**53, force=True, now=None)
+        assert not forced.allowed
+    (after,) = await store.apply([bucket], cost=1, force=False, now=None)
+    assert not after.allowed
+    century = 100 * 366 * 24 * 3600 * 1000
+    assert century / 2 < await redis_client.pttl(store.key("k")) <= century
+
+
+@pytest.mark.parametrize("algorithm", [FW, Plain(FW)], ids=["in Redis", "in Python"])
+async def test_a_period_longer_than_redis_can_time_still_counts(
+    algorithm: Algorithm, store: Prefixed
+) -> None:
+    bucket = Bucket("k", algorithm, Rate(2, 1e18))
+    taken = [(await store.apply([bucket], cost=1, force=False, now=None))[0] for _ in range(3)]
+    assert [decision.allowed for decision in taken] == [True, True, False]

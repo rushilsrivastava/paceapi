@@ -21,34 +21,43 @@ class Reporter:
     """Logs store outages, recoveries and observer failures without flooding."""
 
     def __init__(self) -> None:
-        self._outage_logged = -math.inf
+        # When each store's outage was last logged: the first, then the fallback.
+        self._outage_logged = [-math.inf, -math.inf]
         self._observer_logged = -math.inf
         self._last_failure: float | None = None
 
-    def store_failed(self, error: Exception, *, doing: str) -> None:
-        """Record a store failure, logging it if this outage has not been logged lately.
+    def store_failed(self, error: Exception, *, doing: str, fallback: bool = False) -> None:
+        """Record a store failure, logging it if that store's outage has not been logged lately.
 
         Args:
             error: What the store raised.
-            doing: What is happening to requests meanwhile: "allowed" or "denied".
+            doing: What is happening to requests meanwhile, such as "allowed".
+            fallback: Whether it was the fallback store that failed.
         """
         now = monotonic()
-        self._last_failure = now
-        if now - self._outage_logged >= INTERVAL:
-            self._outage_logged = now
+        if not fallback:
+            self._last_failure = now
+        if now - self._outage_logged[fallback] >= INTERVAL:
+            self._outage_logged[fallback] = now
+            which = (
+                "fallback rate-limit store failed as well"
+                if fallback
+                else "rate-limit store failed"
+            )
             _logger.error(
-                "The rate-limit store failed; requests are being %s. "
+                "The %s; requests are being %s. "
                 "This is logged at most once every %d seconds while it lasts.",
+                which,
                 doing,
                 INTERVAL,
                 exc_info=error,
             )
 
     def store_worked(self) -> None:
-        """Record a store success, logging a recovery once the store has stayed up."""
+        """Record that the first store worked, logging a recovery once it has stayed up."""
         if self._last_failure is not None and monotonic() - self._last_failure >= INTERVAL:
             self._last_failure = None
-            self._outage_logged = -math.inf
+            self._outage_logged = [-math.inf, -math.inf]
             _logger.info("The rate-limit store has recovered.")
 
     def observer_failed(self, error: Exception) -> None:

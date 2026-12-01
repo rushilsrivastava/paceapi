@@ -50,6 +50,19 @@ def test_the_redis_store_says_how_to_install_what_it_needs(
         without(monkeypatch, "redis")
 
 
+def test_a_redis_py_older_than_eight_is_refused_and_told_how_to_upgrade(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Versions 5.3 to 7 open connections one at a time. A burst on a cold pool then waits
+    # long enough to be taken for an outage, and is let through.
+    import redis  # noqa: PLC0415 - only this test needs it
+
+    monkeypatch.delitem(sys.modules, "paceapi.stores.redis", raising=False)
+    monkeypatch.setattr(redis, "__version__", "7.4.1")
+    with pytest.raises(ImportError, match=r"redis-py 8 or newer.*7\.4\.1.*pip install -U"):
+        importlib.import_module("paceapi.stores.redis")
+
+
 def test_a_redis_py_missing_one_of_its_own_dependencies_says_which(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

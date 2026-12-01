@@ -24,7 +24,7 @@ process shares one count:
 --8<-- "examples/redis_store.py:store"
 ```
 
-It needs redis-py 5.0.1 or newer, which comes with the `redis` extra:
+It needs redis-py 8 or newer, which comes with the `redis` extra:
 
 ```bash
 pip install "paceapi[redis]"
@@ -46,7 +46,9 @@ Nothing else about your limits changes.
 - **A burst waits its turn.** redis-py's connection pool raises when it runs
   out of connections, and a limiter that treated that as a failure would let
   the burst through. The store never has more than half of the client's pool
-  in use at once, and the rest of a burst queues.
+  in use at once, and the rest of a burst waits in line. A limiter does not
+  count that wait against its timeout. Each store takes half of its client's
+  pool, so limiters that share a client should share the store as well.
 - **Valkey works too.** The store is tested against Redis 7, Redis 8 and
   Valkey 8.
 
@@ -82,17 +84,15 @@ until those keys expire. When the server is full, what happens depends on its
 - With an eviction policy, Redis may drop a counter early. That caller's count
   starts again, so the limit is briefly more generous than you set it.
 - With `noeviction`, which is Redis's default, writes fail. The limiter treats
-  that as it treats any other failure of the store.
+  that as it treats any other [failure of the store](failure-modes.md).
 
 For limits that must hold, give Redis room to spare or an instance of its own.
 
 ### When Redis cannot be reached
 
-A limiter decides what a failed store means through `on_store_error`. The
-default, `"allow"`, lets the request through and logs the failure, because a
-rate limiter that takes your API down with it is worse than one that is
-briefly absent. `"deny"` turns requests away, and `"raise"` raises the
-store's error for your own handling.
+A slow or unreachable Redis does not hold up every request, and limits can
+carry on from memory in the meantime. [Failure modes](failure-modes.md)
+explains how.
 
 ### An algorithm of your own
 
@@ -103,8 +103,10 @@ write that only goes through if nothing changed in the meantime.
 That costs two round trips for each limit. Requests for one caller that arrive
 in the same process take turns. Across processes a write can lose to another
 and has to be tried again; one that keeps losing is in the end answered as over
-the limit, never let through uncounted. For a limit that is busy across many
-processes, the built-in algorithms are the better choice.
+the limit, never let through uncounted, and a warning is logged at most once a
+minute. A forced cost keeps being tried for as long as its caller waits. For a
+limit that is busy across many processes, the built-in algorithms are the
+better choice.
 
 ## A store of your own
 
@@ -112,3 +114,10 @@ A store is anything with the `apply` method of
 [`LimiterStore`][paceapi.stores.limiting.LimiterStore]. The rules it has to
 keep are written there, and [`evaluate`][paceapi.stores.limiting.evaluate] does
 the part that is the same for every store.
+
+If your store makes calls wait in line, as one with a connection pool does,
+give it the `turn` method of
+[`QueueingStore`][paceapi.stores.limiting.QueueingStore] as well. A limiter
+then waits there before it starts its timeout, so that a long line is not
+taken for a slow server. A store that wraps another has to pass `turn` on to
+it for the same reason.

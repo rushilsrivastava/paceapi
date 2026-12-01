@@ -49,6 +49,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "per_user",
         "plan_tiers",
         "quickstart",
+        "redis_fallback",
         "redis_store",
         "several_limits",
         "tenant_quota",

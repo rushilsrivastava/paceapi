@@ -110,6 +110,9 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 - **Counts shared by every process:** a Redis store that checks and counts a
   limit in one round trip, tested against Redis 7, Redis 8 and Valkey 8. The
   default keeps counts in memory, which needs no setup.
+- **A Redis outage that stays a Redis outage:** a slow store is given up on,
+  one that keeps failing is left alone for a moment, and limits can carry on
+  from memory until it is back.
 - **Mistakes that show up early:** a rate that cannot be read fails when the
   app starts, and a key that names nobody fails the request, so a limit is
   never switched off without anyone noticing.
@@ -133,7 +136,7 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 
 - Python 3.12 or newer.
 - Starlette 0.44 or newer, which is installed with paceapi.
-- For the Redis store, redis-py 5.0.1 or newer, through
+- For the Redis store, redis-py 8 or newer, through
   `pip install "paceapi[redis]"`, and Redis 7 or newer or Valkey 8 or newer.
 - FastAPI 0.115.7 or newer for the limits shown above. paceapi does not
   install FastAPI: it uses the one your app already has.

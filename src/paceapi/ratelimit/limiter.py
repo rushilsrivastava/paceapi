@@ -1,7 +1,6 @@
 """The limiter: turns keys and rates into one decision."""
 
 import hashlib
-import inspect
 from collections.abc import Awaitable, Callable, Generator, Sequence
 from contextlib import contextmanager
 from typing import Final, Literal, final
@@ -9,7 +8,9 @@ from urllib.parse import quote
 
 from paceapi.clock import Clock
 from paceapi.keys import Key
-from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
+from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
+from paceapi.ratelimit._guard import Guard, open_decision
+from paceapi.ratelimit._options import check_options, check_text, whole_cost
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit.algorithms import SlidingWindow
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
@@ -31,8 +32,6 @@ type CostSource = Callable[..., int] | Callable[..., Awaitable[int]]
 
 type MissingKeyPolicy = Literal["error", "skip"]
 """What a limit does when its key returns `None`: fail loudly, or not apply."""
-
-_POLICIES: Final[frozenset[str]] = frozenset({"allow", "deny", "raise"})
 
 _LONGEST_PART: Final = 128
 """Key parts longer than this many characters are stored as a digest instead."""
@@ -62,11 +61,25 @@ class Limiter:
             keys apart from anything else in the same store.
         enabled: Whether to limit at all. When false every call is allowed
             and the store is never touched.
-        on_store_error: What to do when the store fails: `"allow"` the
+        on_store_error: What to do when no store can count: `"allow"` the
             request, `"deny"` it, or `"raise"` the store's error. With
             `"allow"` and `"deny"` the failure is logged on the `paceapi`
             logger, at most once a minute while it lasts, and once more when
             the store has recovered.
+        store_timeout: The longest one call to the store may take, in
+            seconds. A call that takes longer is given up on and counts as
+            a failure. Time spent waiting in line for the store, or with
+            the event loop held up, does not count. Opening a connection
+            does. `None` waits for as long as the store takes.
+        store_cooldown: The longest a store that keeps failing is left
+            alone between two attempts, in seconds. After three failures
+            in a row, one request at a time finds out whether the store is
+            back, and the others do not wait on it. `None` tries the store
+            on every request.
+        fallback: A second store to count in while the first is failing,
+            such as a `MemoryStore()` behind a Redis store. Limits then hold
+            for each process until the first store is back. If it fails
+            too, `on_store_error` decides.
         observers: Told about every decision and every store failure. Their
             methods are called synchronously. An observer that raises is
             logged, at most once a minute, and otherwise ignored.
@@ -74,9 +87,11 @@ class Limiter:
             headers. `None` sends none, apart from `Retry-After` on a denial.
 
     Raises:
-        TypeError: If `store` or `algorithm` is a class instead of an
-            instance, or an observer's methods are async.
-        ValueError: If `on_store_error` is not one of the three policies.
+        TypeError: If `store`, `fallback` or `algorithm` is a class instead
+            of an instance, an observer's methods are async, or a timeout
+            is not a number.
+        ValueError: If `on_store_error` is not one of the three policies,
+            or a timeout is not more than zero.
 
     Attributes:
         enabled: Whether the limiter is limiting. It can be changed at any time.
@@ -94,17 +109,28 @@ class Limiter:
         on_store_error: StoreErrorPolicy = "allow",
         observers: Sequence[Observer] = (),
         headers: HeaderStyle | None = X_RATE_LIMIT,
+        store_timeout: float | None = 1.0,
+        store_cooldown: float | None = 1.0,
+        fallback: LimiterStore | None = None,
     ) -> None:
-        _check_options(store, algorithm, on_store_error, observers)
+        check_options(store, fallback, algorithm, on_store_error, observers)
         self.enabled: bool = enabled
         self.headers: Final[HeaderStyle | None] = headers
         self._report = Reporter()
-        self._store: LimiterStore = MemoryStore() if store is None else store
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
         self._clock = clock
         self._prefix = _part(prefix)
-        self._on_store_error: StoreErrorPolicy = on_store_error
         self._observers = tuple(observers)
+        self._guard = Guard(
+            MemoryStore() if store is None else store,
+            fallback=fallback,
+            timeout=store_timeout,
+            cooldown=store_cooldown,
+            clock=clock,
+            on_error=on_store_error,
+            report=self._report,
+            tell=lambda event: self._tell(lambda observer: observer.on_store_error(event)),
+        )
 
     async def hit(
         self, key: str, *rates: RateLike, cost: int = 1, scope: str = "", force: bool = False
@@ -129,32 +155,28 @@ class Limiter:
             the longest wait, or else the one with the least remaining.
 
         Raises:
-            TypeError: If no rate is given, or the key or scope is not a string.
+            TypeError: If no rate is given, the key or scope is not a
+                string, or the cost is not a whole number.
             ValueError: If the cost is negative.
             InvalidRateError: If a rate given as text cannot be read.
         """
         if not rates:
             msg = "hit() needs at least one rate, such as '100/minute'."
             raise TypeError(msg)
-        if cost < 0:
-            msg = f"cost must not be negative; got {cost!r}."
-            raise ValueError(msg)
-        _check_text(key=key, scope=scope)
+        cost = whole_cost(cost)
+        check_text(key=key, scope=scope)
         distinct = tuple(dict.fromkeys(as_rate(rate) for rate in rates))
         if not self.enabled:
-            return _open(distinct[0])
+            return open_decision(distinct[0])
 
         buckets = [
             Bucket(self._bucket_key(scope, key, rate), self._algorithm, rate) for rate in distinct
         ]
         now = None if self._clock is None else self._clock.now()
-        try:
-            decisions = await self._store.apply(buckets, cost=cost, force=force, now=now)
-        except Exception as error:  # noqa: BLE001 - any store failure follows the configured policy
-            return self._store_failed(error, distinct[0])
-
-        self._report.store_worked()
-        decision = _combine(decisions)
+        counted = await self._guard.apply(buckets, cost=cost, force=force, now=now)
+        if isinstance(counted, Decision):  # the store failed, and this is the policy's answer
+            return counted
+        decision = _combine(counted)
         event = DecisionEvent(key, scope, cost, decision)
         self._tell(lambda observer: observer.on_decision(event))
         return decision
@@ -249,54 +271,6 @@ class Limiter:
         caller = f"{{{_part(scope)}:{_part(key)}}}"
         return f"{self._prefix}:{caller}:{rate}:{self._algorithm.name}"
 
-    def _store_failed(self, error: Exception, rate: Rate) -> Decision:
-        event = StoreErrorEvent(error, self._on_store_error)
-        self._tell(lambda observer: observer.on_store_error(event))
-        if self._on_store_error == "raise":
-            raise error
-        if self._on_store_error == "deny":
-            self._report.store_failed(error, doing="denied")
-            return Decision(allowed=False, rate=rate, remaining=0, reset_after=1.0, retry_after=1.0)
-        self._report.store_failed(error, doing="allowed")
-        return _open(rate)
-
-
-def _check_options(
-    store: object, algorithm: object, on_store_error: str, observers: Sequence[Observer]
-) -> None:
-    """Refuse configuration that could only fail, or fail silently, at request time.
-
-    The arguments are typed loosely on purpose: this guards callers the type
-    checker never saw.
-    """
-    for name, value in (("store", store), ("algorithm", algorithm)):
-        if isinstance(value, type):
-            msg = f"{name} must be an instance, not a class; write {value.__name__}()."
-            raise TypeError(msg)
-    if on_store_error not in _POLICIES:
-        msg = f"on_store_error must be 'allow', 'deny' or 'raise', not {on_store_error!r}."
-        raise ValueError(msg)
-    for observer in observers:
-        for method in (observer.on_decision, observer.on_store_error):
-            if inspect.iscoroutinefunction(method):
-                owner = type(observer).__name__
-                msg = (
-                    f"{owner}.{method.__name__} is async, but observers are called "
-                    "synchronously and would never run. Make it a plain method."
-                )
-                raise TypeError(msg)
-
-
-def _check_text(**parts: object) -> None:
-    """Make sure the key and scope are strings, and say so plainly if not."""
-    for name, value in parts.items():
-        if not isinstance(value, str):
-            msg = (
-                f"{name} must be a string, not {type(value).__name__}; "
-                "convert it first, for example with str()."
-            )
-            raise TypeError(msg)
-
 
 def _part(text: str) -> str:
     """Make one part of a storage key.
@@ -310,11 +284,6 @@ def _part(text: str) -> str:
     if len(encoded) > _LONGEST_PART:
         return "#" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
     return encoded
-
-
-def _open(rate: Rate) -> Decision:
-    """The decision that lets a request through without having counted it."""
-    return Decision(allowed=True, rate=rate, remaining=rate.limit, reset_after=0.0, retry_after=0.0)
 
 
 def _combine(decisions: Sequence[Decision]) -> Decision:

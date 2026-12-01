@@ -16,3 +16,12 @@ class MissingKeyError(PaceError):
     anonymous request. Cover that case with `first_of(...)`, or pass
     `on_missing_key="skip"` to the limit if such requests should not be limited.
     """
+
+
+class StoreUnavailableError(PaceError):
+    """A request was not counted because its store keeps failing and is being left alone.
+
+    Raised only by a limiter with `on_store_error="raise"`, for a request that
+    did not try the store at all. Its cause is what the store last failed with.
+    A request that did try the store gets the store's own error.
+    """

@@ -36,7 +36,14 @@ from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle, XRateLimitHeaders
 from paceapi.ratelimit.limiter import RateLimitDependency
 from paceapi.rates import as_rate
-from paceapi.stores.limiting import Algorithm, Bucket, LimiterStore, State, evaluate
+from paceapi.stores.limiting import (
+    Algorithm,
+    Bucket,
+    LimiterStore,
+    QueueingStore,
+    State,
+    evaluate,
+)
 from paceapi.stores.redis import RedisStore
 from paceapi.testing import FrozenClock
 
@@ -94,7 +101,7 @@ def test_events_have_the_documented_types() -> None:
     assert_type(happened.decision, Decision)
     failed = StoreErrorEvent(RuntimeError("down"), "allow")
     assert_type(failed.error, Exception)
-    assert_type(failed.outcome, Literal["allow", "deny", "raise"])
+    assert_type(failed.outcome, Literal["allow", "deny", "raise", "fallback"])
 
 
 def _name_of(algorithm: Algorithm) -> str:
@@ -152,6 +159,24 @@ def test_third_party_parts_satisfy_the_protocols() -> None:
     assert isinstance(_as_observer(Counter()), Counter)
 
 
+def test_a_limiter_takes_the_documented_options_for_a_store_in_trouble() -> None:
+    limiter = Limiter(
+        MemoryStore(),
+        fallback=MemoryStore(),
+        store_timeout=0.25,
+        store_cooldown=None,
+        on_store_error="deny",
+    )
+    assert_type(limiter, Limiter)
+    assert_type(Limiter(store_timeout=None, store_cooldown=2).enabled, bool)
+
+
+def test_the_error_for_a_store_left_alone_is_one_of_paceapis() -> None:
+    error = paceapi.StoreUnavailableError("left alone")
+    assert_type(error, paceapi.StoreUnavailableError)
+    assert isinstance(error, paceapi.PaceError)
+
+
 def test_the_redis_store_has_the_documented_types() -> None:
     client = redis.asyncio.from_url("redis://localhost:1")  # never connected to
     store = RedisStore(client)
@@ -164,6 +189,15 @@ async def a_redis_store_call_returns_decisions(store: RedisStore) -> None:
     bucket = Bucket("k", SlidingWindow(), Rate(5, MINUTE))
     assert_type(await store.apply([bucket], cost=1, force=False), list[Decision])
     assert_type(await store.apply([bucket], cost=1, force=False, now=0.0), list[Decision])
+    async with store.turn([bucket]) as ready:
+        assert_type(ready, LimiterStore)
+        assert_type(await ready.apply([bucket], cost=1, force=False, now=None), list[Decision])
+
+
+def test_a_store_with_a_line_says_so_and_one_without_does_not() -> None:
+    queueing: QueueingStore = RedisStore(redis.asyncio.from_url("redis://localhost:1"))
+    assert isinstance(queueing, QueueingStore)
+    assert not isinstance(MemoryStore(), QueueingStore)
 
 
 async def limiter_and_store_calls_return_decisions(limiter: Limiter, store: MemoryStore) -> None:
@@ -273,8 +307,12 @@ if TYPE_CHECKING:
     # one of these calls ever becomes valid, type-checking fails here.
     Rate("5", MINUTE)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     RedisStore("redis://localhost:6379")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    _line: QueueingStore = MemoryStore()  # type: ignore[assignment]  # pyright: ignore[reportAssignmentType]
     Limiter(on_store_error="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter(headers="none")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter(fallback="memory")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter(store_timeout="1")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter(on_store_error="fallback")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit(5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit("1/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit("1/minute", on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

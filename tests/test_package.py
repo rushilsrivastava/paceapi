@@ -30,6 +30,7 @@ def test_public_api_is_exactly_what_all_declares() -> None:
         "RateLimitExceeded",
         "RequestHeader",
         "SlidingWindow",
+        "StoreUnavailableError",
         "TokenBucket",
         "__version__",
         "client_ip",

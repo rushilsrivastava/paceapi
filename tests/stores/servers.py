@@ -4,9 +4,12 @@
 Redis's own.
 """
 
+import asyncio
 import os
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager, suppress
 from typing import cast
+from urllib.parse import urlsplit
 
 from redis.asyncio import Redis, RedisCluster
 
@@ -87,3 +90,27 @@ class Plain:
         self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
     ) -> tuple[State, Decision]:
         return self._inner.step(state, rate, now, cost, force=force)
+
+
+@asynccontextmanager
+async def far_away(url: str, delay: float) -> AsyncGenerator[str]:
+    """A real server at the end of a slow line: everything arrives, `delay` seconds late each way.
+
+    Yields the address to connect to. Close the clients before leaving.
+    """
+    target = urlsplit(url)
+
+    async def carry(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
+        with suppress(ConnectionError):
+            while chunk := await source.read(65536):
+                await asyncio.sleep(delay)
+                sink.write(chunk)
+                await sink.drain()
+        sink.close()
+
+    async def relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        there, back = await asyncio.open_connection(target.hostname, target.port)
+        await asyncio.gather(carry(reader, back), carry(there, writer))
+
+    async with await asyncio.start_server(relay, "127.0.0.1", 0) as server:
+        yield f"redis://127.0.0.1:{server.sockets[0].getsockname()[1]}"

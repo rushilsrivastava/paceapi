@@ -179,3 +179,23 @@ def test_composing_needs_at_least_two_keys(compose: object) -> None:
     assert callable(compose)
     with pytest.raises(TypeError, match="at least two keys"):
         compose(client_ip)
+
+
+def test_a_cost_no_rate_could_allow_turns_away_that_request_and_nobody_else() -> None:
+    # The cost comes from the query string. If the store choked on it, the limiter would
+    # take the store for down, and by default that lets requests through.
+    limiter = new_limiter()
+
+    async def tokens(max_tokens: int = 1) -> int:
+        return max_tokens
+
+    app = FastAPI()
+
+    @app.get("/generate", dependencies=[Depends(limiter.limit("3/minute", cost=tokens))])
+    async def generate() -> dict[str, str]:
+        return {}
+
+    with TestClient(app) as client:
+        assert client.get("/generate", params={"max_tokens": "1" + "0" * 400}).status_code == 429
+        codes = [client.get("/generate").status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]
