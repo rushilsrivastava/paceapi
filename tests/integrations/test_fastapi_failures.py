@@ -14,6 +14,7 @@ from starlette.requests import ClientDisconnect
 from starlette.websockets import WebSocketDisconnect
 
 from paceapi import FixedWindow, Limiter, RequestHeader, TokenBucket
+from paceapi.observe import DecisionEvent, StoreErrorEvent
 from paceapi.ratelimit.limiter import RateLimitDependency
 from paceapi.testing import FrozenClock
 from tests.integrations.moments import ADDRESS, CrossesTheMinute, give_up
@@ -177,6 +178,36 @@ def test_a_cost_that_is_not_a_whole_number_is_refused_before_the_endpoint_runs()
     with TestClient(app) as client, pytest.raises(TypeError, match="cost must be a whole number"):
         attempt(client)  # even a request that would have worked: the mistake shows at once
     assert ran == []
+
+
+class Told:
+    """An observer that keeps what it was told about decisions."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[int, bool, bool]] = []
+
+    def on_decision(self, event: DecisionEvent) -> None:
+        self.events.append((event.cost, event.forced, event.decision.allowed))
+
+    def on_store_error(self, event: StoreErrorEvent) -> None:
+        raise AssertionError(event)
+
+
+def test_observers_are_told_of_a_look_and_then_of_a_failure_counted_by_force() -> None:
+    told = Told()
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow(), observers=[told])
+    app, _ = login_app(limiter.limit("1/minute", count="failures"))
+    with TestClient(app) as client:
+        assert attempt(client) == 200
+        assert attempt(client, "wrong password") == 401
+        assert attempt(client) == 429
+    assert told.events == [
+        (0, False, True),  # a success: one look, and nothing counted
+        (0, False, True),  # a failure: a look on the way in,
+        (1, True, True),  # and the failure itself, counted whether or not it fits
+        (0, False, True),  # turned away: nothing is left, though the caller is not in debt,
+        (1, False, False),  # so the look asks when one would fit, and is told no
+    ]
 
 
 def test_a_status_of_400_is_the_first_that_is_a_failure() -> None:

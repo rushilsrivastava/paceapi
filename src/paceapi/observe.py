@@ -22,17 +22,28 @@ was counted in the fallback store instead."""
 class DecisionEvent:
     """A limiter decided whether a request may go ahead.
 
+    An event is not always a request. A cost of zero is a look, which counts
+    nothing, and a forced count is a charge for work already done. To count
+    the requests a limit turned away, count the events that are neither and
+    whose decision was not allowed.
+
     Attributes:
         key: Who the request was counted against.
         scope: What the request was counted for.
-        cost: How much the request cost.
+        cost: How much the request cost. Zero is a look.
         decision: The decision the caller received.
+        forced: Whether the cost was counted even if it did not fit, as
+            [`Meter.charge`][paceapi.ratelimit.meter.Meter.charge] and a
+            limit that counts only failures do. The decision of a forced
+            count says whether the cost took the caller over the limit, not
+            whether anyone was turned away.
     """
 
     key: str
     scope: str
     cost: int
     decision: Decision
+    forced: bool = False
 
 
 @dataclass(frozen=True, slots=True)

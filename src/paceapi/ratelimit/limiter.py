@@ -182,7 +182,7 @@ class Limiter:
         if isinstance(counted, Decision):  # the store failed, and this is the policy's answer
             return counted
         decision = combine(counted)
-        event = DecisionEvent(key, scope, cost, decision)
+        event = DecisionEvent(key, scope, cost, decision, forced=force)
         self._tell(lambda observer: observer.on_decision(event))
         return decision
 
