@@ -107,6 +107,9 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 - **Several rates at once**, one allowance shared across routes, and requests
   that count for more than one.
 - **Three algorithms:** sliding window, fixed window and token bucket.
+- **Counts shared by every process:** a Redis store that checks and counts a
+  limit in one round trip, tested against Redis 7, Redis 8 and Valkey 8. The
+  default keeps counts in memory, which needs no setup.
 - **Mistakes that show up early:** a rate that cannot be read fails when the
   app starts, and a key that names nobody fails the request, so a limit is
   never switched off without anyone noticing.
@@ -114,8 +117,6 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 
 ## What is planned
 
-- A Redis store, so every process shares one count. Today the counts are kept
-  in memory, in each process.
 - A Starlette middleware and decorator, WebSocket limits and OpenTelemetry.
 - **Caching** for functions and HTTP responses, organised by namespace so
   related entries are invalidated together.
@@ -132,6 +133,8 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 
 - Python 3.12 or newer.
 - Starlette 0.44 or newer, which is installed with paceapi.
+- For the Redis store, redis-py, through `pip install "paceapi[redis]"`, and
+  Redis 7 or newer or Valkey 8 or newer.
 - FastAPI 0.115.7 or newer for the limits shown above. paceapi does not
   install FastAPI: it uses the one your app already has.
 

@@ -33,13 +33,13 @@ how long to wait.
   [Several limits](learn/rate-limiting/several-limits.md).
 - **Three algorithms:** sliding window, fixed window and token bucket. See
   [Algorithms](concepts/algorithms.md).
+- **Counts shared by every process** through Redis or Valkey, in one round
+  trip for each limit. See [Stores](learn/rate-limiting/stores.md).
 - **Tests without sleeping.** See
   [Testing your app](learn/rate-limiting/testing.md).
 
 ## What is planned
 
-- A Redis store, so every process shares one count. Today the counts are kept
-  in memory, in each process.
 - A Starlette middleware and decorator, WebSocket limits and OpenTelemetry.
 - **Caching** for functions and HTTP responses, organised by namespace so
   related entries are invalidated together.
