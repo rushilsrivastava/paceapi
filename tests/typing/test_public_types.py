@@ -31,7 +31,7 @@ from paceapi import (
 )
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit
-from paceapi.keys import ConnectionKey, Key
+from paceapi.keys import ConnectionKey, Key, resolve, takes_connection
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle, XRateLimitHeaders
 from paceapi.ratelimit.limiter import RateLimitDependency
@@ -248,6 +248,10 @@ async def test_keys_have_the_documented_types() -> None:
         assert _as_key(key) is key
     assert callable(_as_key(first_of(_user_key, client_ip)))
     assert callable(_as_key(combine(_user_key, client_ip)))
+    assert _as_connection_key(paceapi.authenticated_user) is paceapi.authenticated_user
+    assert_type(await paceapi.authenticated_user(connection), str | None)
+    assert_type(await resolve(first_of(tenant, client_ip), connection), str | None)
+    assert_type(takes_connection(client_ip), bool)
 
 
 def test_limits_have_the_documented_types() -> None:

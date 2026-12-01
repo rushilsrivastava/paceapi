@@ -15,7 +15,7 @@ import inspect
 import ipaddress
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Final, final
+from typing import Final, cast, final
 
 from starlette.requests import HTTPConnection
 
@@ -23,7 +23,8 @@ type Key = Callable[..., str | None] | Callable[..., Awaitable[str | None]]
 """Something that names the caller of a request, or returns `None`.
 
 In a FastAPI route a key is resolved as a dependency, so it may be `async`
-and may declare dependencies of its own, such as the current user.
+and may declare dependencies of its own, such as the current user. Anywhere
+else a key is called with the connection and nothing more.
 """
 
 type ConnectionKey = Callable[[HTTPConnection], Awaitable[str | None]]
@@ -161,6 +162,90 @@ class RequestHeader:
         return f"{self.name}:{hashlib.sha256(value.encode()).hexdigest()[:32]}"
 
 
+async def authenticated_user(connection: HTTPConnection) -> str | None:
+    """Name the caller as the user Starlette's authentication found.
+
+    With Starlette's `AuthenticationMiddleware` in the app, this counts a
+    signed-in caller as that user. It returns `None` for anyone else, and
+    when there is no authentication at all, so pair it with another key:
+    `first_of(authenticated_user, client_ip)`.
+
+    Args:
+        connection: The request or WebSocket being counted.
+
+    Returns:
+        `user:` followed by the user's `identity`, or by its `display_name`
+        where the user class has no identity. `None` if nobody is signed in.
+    """
+    user: object = connection.scope.get("user")
+    if not getattr(user, "is_authenticated", False):
+        return None
+    try:
+        name = str(cast("object", getattr(user, "identity", "")))
+    except NotImplementedError:  # what Starlette's own base class does
+        name = str(cast("object", getattr(user, "display_name", "")))
+    return f"user:{name}" if name else None
+
+
+async def resolve(key: Key, connection: HTTPConnection) -> str | None:
+    """Ask a key who is calling, with only the connection to go on.
+
+    This is how a key is resolved where FastAPI is not doing it: in the
+    Starlette middleware and decorator, and inside
+    [`first_of`][paceapi.keys.first_of] and [`combine`][paceapi.keys.combine]
+    there.
+
+    Args:
+        key: A key that [takes the connection][paceapi.keys.takes_connection].
+        connection: The request or WebSocket being counted.
+
+    Returns:
+        What the key returned, awaited if it was awaitable.
+    """
+    found = key(connection)
+    if inspect.isawaitable(found):
+        return await found
+    return found
+
+
+def takes_connection(key: Key) -> bool:
+    """Whether a key can be called with the connection and nothing more.
+
+    The keys in this module can, and so can a function of your own with one
+    parameter. A key that asks for anything else, such as the current user
+    from a FastAPI dependency, needs FastAPI to resolve it.
+
+    Args:
+        key: The key to look at.
+
+    Returns:
+        `True` if `key(connection)` is a complete call.
+    """
+    if isinstance(key, _Composed):
+        return all(takes_connection(part) for part in key.keys)
+    try:
+        parameters = list(inspect.signature(key, eval_str=True).parameters.values())
+    except (TypeError, ValueError, NameError):
+        return False
+    if not parameters:
+        return False
+    first, *rest = parameters
+    positional = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    if first.kind not in positional or first.default is not inspect.Parameter.empty:
+        return False
+    if any(_is_required(parameter) for parameter in rest):
+        return False
+    annotation: object = first.annotation
+    return annotation is inspect.Parameter.empty or (
+        isinstance(annotation, type) and issubclass(annotation, HTTPConnection)
+    )
+
+
+def _is_required(parameter: inspect.Parameter) -> bool:
+    variadic = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+    return parameter.default is inspect.Parameter.empty and parameter.kind not in variadic
+
+
 def first_of(*keys: Key) -> Key:
     """Use the first of several keys that names the caller.
 
@@ -216,7 +301,11 @@ def _joined(found: Sequence[str | None]) -> str | None:
 
 @final
 class _Composed:
-    """Several keys behind one, resolved by FastAPI as dependencies."""
+    """Several keys behind one.
+
+    FastAPI resolves each of them as a dependency and passes the results by
+    name. Called with a connection instead, it resolves them itself.
+    """
 
     def __init__(
         self, keys: tuple[Key, ...], choose: Callable[[Sequence[str | None]], str | None]
@@ -224,7 +313,7 @@ class _Composed:
         if len(keys) < 2:  # noqa: PLR2004 - composing one key is a mistake
             msg = "Composing keys needs at least two keys."
             raise TypeError(msg)
-        self._keys = keys
+        self.keys = keys
         self._choose = choose
 
     @property
@@ -233,10 +322,14 @@ class _Composed:
         # FastAPI, so it is put off until something asks.
         from paceapi.integrations.fastapi import keys_signature  # noqa: PLC0415
 
-        return keys_signature(self._keys)
+        return keys_signature(self.keys)
 
-    async def __call__(self, **found: str | None) -> str | None:
-        return self._choose([found[f"key{index}"] for index in range(len(self._keys))])
+    async def __call__(
+        self, connection: HTTPConnection | None = None, /, **found: str | None
+    ) -> str | None:
+        if connection is not None:
+            return self._choose([await resolve(key, connection) for key in self.keys])
+        return self._choose([found[f"key{index}"] for index in range(len(self.keys))])
 
 
 def _network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
