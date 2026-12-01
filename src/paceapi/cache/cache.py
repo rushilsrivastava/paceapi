@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import final
 
 from paceapi.cache._backend import Backend
-from paceapi.cache._checks import an_instance, named, plain_observers
+from paceapi.cache._checks import a_cache_store, an_instance, named, plain_observers
 from paceapi.cache._names import cache_token, keys_under
 from paceapi.cache._values import lifetime
 from paceapi.cache.namespace import Namespace
@@ -52,10 +52,13 @@ class Cache:
             of its store. Their methods are called synchronously. One that
             raises is logged, and the call carries on.
 
+    A store that fails is logged on the `paceapi` logger, at most once a
+    minute while it lasts, whether or not anything observes the cache.
+
     Raises:
-        TypeError: If the store is a class instead of an instance, an
-            observer's methods are async, or an argument is of the wrong
-            kind.
+        TypeError: If the store is a class instead of an instance or is
+            not a store a cache can use, an observer's methods are async,
+            or an argument is of the wrong kind.
         ValueError: If the time to live is not more than zero and finite, or
             the prefix is empty.
     """
@@ -72,6 +75,7 @@ class Cache:
         an_instance("store", store)
         self._ttl = None if ttl is None else lifetime(ttl)
         chosen = MemoryStore() if store is None else store
+        a_cache_store(chosen)
         watching = plain_observers(observers)
         self._backend = Backend(chosen, clock, part(named("prefix", prefix)), watching)
 
@@ -107,8 +111,8 @@ class Cache:
         """Invalidate everything in this cache, and remove it from the store.
 
         The removing is housekeeping, for when the room is wanted back:
-        after `invalidate()` alone nothing stale can be read. It works
-        through the store a batch at a time.
+        after `invalidate()` alone nothing stale can be read. A store with
+        a great many values works through them in steps.
 
         Returns:
             How many values were removed.

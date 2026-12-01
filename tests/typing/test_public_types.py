@@ -197,7 +197,7 @@ async def test_the_memory_store_keeps_a_caches_values_as_well() -> None:
     assert_type(entry.value, bytes)
     assert_type(entry.tokens, tuple[str, ...])
     assert_type(entry.expires_in, float)
-    assert_type(await store.sweep("k", limit=10), int)
+    assert_type(await store.sweep("k"), int)
 
 
 @pytest.mark.anyio

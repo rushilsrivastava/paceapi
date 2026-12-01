@@ -1,13 +1,13 @@
 """Invalidating a cache at any level, and clearing out what is left behind."""
 
-from collections.abc import Awaitable, Callable, Sequence
+import asyncio
+from collections.abc import Awaitable, Callable
 from typing import cast
 
 import pytest
 
 from paceapi import Cache, MemoryStore
 from paceapi.cache.namespace import Namespace
-from paceapi.stores.caching import Entry
 from paceapi.testing import FrozenClock
 
 pytestmark = pytest.mark.anyio
@@ -107,13 +107,42 @@ async def test_a_value_made_while_its_place_was_invalidated_is_not_kept_as_fresh
     assert await ada.get("profile", default="nothing") == "nothing"
 
 
+CHANGES: dict[str, Invalidate] = {
+    "set": lambda cache: cache.namespace("user").scope(1).set("profile", "set meanwhile"),
+    "deleted": lambda cache: cache.namespace("user").scope(1).delete("profile"),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+async def test_a_value_made_while_its_place_was_set_or_deleted_is_not_kept_as_fresh(
+    change: str,
+) -> None:
+    # Whoever sets or deletes a value knows something the loader did not. What the loader
+    # read before that must not come back for the rest of its time to live.
+    clock = FrozenClock()
+    cache = Cache(clock=clock, ttl=60)
+    ada = cache.namespace("user").scope(1)
+
+    async def make() -> str:
+        await CHANGES[change](cache)  # the data changed while this was being loaded
+        return "loaded before the change"
+
+    assert await ada.get_or_set("profile", make) == "loaded before the change"
+    assert await ada.get("profile") != "loaded before the change"
+    clock.advance(59)
+    assert await ada.get("profile") != "loaded before the change"
+
+
 async def test_a_token_the_store_has_dropped_makes_a_miss_and_never_a_stale_hit() -> None:
-    store = MemoryStore(max_cached=1)  # which keeps very few tokens
+    store = MemoryStore(max_cached=200)  # with room for 464 tokens that values are under
     cache = Cache(store, clock=FrozenClock(), ttl=60)
     ada = cache.namespace("user").scope(1)
     await ada.set("profile", "cached")
-    for number in range(200):
-        await cache.namespace(f"other-{number}").get("anything")
+    for number in range(199):  # three tokens of its own for each: more than there is room for
+        await cache.namespace(f"other-{number}").scope(number).set("anything", number)
+    # Her value is still in the store, and the tokens it was written under are not.
+    entry, _ = await store.read("pace:c:user:e=1:profile", [], now=0.0)
+    assert entry is not None
     assert await ada.get("profile", default="nothing") == "nothing"
 
 
@@ -126,53 +155,29 @@ async def test_invalidating_removes_nothing_from_the_store_and_purging_does() ->
     await users.invalidate()
     assert await users.scope(1).get("profile") is None
     assert await users.purge() == 5  # they were all still there, unreadable
-    assert await store.sweep("pace:c:", limit=100) == 0
+    assert await store.sweep("pace:c:") == 0
 
 
-class CountingSweeps:
-    """A memory store that notes how many values each sweep removed."""
-
-    def __init__(self) -> None:
-        self.inner = MemoryStore()
-        self.sweeps: list[int] = []
-
-    async def read(
-        self, key: str, tokens: Sequence[str], *, now: float | None
-    ) -> tuple[Entry | None, tuple[str, ...]]:
-        return await self.inner.read(key, tokens, now=now)
-
-    async def write(  # noqa: PLR0913 - the protocol's own arguments
-        self,
-        key: str,
-        value: bytes,
-        *,
-        tokens: Sequence[str],
-        seen: Sequence[str] | None,
-        ttl: float,
-        now: float | None,
-    ) -> None:
-        await self.inner.write(key, value, tokens=tokens, seen=seen, ttl=ttl, now=now)
-
-    async def remove(self, key: str) -> None:
-        await self.inner.remove(key)
-
-    async def replace(self, token: str) -> None:
-        await self.inner.replace(token)
-
-    async def sweep(self, prefix: str, *, limit: int) -> int:
-        removed = await self.inner.sweep(prefix, limit=limit)
-        self.sweeps.append(removed)
-        return removed
-
-
-async def test_a_purge_works_through_the_store_a_batch_at_a_time() -> None:
-    store = CountingSweeps()
-    cache = Cache(store, clock=FrozenClock(), ttl=60)
+async def test_a_purge_of_a_great_many_values_removes_them_all_and_lets_other_work_go_on() -> None:
+    cache = Cache(clock=FrozenClock(), ttl=60)
     users = cache.namespace("user")
-    for number in range(1203):
+    for number in range(3203):
         await users.scope(number % 7).set(f"thing-{number}", number)
-    assert await users.purge() == 1203
-    assert store.sweeps == [500, 500, 203]
+    turns = 0
+
+    async def other_work() -> None:
+        nonlocal turns
+        while True:
+            turns += 1
+            await asyncio.sleep(0)
+
+    working = asyncio.create_task(other_work())
+    try:
+        assert await users.purge() == 3203
+    finally:
+        working.cancel()
+    assert turns >= 3
+    assert await users.purge() == 0
 
 
 async def test_a_purge_takes_what_is_under_its_own_level_and_nothing_else() -> None:

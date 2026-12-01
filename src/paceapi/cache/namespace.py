@@ -70,6 +70,9 @@ class Namespace:
     async def set(self, resource: str, value: object, *, ttl: float | None = None) -> None:
         """Keep a value, replacing what was under that name.
 
+        A value that `get_or_set` is making for the same name at that moment
+        is not kept: it was worked out before this one was known.
+
         Args:
             resource: The value's name within this namespace or entity.
             value: The value. For now, something JSON can write.
@@ -83,16 +86,24 @@ class Namespace:
             Exception: Whatever the store raised, if it could not keep the
                 value. What was there before may then still be served.
         """
-        where, keep = self._place(resource), self._keep("set", ttl)
-        await self._backend.write(where, encode(value), seen=None, ttl=keep, must=True)
+        where, keep, data = self._place(resource), self._keep("set", ttl), encode(value)
+        # A value being loaded for this place right now was read before this
+        # one was known. Renewing the token first leaves that one stale.
+        await self._backend.replace(self._token(resource), where.about, "set")
+        await self._backend.write(where, data, seen=None, ttl=keep, must=True)
 
     async def delete(self, resource: str) -> None:
         """Remove one value, if it is there.
 
+        A value that `get_or_set` is making for the same name at that moment
+        is not kept either.
+
         Raises:
             Exception: Whatever the store raised, if it could not remove it.
         """
-        await self._backend.remove(self._place(resource))
+        where = self._place(resource)
+        await self._backend.replace(self._token(resource), where.about, "delete")
+        await self._backend.remove(where)
 
     async def get_or_set(
         self, resource: str, make: Callable[[], Awaitable[object]], *, ttl: float | None = None
@@ -134,8 +145,10 @@ class Namespace:
 
         On a namespace that is everything in it, for every entity and for
         none. On a handle with a scope it is everything of that entity.
-        With a resource it is that one resource. Nothing is removed from
-        the store: what was cached can no longer be read.
+        With a resource it is that one resource: on a handle without a
+        scope, the one that belongs to no entity, and not every entity's
+        resource of that name. Nothing is removed from the store: what was
+        cached can no longer be read.
 
         Args:
             resource: One resource to invalidate, or `None` for everything

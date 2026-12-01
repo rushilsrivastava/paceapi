@@ -91,14 +91,17 @@ class CacheStore(Protocol):
         """Give a token a value it has never had, making it if it does not exist."""
         ...
 
-    async def sweep(self, prefix: str, *, limit: int) -> int:
-        """Remove values whose keys start with a prefix, a few at a time.
+    async def sweep(self, prefix: str) -> int:
+        """Remove every value whose key starts with a prefix.
+
+        A store with a great many values does this in steps, so that it
+        does not hold up everything else while it works. A value written
+        while the sweep runs may be removed or left.
 
         Args:
             prefix: What the keys start with.
-            limit: The most to remove in this call.
 
         Returns:
-            How many were removed. Fewer than `limit` means none are left.
+            How many were removed.
         """
         ...

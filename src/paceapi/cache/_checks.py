@@ -9,6 +9,8 @@ from collections.abc import Sequence
 
 from paceapi.observe import CacheObserver
 
+_STORE_METHODS = ("read", "write", "remove", "replace", "sweep")
+
 
 def an_instance(what: str, value: object) -> None:
     """Refuse a class where an instance was meant.
@@ -18,6 +20,26 @@ def an_instance(what: str, value: object) -> None:
     """
     if isinstance(value, type):
         msg = f"{what} must be an instance, not a class; write {value.__name__}()."
+        raise TypeError(msg)
+
+
+def a_cache_store(store: object) -> None:
+    """Refuse something that has not got the methods of a cache's store.
+
+    A store that cannot be called fails on every read, and every read
+    that fails is a miss: without this, the mistake would look like a
+    cache that never has anything in it.
+
+    Raises:
+        TypeError: If one of the methods is missing.
+    """
+    missing = [name for name in _STORE_METHODS if not hasattr(store, name)]
+    if missing:
+        listed = " or ".join(filter(None, [", ".join(missing[:-1]), missing[-1]]))
+        msg = (
+            f"{type(store).__name__} cannot keep a cache's values: it has no {listed}. "
+            "A cache's store has read, write, remove, replace and sweep, as MemoryStore has."
+        )
         raise TypeError(msg)
 
 

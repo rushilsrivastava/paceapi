@@ -123,20 +123,25 @@ class CacheStoreContract:
         entry, _ = await store.read("c:a", TOKENS, now=1000.0)
         assert entry is None
 
-    async def test_a_sweep_removes_the_entries_under_a_prefix_a_few_at_a_time(
+    async def test_a_sweep_removes_every_entry_under_a_prefix_and_no_other(
         self, store: CacheStore
     ) -> None:
-        for name in ("c:user:1:a", "c:user:1:b", "c:user:2:a", "c:users:1:a", "c:team:1:a"):
+        names = (
+            "c:user:1:a",
+            "c:user:1:b",
+            "c:user:2:a",
+            "c:users:1:a",
+            "c:team:1:a",
+            "x:c:user:1:a",  # which has the prefix in it, and does not start with it
+        )
+        for name in names:
             await store.write(name, b"value", tokens=["t"], seen=None, ttl=60.0, now=1000.0)
-        assert await store.sweep("c:user:", limit=2) == 2
-        assert await store.sweep("c:user:", limit=2) == 1
-        assert await store.sweep("c:user:", limit=2) == 0
+        assert await store.sweep("c:user:") == 3
+        assert await store.sweep("c:user:") == 0
         left = [
-            name
-            for name in ("c:user:1:a", "c:user:1:b", "c:user:2:a", "c:users:1:a", "c:team:1:a")
-            if (await store.read(name, ["t"], now=1000.0))[0] is not None
+            name for name in names if (await store.read(name, ["t"], now=1000.0))[0] is not None
         ]
-        assert left == ["c:users:1:a", "c:team:1:a"]
+        assert left == ["c:users:1:a", "c:team:1:a", "x:c:user:1:a"]
 
     async def test_the_store_has_a_clock_of_its_own(self, store: CacheStore) -> None:
         await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=None)

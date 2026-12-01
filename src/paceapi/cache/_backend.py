@@ -17,11 +17,8 @@ from paceapi.observe import (
 )
 from paceapi.stores.caching import CacheStore
 
-_BATCH: Final = 500
-"""How many values a purge asks the store to remove at a time."""
-
 _LOG_EVERY: Final = 60.0
-"""An observer that keeps raising is logged once in this many seconds."""
+"""A store that keeps failing is logged once in this many seconds, and so is an observer."""
 
 _logger = logging.getLogger("paceapi")
 monotonic = time.monotonic
@@ -35,7 +32,7 @@ class Backend:
     """A cache's store, asked on behalf of its namespaces.
 
     Every call to the store goes through here, which is where a failure is
-    told to the observers. A read that fails is a miss. A change that fails
+    told to the observers and logged. A read that fails is a miss. A change that fails
     is raised again, because a change that did not happen leaves an old
     value to be served.
 
@@ -56,6 +53,7 @@ class Backend:
         self.prefix = prefix
         self._observers = tuple(observers)
         self._logged = -math.inf
+        self._failure_logged = -math.inf
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:
         """Tell the observers what the cache did."""
@@ -120,18 +118,13 @@ class Backend:
             raise
 
     async def sweep(self, prefix: str, about: About) -> int:
-        """Remove every value whose key starts with a prefix, a batch at a time.
+        """Remove every value whose key starts with a prefix.
 
         Returns:
             How many were removed.
         """
-        total = 0
         try:
-            while True:
-                removed = await self._store.sweep(prefix, limit=_BATCH)
-                total += removed
-                if removed < _BATCH:
-                    return total
+            return await self._store.sweep(prefix)
         except Exception as error:
             self._failed(about, "purge", error)
             raise
@@ -139,6 +132,17 @@ class Backend:
     def _failed(self, about: About, doing: CacheOperation, error: Exception) -> None:
         event = CacheErrorEvent(*about, doing, error)
         self._each(lambda observer: observer.on_cache_error(event))
+        now = monotonic()
+        if now - self._failure_logged >= _LOG_EVERY:
+            self._failure_logged = now
+            _logger.error(
+                "The cache's store failed on %s. A read that fails is a miss, and a change "
+                "that fails is raised to its caller. "
+                "This is logged at most once every %d seconds while it lasts.",
+                doing,
+                _LOG_EVERY,
+                exc_info=error,
+            )
 
     def _each(self, send: Callable[[CacheObserver], None]) -> None:
         for observer in self._observers:

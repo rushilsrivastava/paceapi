@@ -201,9 +201,9 @@ class Failing:
         self._check("replace")
         await self.inner.replace(token)
 
-    async def sweep(self, prefix: str, *, limit: int) -> int:
+    async def sweep(self, prefix: str) -> int:
         self._check("sweep")
-        return await self.inner.sweep(prefix, limit=limit)
+        return await self.inner.sweep(prefix)
 
 
 def failures(recorder: Recorder) -> list[tuple[str | None, str | None, str | None, str, str]]:
@@ -245,7 +245,14 @@ async def test_get_or_set_still_gives_what_it_made_when_the_store_cannot_be_writ
 
 @pytest.mark.parametrize(
     ("broken", "operation"),
-    [("write", "set"), ("remove", "delete"), ("replace", "invalidate"), ("replace", "purge")],
+    [
+        ("write", "set"),
+        ("replace", "set"),
+        ("remove", "delete"),
+        ("replace", "delete"),
+        ("replace", "invalidate"),
+        ("replace", "purge"),
+    ],
 )
 async def test_a_change_the_store_could_not_make_is_an_error_for_whoever_asked(
     broken: str, operation: str
@@ -275,3 +282,47 @@ async def test_a_purge_whose_sweep_fails_has_still_invalidated() -> None:
         await cache.purge()
     assert failures(recorder) == [(None, None, None, "purge", "the store cannot sweep")]
     assert await cache.namespace("user").get("defaults") is None
+
+
+async def test_a_store_that_fails_is_logged_now_and_then_with_nobody_watching(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # With no observer, the log is the only place an outage can be seen: every read is a
+    # miss, and nothing else says why.
+    moment = 1000.0
+    monkeypatch.setattr("paceapi.cache._backend.monotonic", lambda: moment)
+    cache = Cache(cast("MemoryStore", Failing("read", "replace")), clock=FrozenClock(), ttl=60)
+    users = cache.namespace("user")
+    with caplog.at_level(logging.ERROR, logger="paceapi"):
+        for _ in range(5):
+            assert await users.get("count") is None
+        assert len(caplog.records) == 1
+        assert "The cache's store failed on get." in caplog.records[0].getMessage()
+        assert isinstance(caplog.records[0].exc_info, tuple)
+        assert isinstance(caplog.records[0].exc_info[1], ConnectionError)
+        moment += 59
+        with pytest.raises(ConnectionError):
+            await users.invalidate()
+        assert len(caplog.records) == 1
+        moment += 1
+        with pytest.raises(ConnectionError):
+            await users.invalidate()
+        assert len(caplog.records) == 2
+        assert "The cache's store failed on invalidate." in caplog.records[1].getMessage()
+
+
+class OnlyCounts:
+    """Something with a store's name that keeps no values: a limiter's store, say."""
+
+    async def read(self, key: str) -> None: ...
+
+
+def test_something_that_cannot_keep_values_is_refused_when_the_cache_is_made() -> None:
+    with pytest.raises(TypeError) as refused:
+        Cache(cast("MemoryStore", OnlyCounts()))
+    assert str(refused.value) == (
+        "OnlyCounts cannot keep a cache's values: it has no write, remove, replace or sweep. "
+        "A cache's store has read, write, remove, replace and sweep, as MemoryStore has."
+    )
+    with pytest.raises(TypeError, match=r"str cannot keep a cache's values: it has no read, "):
+        Cache(cast("MemoryStore", "redis://localhost"))

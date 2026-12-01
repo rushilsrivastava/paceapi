@@ -1,5 +1,6 @@
 """A store that keeps everything in this process's memory."""
 
+import asyncio
 import heapq
 import time
 from collections import OrderedDict
@@ -12,6 +13,9 @@ from paceapi.stores.limiting import Bucket, Decision, State, evaluate
 
 _SLACK = 64
 """How many out-of-date heap items to tolerate before rebuilding the heap."""
+
+_SWEEP_STEP = 1000
+"""How many cached values a sweep looks at before it lets other work go on."""
 
 
 @final
@@ -112,9 +116,18 @@ class MemoryStore:
         """Give a token a new value, which makes everything written under it stale."""
         self._cached.replace(token)
 
-    async def sweep(self, prefix: str, *, limit: int) -> int:
-        """Remove up to `limit` cached values whose keys start with `prefix`."""
-        return self._cached.sweep(prefix, limit)
+    async def sweep(self, prefix: str) -> int:
+        """Remove every cached value whose key starts with `prefix`.
+
+        It looks at the values there were when it began, a thousand at a
+        time, and lets other work go on in between.
+        """
+        keys = self._cached.keys()
+        removed = 0
+        for start in range(0, len(keys), _SWEEP_STEP):
+            removed += self._cached.remove_under(prefix, keys[start : start + _SWEEP_STEP])
+            await asyncio.sleep(0)
+        return removed
 
     def _state(self, key: str) -> State | None:
         entry = self._entries.get(key)
