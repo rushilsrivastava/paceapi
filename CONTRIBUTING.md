@@ -46,6 +46,8 @@ or `pre-commit install`.
   `just services` starts. Tests use their own key prefix and never flush a
   database.
 - **No global state.** Configuration lives on instances you create and pass in.
+- **asyncio, not anyio.** Timeouts, locks and tasks come from the standard
+  library.
 - **The docs only show code that a test runs.** A Python block on a docs page
   holds nothing but an include from `examples/` or `tests/`. To show something
   new, add it to an example, mark the section, and test it in

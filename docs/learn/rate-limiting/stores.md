@@ -82,17 +82,15 @@ until those keys expire. When the server is full, what happens depends on its
 - With an eviction policy, Redis may drop a counter early. That caller's count
   starts again, so the limit is briefly more generous than you set it.
 - With `noeviction`, which is Redis's default, writes fail. The limiter treats
-  that as it treats any other failure of the store.
+  that as it treats any other [failure of the store](failure-modes.md).
 
 For limits that must hold, give Redis room to spare or an instance of its own.
 
 ### When Redis cannot be reached
 
-A limiter decides what a failed store means through `on_store_error`. The
-default, `"allow"`, lets the request through and logs the failure, because a
-rate limiter that takes your API down with it is worse than one that is
-briefly absent. `"deny"` turns requests away, and `"raise"` raises the
-store's error for your own handling.
+A slow or unreachable Redis costs your API one short wait and no more, and
+limits can carry on from memory in the meantime.
+[Failure modes](failure-modes.md) explains how.
 
 ### An algorithm of your own
 
