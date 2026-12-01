@@ -225,7 +225,9 @@ def _network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
     except ValueError:
         msg = f"trusted_proxies must hold addresses or CIDR ranges; could not read {entry!r}."
         raise ValueError(msg) from None
-    mapped = network.network_address.ipv4_mapped if network.version == 6 else None  # noqa: PLR2004
+    if not isinstance(network, ipaddress.IPv6Network):
+        return network
+    mapped = network.network_address.ipv4_mapped
     if mapped is None:
         return network
     # Peers are compared as IPv4, so an IPv4-mapped range is kept as the IPv4
