@@ -346,6 +346,10 @@ def test_the_starlette_middleware_takes_the_documented_options() -> None:
     limiter = Limiter()
     caller = first_of(paceapi.authenticated_user, client_ip)
     one = PaceMiddleware(_an_app, limiter=limiter)
+    only_failures = PaceMiddleware(
+        _an_app, limiter=limiter, limit="5/minute", count="failures", failures={401, 403}
+    )
+    assert_type(only_failures, PaceMiddleware)
     assert_type(one, PaceMiddleware)
     several = PaceMiddleware(
         _an_app,
@@ -372,6 +376,7 @@ def test_a_limited_endpoint_is_async_and_keeps_its_parameters() -> None:
         return JSONResponse({})
 
     @limited(limiter, "5/second", Rate(100, MINUTE), key=client_ip, cost=2, scope="reports")
+    @limited(limiter, "5/minute", count="failures", failures=[401], scope="failed reports")
     def blocking(request: Request) -> PlainTextResponse:
         return PlainTextResponse("done")
 
@@ -412,6 +417,8 @@ if TYPE_CHECKING:
     PaceMiddleware(_an_app, limiter=Limiter(), limit=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     PaceMiddleware(_an_app, limiter=Limiter(), cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     PaceMiddleware(_an_app, limiter=Limiter(), on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    PaceMiddleware(_an_app, limiter=Limiter(), count="failures", failures=401)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    limited(Limiter(), "5/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     limited(Limiter(), 5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     limited(Limiter(), "5/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     limited(Limiter(), "5/minute")(_returns_no_response)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

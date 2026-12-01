@@ -229,7 +229,7 @@ class Limiter:
                 error, as a login throttle wants. A caller with no failures
                 left is turned away before the endpoint runs.
             failures: The statuses that are failures, such as `{401, 403}`.
-                By default any status of 400 or above.
+                By default any status of 400 or above other than 429.
 
         Returns:
             A dependency that resolves to the

@@ -6,14 +6,14 @@ called, so the rest of paceapi works without FastAPI installed.
 
 import inspect
 from collections.abc import AsyncGenerator, Sequence
-from typing import Annotated, Final, cast, final
+from typing import Annotated, cast, final
 
 from starlette.exceptions import HTTPException
 from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
 from paceapi.errors import MissingKeyError
-from paceapi.integrations._checks import is_failure
+from paceapi.integrations._checks import UNHANDLED, is_failure
 from paceapi.integrations._decisions import is_tightest_so_far, nobody, not_limited
 from paceapi.integrations._routes import route_scope
 from paceapi.keys import ClientIP, Key
@@ -31,9 +31,6 @@ except ModuleNotFoundError as _error:
         raise
     _needs_fastapi = "Limiter.limit() builds a FastAPI dependency, so it needs FastAPI installed."
     raise ImportError(_needs_fastapi) from None
-
-_UNHANDLED: Final = 500
-"""The status of the response to an error that nothing handled."""
 
 
 class Resolved:
@@ -180,7 +177,7 @@ class OnlyFailures(Counted):
         except RateLimitExceeded:
             raise  # turned away by another limit, which is nobody's failure
         except Exception as error:
-            status = error.status_code if isinstance(error, HTTPException) else _UNHANDLED
+            status = error.status_code if isinstance(error, HTTPException) else UNHANDLED
             # A unit the look itself counted stands for this request's failure.
             if is_failure(status, self._statuses) and not seen.paid:
                 cost = self._cost_of(resolved)

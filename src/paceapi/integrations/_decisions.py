@@ -1,6 +1,9 @@
 """What every integration does with a request: who is nobody, and which decision to show."""
 
+from collections.abc import Mapping
+
 from starlette.requests import HTTPConnection
+from starlette.types import Message
 
 from paceapi.rates import Rate
 from paceapi.stores.limiting import Decision
@@ -44,3 +47,21 @@ def tightest_decision(connection: HTTPConnection) -> Decision | None:
 def not_limited(rate: Rate) -> Decision:
     """The decision for a request that no limit applied to."""
     return Decision(allowed=True, rate=rate, remaining=rate.limit, reset_after=0.0, retry_after=0.0)
+
+
+def with_headers(start: Message, headers: Mapping[str, str]) -> Message:
+    """The start of a response with rate limit headers added, unless it has some already.
+
+    A response that carries any of them is left exactly as it is: they are
+    a route's own, or an upstream's, and ours mixed in would describe
+    nothing. The message is copied, because an app may send the same one
+    again.
+    """
+    present: list[tuple[bytes, bytes]] = list(start.get("headers", ()))
+    names = {name.lower() for name, _ in present}
+    ours = [
+        (name.lower().encode("latin-1"), value.encode("latin-1")) for name, value in headers.items()
+    ]
+    if any(name in names for name, _ in ours):
+        return start
+    return {**start, "headers": [*present, *ours]}

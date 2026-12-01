@@ -8,6 +8,10 @@ from paceapi.rates import Rate
 
 _MISSING_KEY_POLICIES: Final[frozenset[object]] = frozenset({"error", "skip"})
 _FIRST_ERROR: Final = 400
+_TOO_MANY_REQUESTS: Final = 429
+
+UNHANDLED: Final = 500
+"""The status of the response to an error that nothing handled."""
 _LAST_STATUS: Final = 599
 
 
@@ -76,7 +80,7 @@ def failure_statuses(count: object, failures: object) -> frozenset[int] | None:
     Returns:
         `None` if every request counts. Otherwise the statuses that make a
         response a failure, where the empty set stands for any status of
-        400 or above.
+        400 or above other than 429.
 
     Raises:
         TypeError: If a status is not a whole number.
@@ -106,8 +110,14 @@ def failure_statuses(count: object, failures: object) -> frozenset[int] | None:
 
 
 def is_failure(status: int, statuses: frozenset[int]) -> bool:
-    """Whether a response status counts as a failure, given what `failure_statuses` read."""
-    return status in statuses if statuses else status >= _FIRST_ERROR
+    """Whether a response status counts as a failure, given what `failure_statuses` read.
+
+    Unless the statuses are listed, a 429 is not one: being told to slow
+    down, by this limit or another, is not the caller getting it wrong.
+    """
+    if statuses:
+        return status in statuses
+    return status >= _FIRST_ERROR and status != _TOO_MANY_REQUESTS
 
 
 def check_fits(cost: int, rates: Sequence[Rate]) -> None:

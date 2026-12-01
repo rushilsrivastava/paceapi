@@ -33,6 +33,8 @@ def login_app(attempts: RateLimitDependency) -> tuple[FastAPI, list[str]]:
             raise HTTPException(status_code=401, detail="Wrong password.")
         if outcome == "no such user":
             raise HTTPException(status_code=404, detail="No such user.")
+        if outcome == "told to slow down":
+            raise HTTPException(status_code=429, detail="The directory is busy.")
         if outcome == "broken":
             msg = "the user table is on fire"
             raise RuntimeError(msg)
@@ -146,6 +148,19 @@ def test_being_turned_away_by_another_limit_is_not_a_failure() -> None:
     assert codes == [200, 200, 200, 429, 429, 429, 429, 429]
     left = asyncio.run(limiter.hit("ip:testclient", "2/minute", cost=0, scope="failures"))
     assert left.remaining == 2
+
+
+def test_being_told_to_slow_down_is_not_a_failure_unless_it_is_listed() -> None:
+    limiter, _ = new_limiter()
+    app, _ = login_app(limiter.limit("2/minute", count="failures"))
+    with TestClient(app) as client:
+        assert [attempt(client, "told to slow down") for _ in range(4)] == [429] * 4
+        assert attempt(client) == 200
+    listing, _ = new_limiter()
+    app, ran = login_app(listing.limit("2/minute", count="failures", failures={429}))
+    with TestClient(app) as client:
+        assert [attempt(client, "told to slow down") for _ in range(3)] == [429] * 3
+    assert len(ran) == 2  # the third 429 was the limit's own
 
 
 def test_a_limit_that_does_not_apply_counts_no_failures_either() -> None:
