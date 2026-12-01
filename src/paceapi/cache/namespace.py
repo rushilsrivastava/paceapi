@@ -13,7 +13,7 @@ from paceapi.cache._names import (
     place,
     resource_token,
 )
-from paceapi.cache._values import decode, encode, lifetime
+from paceapi.cache._values import Codec, Keeping, lifetime
 
 
 @final
@@ -26,13 +26,11 @@ class Namespace:
     made each time it is needed.
     """
 
-    def __init__(
-        self, backend: Backend, name: str, entity: str | None, *, ttl: float | None
-    ) -> None:
+    def __init__(self, backend: Backend, name: str, entity: str | None, how: Keeping) -> None:
         self._backend = backend
         self._name = name
         self._entity = entity
-        self._ttl = ttl
+        self._how = how
 
     def __repr__(self) -> str:
         scope = "" if self._entity is None else f", scope={self._entity!r}"
@@ -51,7 +49,7 @@ class Namespace:
         if self._entity is not None:
             msg = f"{self!r} already has a scope; call scope() on the namespace itself."
             raise TypeError(msg)
-        return Namespace(self._backend, self._name, entity_text(entity), ttl=self._ttl)
+        return Namespace(self._backend, self._name, entity_text(entity), self._how)
 
     async def get(self, resource: str, default: object = None) -> object:
         """Get a value, or `default` if there is none.
@@ -64,7 +62,7 @@ class Namespace:
             The value, as a copy of its own: changing it changes nothing in
             the cache.
         """
-        found, value, _ = await self._look(self._place(resource))
+        found, value, _ = await self._look(self._place(resource), self._how.codec(None))
         return value if found else default
 
     async def set(self, resource: str, value: object, *, ttl: float | None = None) -> None:
@@ -75,18 +73,21 @@ class Namespace:
 
         Args:
             resource: The value's name within this namespace or entity.
-            value: The value. For now, something JSON can write.
+            value: The value: something the namespace's serializer can
+                write, which for JSON is text, numbers, true and false,
+                `None`, and lists and dictionaries of those.
             ttl: How many seconds to keep it. Defaults to the namespace's,
                 and then to the cache's.
 
         Raises:
             TypeError: If no time to live was given anywhere, it is not a
-                number, or the value cannot be kept as JSON.
+                number, or the serializer cannot write the value.
             ValueError: If the time to live is not more than zero and finite.
             Exception: Whatever the store raised, if it could not keep the
                 value. What was there before may then still be served.
         """
-        where, keep, data = self._place(resource), self._keep("set", ttl), encode(value)
+        where, keep = self._place(resource), self._keep("set", ttl)
+        data = self._how.codec(None).pack(value)
         # A value being loaded for this place right now was read before this
         # one was known. Renewing the token first leaves that one stale.
         await self._backend.replace(self._token(resource), where.about, "set")
@@ -119,26 +120,28 @@ class Namespace:
 
         Returns:
             The value as the cache keeps it, whether it was found or made:
-            a tuple that was made comes back as a list both times. A store
-            that fails changes nothing here: the value is made and returned.
+            with JSON, a tuple that was made comes back as a list both
+            times. A store that fails changes nothing here: the value is
+            made and returned.
 
         Raises:
             TypeError: If no time to live was given anywhere, it is not a
-                number, or what `make` returned cannot be kept as JSON.
+                number, or the serializer cannot write what `make` returned.
             ValueError: If the time to live is not more than zero and finite.
         """
         where, keep = self._place(resource), self._keep("get_or_set", ttl)
-        found, value, seen = await self._look(where)
+        codec = self._how.codec(None)
+        found, value, seen = await self._look(where, codec)
         if found:
             return value
-        made = encode(await make())
+        made = codec.pack(await make())
         if seen is not None:
             # Written under the tokens seen before the value was made, so
             # that an invalidation in the meantime leaves it stale from the
             # start. If the store could not be read there are none to go
             # by, and the value is not kept.
             await self._backend.write(where, made, seen=seen, ttl=keep, must=False)
-        return decode(made)
+        return codec.unpack(made)
 
     async def invalidate(self, resource: str | None = None) -> None:
         """Make what is cached here stale, in one step.
@@ -182,14 +185,16 @@ class Namespace:
         self._backend.tell(about, "purge")
         return removed
 
-    async def _look(self, where: Place) -> tuple[bool, object, tuple[str, ...] | None]:
+    async def _look(
+        self, where: Place, codec: Codec
+    ) -> tuple[bool, object, tuple[str, ...] | None]:
         """Whether a value is cached, the value, and the tokens as they are now."""
         data, seen = await self._backend.read(where)
         if data is not None:
             try:
-                value = decode(data)
+                value = codec.unpack(data)
             except ValueError:
-                pass  # not something this cache wrote: as good as nothing
+                pass  # kept by something else, or for another shape: as good as nothing
             else:
                 self._backend.tell(where.about, "hit")
                 return True, value, seen
@@ -211,10 +216,10 @@ class Namespace:
     def _keep(self, what: str, ttl: float | None) -> float:
         if ttl is not None:
             return lifetime(ttl)
-        if self._ttl is None:
+        if self._how.ttl is None:
             msg = (
                 f"{what}() needs to know how long to keep the value: pass ttl=, or give "
                 "the namespace or the cache one."
             )
             raise TypeError(msg)
-        return self._ttl
+        return self._how.ttl

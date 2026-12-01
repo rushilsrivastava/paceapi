@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from paceapi.observe import CacheObserver
 
 _STORE_METHODS = ("read", "write", "remove", "replace", "sweep")
+_SERIALIZER_PARTS = ("name", "fingerprint", "dumps", "loads")
 
 
 def an_instance(what: str, value: object) -> None:
@@ -33,14 +34,47 @@ def a_cache_store(store: object) -> None:
     Raises:
         TypeError: If one of the methods is missing.
     """
-    missing = [name for name in _STORE_METHODS if not hasattr(store, name)]
+    missing = _missing(store, _STORE_METHODS)
     if missing:
-        listed = " or ".join(filter(None, [", ".join(missing[:-1]), missing[-1]]))
         msg = (
-            f"{type(store).__name__} cannot keep a cache's values: it has no {listed}. "
+            f"{type(store).__name__} cannot keep a cache's values: it has no {missing}. "
             "A cache's store has read, write, remove, replace and sweep, as MemoryStore has."
         )
         raise TypeError(msg)
+
+
+def a_serializer(serializer: object) -> None:
+    """Refuse a class where a serializer was meant, and anything that is not one.
+
+    Raises:
+        TypeError: If it is a class, or has not got a serializer's parts.
+    """
+    an_instance("serializer", serializer)
+    missing = _missing(serializer, _SERIALIZER_PARTS)
+    if missing:
+        msg = (
+            f"{type(serializer).__name__} cannot write a cache's values: it has no {missing}. "
+            "A serializer has name, fingerprint, dumps and loads, as JSONSerializer has."
+        )
+        raise TypeError(msg)
+
+
+def whole(what: str, number: object) -> int:
+    """Check a whole number.
+
+    Raises:
+        TypeError: If it is not one.
+    """
+    if isinstance(number, bool) or not isinstance(number, int):
+        msg = f"{what} must be a whole number; got {number!r}."
+        raise TypeError(msg)
+    return number
+
+
+def _missing(value: object, names: tuple[str, ...]) -> str:
+    """Which of these names a value has not got, as words, or nothing if it has them all."""
+    missing = [name for name in names if not hasattr(value, name)]
+    return " or ".join(filter(None, [", ".join(missing[:-1]), *missing[-1:]]))
 
 
 def named(what: str, name: object) -> str:
@@ -78,7 +112,8 @@ def plain_observers(observers: Sequence[CacheObserver]) -> tuple[CacheObserver, 
     Raises:
         TypeError: If a method of an observer is async.
     """
-    for observer in observers:
+    watching = tuple(observers)  # gone through once, in case it can be gone through only once
+    for observer in watching:
         for method in (observer.on_cache, observer.on_cache_error):
             if inspect.iscoroutinefunction(method):
                 owner = type(observer).__name__
@@ -87,4 +122,4 @@ def plain_observers(observers: Sequence[CacheObserver]) -> tuple[CacheObserver, 
                     "synchronously and would never run. Make it a plain method."
                 )
                 raise TypeError(msg)
-    return tuple(observers)
+    return watching

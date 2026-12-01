@@ -37,6 +37,7 @@ from paceapi import (
     first_of,
 )
 from paceapi.cache.namespace import Namespace
+from paceapi.cache.serializers import JSONSerializer, PickleSerializer, Serializer
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
 from paceapi.integrations.otel import OTelObserver
@@ -543,3 +544,34 @@ if TYPE_CHECKING:
     limited(Limiter(), 5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     limited(Limiter(), "5/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     limited(Limiter(), "5/minute")(_returns_no_response)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+class _Reversing:
+    """A serializer, written against nothing but the protocol's shape."""
+
+    name = "reversing"
+
+    def fingerprint(self, kind: type[object] | None) -> str:
+        return "-"
+
+    def dumps(self, value: object, kind: type[object] | None) -> bytes:
+        return str(value)[::-1].encode()
+
+    def loads(self, data: bytes, kind: type[object] | None) -> object:
+        return data.decode()[::-1]
+
+
+def _as_serializer(serializer: Serializer) -> Serializer:
+    return serializer
+
+
+def test_serializers_have_the_documented_types() -> None:
+    for serializer in (JSONSerializer(), PickleSerializer(), _Reversing()):
+        fitted = _as_serializer(serializer)
+        assert_type(fitted.name, str)
+        assert_type(fitted.fingerprint(None), str)
+        assert_type(fitted.dumps("value", None), bytes)
+        assert_type(fitted.loads(fitted.dumps("value", str), str), object)
+    cache = Cache(serializer=_as_serializer(_Reversing()))
+    assert_type(cache, Cache)
+    assert_type(cache.namespace("blob", serializer=PickleSerializer(), schema=2), Namespace)
