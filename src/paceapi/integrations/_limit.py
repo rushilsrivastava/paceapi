@@ -36,15 +36,24 @@ class Counted:
     """
 
     def __init__(
-        self, decision: Decision, settle: Callable[[int], Awaitable[None]] | None = None
+        self, decision: Decision, settle: Callable[[int | None], Awaitable[None]] | None = None
     ) -> None:
         self.decision = decision
         self._settle = settle
 
-    async def finished(self, status: int) -> None:
-        """Tell the limit how the request ended. One that counts only failures counts now."""
-        if self._settle is not None:
-            await self._settle(status)
+    async def finished(self, status: int | None) -> None:
+        """Tell the limit how the request ended. One that counts only failures counts now.
+
+        Only the first telling counts, so a response that fails after it
+        has started is not counted twice.
+
+        Args:
+            status: The status of the response, or `None` for an ending that
+                is nobody's failure.
+        """
+        settle, self._settle = self._settle, None
+        if settle is not None:
+            await settle(status)
 
 
 @final
@@ -55,10 +64,11 @@ class ConnectionLimit:
     checker never saw.
 
     Raises:
-        TypeError: If an argument is of the wrong kind, or the key needs more
-            than the connection.
+        TypeError: If an argument is of the wrong kind, the key needs more
+            than the connection, or only failures are counted and there are
+            no rates.
         ValueError: If the cost is negative or could never fit the rates, or
-            `on_missing_key` is not a known policy.
+            an option is not a known one.
         InvalidRateError: If a rate given as text cannot be read.
     """
 
@@ -92,6 +102,9 @@ class ConnectionLimit:
         self._statuses = failure_statuses(count, failures)
         if self.rates:
             check_fits(self._cost, self.rates)
+        elif self._statuses is not None:
+            msg = "count='failures' needs a limit to count them against, such as '5/minute'."
+            raise TypeError(msg)
 
     async def count(self, connection: HTTPConnection, scope: str) -> Counted | None:
         """Count a request on its way in, or look at it if only failures are counted.
@@ -120,11 +133,12 @@ class ConnectionLimit:
         if statuses is None:
             return Counted(await self.limiter.hit(who, *self.rates, cost=self._cost, scope=scope))
         seen = await look(self.limiter, who, self.rates, scope=scope)
+        # A unit the look itself counted is one a failure need not count.
+        owed = self._cost - seen.paid
 
-        async def settle(status: int) -> None:
-            # A unit the look itself counted stands for this request's failure.
-            if is_failure(status, statuses) and not seen.paid:
-                await self.limiter.hit(who, *self.rates, cost=self._cost, scope=scope, force=True)
+        async def settle(status: int | None) -> None:
+            if is_failure(status, statuses) and owed > 0:
+                await self.limiter.hit(who, *self.rates, cost=owed, scope=scope, force=True)
 
         return Counted(seen.decision, settle)
 

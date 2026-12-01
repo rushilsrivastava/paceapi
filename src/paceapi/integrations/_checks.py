@@ -4,6 +4,11 @@ import inspect
 from collections.abc import Callable, Collection, Sequence
 from typing import Final, cast
 
+from starlette.exceptions import HTTPException
+from starlette.requests import ClientDisconnect
+from starlette.websockets import WebSocketDisconnect
+
+from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.rates import Rate
 
 _MISSING_KEY_POLICIES: Final[frozenset[object]] = frozenset({"error", "skip"})
@@ -83,7 +88,7 @@ def failure_statuses(count: object, failures: object) -> frozenset[int] | None:
         400 or above other than 429.
 
     Raises:
-        TypeError: If a status is not a whole number.
+        TypeError: If `failures` is not a collection of whole numbers.
         ValueError: If `count` is not a known choice, `failures` is given
             without `count="failures"`, or a status is not an error status.
     """
@@ -95,6 +100,9 @@ def failure_statuses(count: object, failures: object) -> frozenset[int] | None:
     if count == "all":
         msg = "failures only means something with count='failures'."
         raise ValueError(msg)
+    if isinstance(failures, str) or not isinstance(failures, Collection):
+        msg = f"failures must be a set of statuses, such as {{401, 403}}; got {failures!r}."
+        raise TypeError(msg)
     statuses = frozenset(cast("Collection[object]", failures))
     if not statuses:
         msg = "failures needs at least one status, such as {401, 403}; leave it out for any error."
@@ -109,15 +117,34 @@ def failure_statuses(count: object, failures: object) -> frozenset[int] | None:
     return cast("frozenset[int]", statuses)
 
 
-def is_failure(status: int, statuses: frozenset[int]) -> bool:
-    """Whether a response status counts as a failure, given what `failure_statuses` read.
+def is_failure(status: int | None, statuses: frozenset[int]) -> bool:
+    """Whether a request that ended with a status failed, given what `failure_statuses` read.
 
-    Unless the statuses are listed, a 429 is not one: being told to slow
-    down, by this limit or another, is not the caller getting it wrong.
+    Unless the statuses are listed, a 429 is not a failure: being told to
+    slow down, by this limit or another, is not the caller getting it wrong.
+    No status at all is how `failed_with` says an error is nobody's failure.
     """
+    if status is None:
+        return False
     if statuses:
         return status in statuses
     return status >= _FIRST_ERROR and status != _TOO_MANY_REQUESTS
+
+
+def failed_with(error: Exception) -> int | None:
+    """The status an error that escaped an endpoint counts as.
+
+    Returns:
+        The status of an `HTTPException`, and 500 for anything else, which
+        is what an error nothing handles is answered with. `None` if the
+        error is nobody's failure: the request was turned away by another
+        limit, or its caller went away.
+    """
+    if isinstance(error, (RateLimitExceeded, ClientDisconnect, WebSocketDisconnect)):
+        return None
+    if isinstance(error, HTTPException):
+        return error.status_code
+    return UNHANDLED
 
 
 def check_fits(cost: int, rates: Sequence[Rate]) -> None:

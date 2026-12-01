@@ -5,6 +5,7 @@ keep the documentation true.
 """
 
 import importlib.util
+import math
 from pathlib import Path
 from types import ModuleType
 
@@ -12,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.applications import Starlette
 
-from paceapi import FixedWindow, Limiter
+from paceapi import FixedWindow, Limiter, TokenBucket
 from paceapi.testing import FrozenClock
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -172,25 +173,40 @@ def test_every_response_carries_the_headers_even_one_the_endpoint_built_itself()
 
 
 def test_the_token_budget_is_charged_what_each_request_used() -> None:
-    app, clock = build("token_budget")
-    key = {"X-Api-Key": "secret"}
+    clock = FrozenClock()
+    app = load("token_budget").create_app(Limiter(clock=clock, algorithm=TokenBucket()))
+    prompt = {"prompt": "hello"}
+    acme, globex = {"X-Api-Key": "acme-key"}, {"X-Api-Key": "globex-key"}
     with TestClient(app) as client:
-        # 1,000 tokens a day. Each reply costs what it turned out to cost.
-        first = client.post("/chat", json={"prompt": "hello"}, headers=key)
+        # 1,000 tokens a day, and each reply costs the 400 it turned out to use.
+        first = client.post("/chat", json=prompt, headers=acme)
         assert (first.status_code, first.json()["tokens"]) == (200, 400)
-        assert [
-            client.post("/chat", json={"prompt": "x"}, headers=key).status_code for _ in range(3)
-        ] == [
+        assert [client.post("/chat", json=prompt, headers=acme).status_code for _ in range(2)] == [
             200,
             200,
-            429,
-        ]  # the third reply went 200 over, so the fourth request is turned away
-        assert (
-            client.post("/chat", json={"prompt": "x"}, headers={"X-Api-Key": "other"}).status_code
-            == 200
-        )
-        clock.advance(24 * 3600)
-        assert client.post("/chat", json={"prompt": "x"}, headers=key).status_code == 200
+        ]
+        refused = client.post("/chat", json=prompt, headers=acme)  # the third went 200 over
+        assert refused.status_code == 429
+        # A token bucket has the debt paid back first: 200 tokens and the one that lets
+        # the caller in, at 1,000 a day.
+        assert int(refused.headers["retry-after"]) == math.ceil(201 * 86.4)
+        # Each customer has a budget of their own, and a made-up key has none.
+        assert client.post("/chat", json=prompt, headers=globex).status_code == 200
+        made_up = client.post("/chat", json=prompt, headers={"X-Api-Key": "made-up"})
+        assert made_up.status_code == 401
+        clock.advance(201 * 86.4 + 1)
+        assert client.post("/chat", json=prompt, headers=acme).status_code == 200
+
+
+def test_the_token_budgets_own_limiter_makes_a_caller_pay_a_debt_back() -> None:
+    with TestClient(load("token_budget").app) as client:
+        replies = [
+            client.post("/chat", json={"prompt": "hello"}, headers={"X-Api-Key": "acme-key"})
+            for _ in range(4)
+        ]
+    assert [reply.status_code for reply in replies] == [200, 200, 200, 429]
+    # Hours, for the debt, where a window would say when it ends: most of a day or more.
+    assert 17_000 < int(replies[3].headers["retry-after"]) < 17_400
 
 
 def test_login_attempts_counts_wrong_passwords_and_not_logins() -> None:
@@ -204,6 +220,20 @@ def test_login_attempts_counts_wrong_passwords_and_not_logins() -> None:
         assert locked.status_code == 429
         assert 0 < int(locked.headers["retry-after"]) <= 15 * 60
         clock.advance(15 * 60)
+        assert client.post("/login", json=right).status_code == 200
+
+
+def test_login_attempts_caps_how_many_attempts_a_minute_can_hold() -> None:
+    # Guesses sent at the same moment are all let in by a limit that counts failures, so an
+    # ordinary limit in front caps them. It counts every attempt, whatever came of it.
+    app, clock = build("login_attempts")
+    right = {"username": "ada", "password": "correct horse"}
+    with TestClient(app) as client:
+        assert [client.post("/login", json=right).status_code for _ in range(21)] == [
+            *[200] * 20,
+            429,
+        ]
+        clock.advance(60)
         assert client.post("/login", json=right).status_code == 200
 
 

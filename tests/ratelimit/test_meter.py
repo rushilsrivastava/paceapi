@@ -13,9 +13,9 @@ pytestmark = pytest.mark.anyio
 PER_MINUTE = Rate(3, 60.0)
 
 
-def new_meter(*, paid: int = 0, key: str | None = "user:1") -> tuple[Meter, Limiter]:
+def new_meter(*, key: str | None = "user:1") -> tuple[Meter, Limiter]:
     limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
-    return Meter(limiter, key, [PER_MINUTE], scope="chat", paid=paid), limiter
+    return Meter(limiter, key, [PER_MINUTE], scope="chat"), limiter
 
 
 async def test_taking_counts_only_what_fits() -> None:
@@ -50,13 +50,6 @@ async def test_a_meter_counts_in_its_own_scope_and_for_its_own_caller() -> None:
     assert not (await limiter.hit("user:1", PER_MINUTE, scope="chat")).allowed
 
 
-async def test_what_was_paid_on_the_way_in_is_not_charged_twice() -> None:
-    meter, limiter = new_meter(paid=1)
-    await limiter.hit("user:1", PER_MINUTE, scope="chat")  # the unit the way in counted
-    assert (await meter.charge(2)).remaining == 1  # two in all, not three
-    assert (await meter.charge(1)).remaining == 0  # and from here on everything counts
-
-
 async def test_a_meter_for_nobody_counts_nothing() -> None:
     # What a limit with on_missing_key="skip" hands to a request with no key.
     meter, _ = new_meter(key=None)
@@ -86,6 +79,12 @@ async def test_one_rate_can_be_given_by_itself() -> None:
     limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
     meter = Meter(limiter, "user:1", "2/minute")
     assert [(await meter.take()).allowed for _ in range(3)] == [True, True, False]
+
+
+def test_a_meter_needs_a_rate() -> None:
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
+    with pytest.raises(TypeError, match="Meter needs at least one rate"):
+        Meter(limiter, "user:1", [])
 
 
 def test_a_meter_says_what_it_counts() -> None:

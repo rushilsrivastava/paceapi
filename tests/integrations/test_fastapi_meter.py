@@ -1,5 +1,6 @@
 """A meter as a FastAPI dependency: let the caller in, then count what the request cost."""
 
+import sys
 from typing import Annotated
 
 import pytest
@@ -148,6 +149,16 @@ def test_each_message_on_a_websocket_can_be_counted() -> None:
     assert replies == ["A", "B", "C", "slow down"]
     assert refused.value.status_code == 429
     assert refused.value.headers["retry-after"] == "60"
+
+
+def test_a_meter_explains_itself_when_fastapi_is_not_installed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "fastapi", None)
+    monkeypatch.delitem(sys.modules, "paceapi.integrations.fastapi", raising=False)
+    monkeypatch.delitem(sys.modules, "paceapi.integrations._dependencies", raising=False)
+    with pytest.raises(ImportError, match=r"Limiter\.meter\(\).*needs FastAPI installed"):
+        Limiter().meter("100/day")
 
 
 def test_mistakes_in_a_meter_are_refused_when_it_is_made() -> None:

@@ -40,8 +40,10 @@ class Meter:
         rates: The rate to count against, or several.
         scope: What is being counted, as for
             [`Limiter.hit`][paceapi.ratelimit.limiter.Limiter.hit].
-        paid: Units already counted for this caller that the first charge
-            should leave out.
+
+    Raises:
+        TypeError: If no rate is given.
+        InvalidRateError: If a rate given as text cannot be read.
     """
 
     def __init__(
@@ -51,15 +53,16 @@ class Meter:
         rates: RateLike | Sequence[RateLike],
         *,
         scope: str = "",
-        paid: int = 0,
     ) -> None:
         self._limiter = limiter
         self._key = key
         # Text is a sequence too, of characters, so one rate is told apart first.
         several = (rates,) if isinstance(rates, (Rate, str)) else rates
         self._rates = tuple(as_rate(rate) for rate in several)
+        if not self._rates:
+            msg = "Meter needs at least one rate, such as '100000/day'."
+            raise TypeError(msg)
         self._scope = scope
-        self._paid = paid
 
     def __repr__(self) -> str:
         rates = tuple(str(rate) for rate in self._rates)
@@ -86,8 +89,10 @@ class Meter:
         """Count a cost that has already been run up, whether or not it fits.
 
         Use it after the work is done. A charge that does not fit takes the
-        caller into debt, which has to be paid off before a new request is
-        let in.
+        caller over the limit. What happens to that debt is up to the
+        limiter's algorithm: a token bucket has it paid back before the
+        caller is let in again, and a window forgets it when the window has
+        passed.
 
         Args:
             cost: How much the work cost.
@@ -100,10 +105,7 @@ class Meter:
             TypeError: If the cost is not a whole number.
             ValueError: If the cost is negative.
         """
-        owed = whole_cost(cost)
-        covered = min(owed, self._paid)
-        self._paid -= covered
-        return await self._count(owed - covered, force=True)
+        return await self._count(whole_cost(cost), force=True)
 
     async def _count(self, cost: int, *, force: bool) -> Decision:
         if self._key is None:

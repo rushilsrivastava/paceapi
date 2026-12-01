@@ -6,17 +6,17 @@ called, so the rest of paceapi works without FastAPI installed.
 
 import inspect
 from collections.abc import AsyncGenerator, Sequence
-from typing import Annotated, cast, final
+from typing import Annotated, Final, cast, final
 
-from starlette.exceptions import HTTPException
 from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
 from paceapi.errors import MissingKeyError
-from paceapi.integrations._checks import UNHANDLED, is_failure
+from paceapi.integrations._checks import failed_with, is_failure
 from paceapi.integrations._decisions import is_tightest_so_far, nobody, not_limited
 from paceapi.integrations._routes import route_scope
 from paceapi.keys import ClientIP, Key
+from paceapi.ratelimit._options import whole_cost
 from paceapi.ratelimit._peek import look
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import CostSource, Limiter, RateSource
@@ -26,11 +26,18 @@ from paceapi.stores.limiting import Decision
 
 try:
     from fastapi import Depends
+    from fastapi.exceptions import RequestValidationError
 except ModuleNotFoundError as _error:
     if _error.name != "fastapi":  # FastAPI is installed, and something it needs is not
         raise
-    _needs_fastapi = "Limiter.limit() builds a FastAPI dependency, so it needs FastAPI installed."
+    _needs_fastapi = (
+        "Limiter.limit() and Limiter.meter() build FastAPI dependencies, and that needs "
+        "FastAPI installed."
+    )
     raise ImportError(_needs_fastapi) from None
+
+_UNREADABLE: Final = 422
+"""The status FastAPI answers a request with when it cannot read its parameters or body."""
 
 
 class Resolved:
@@ -160,7 +167,7 @@ class OnlyFailures(Counted):
     """A rate limit that counts a request only if it fails.
 
     FastAPI runs a dependency that yields up to its `yield` before the
-    endpoint, and hands it any exception the endpoint raised. It is told
+    endpoint, and hands it any exception that passes through it. It is told
     about exceptions and never sees a response, so a failure that is raised
     counts, and one that is returned as a response does not.
     """
@@ -170,18 +177,19 @@ class OnlyFailures(Counted):
         if caller is None:
             yield not_limited(rates[0])
             return
+        # Checked now, so that a cost that is a mistake does not wait for a failure to show.
+        cost = whole_cost(self._cost_of(resolved))
         seen = await look(self._limiter, caller, rates, scope=scope)
         self._answer(resolved, seen.decision)
         try:
             yield seen.decision
-        except RateLimitExceeded:
-            raise  # turned away by another limit, which is nobody's failure
         except Exception as error:
-            status = error.status_code if isinstance(error, HTTPException) else UNHANDLED
-            # A unit the look itself counted stands for this request's failure.
-            if is_failure(status, self._statuses) and not seen.paid:
-                cost = self._cost_of(resolved)
-                await self._limiter.hit(caller, *rates, cost=cost, scope=scope, force=True)
+            unreadable = isinstance(error, RequestValidationError)
+            status = _UNREADABLE if unreadable else failed_with(error)
+            # A unit the look itself counted is one this failure need not count.
+            owed = cost - seen.paid
+            if is_failure(status, self._statuses) and owed > 0:
+                await self._limiter.hit(caller, *rates, cost=owed, scope=scope, force=True)
             raise
 
 
@@ -195,7 +203,7 @@ class Metered(Resolved):
             return Meter(self._limiter, None, rates, scope=scope)
         seen = await look(self._limiter, caller, rates, scope=scope)
         self._answer(resolved, seen.decision)
-        return Meter(self._limiter, caller, rates, scope=scope, paid=seen.paid)
+        return Meter(self._limiter, caller, rates, scope=scope)
 
 
 def _rates_from(value: object) -> tuple[Rate, ...]:

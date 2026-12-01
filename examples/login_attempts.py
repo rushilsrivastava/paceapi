@@ -19,9 +19,11 @@ def create_app(limiter: Limiter) -> FastAPI:
     # --8<-- [start:route]
     # Five wrong passwords from one address in fifteen minutes, and that
     # address has to wait. A login that works counts for nothing.
-    attempts = limiter.limit("5/15 minutes", count="failures", failures={401})
+    wrong_passwords = limiter.limit("5/15 minutes", count="failures", failures={401})
+    # Every attempt counts against this one, whatever comes of it.
+    attempts = limiter.limit("20/minute")
 
-    @app.post("/login", dependencies=[Depends(attempts)])
+    @app.post("/login", dependencies=[Depends(attempts), Depends(wrong_passwords)])
     async def login(credentials: Credentials) -> dict[str, str]:
         if PASSWORDS.get(credentials.username) != credentials.password:
             raise HTTPException(status_code=401, detail="Wrong username or password.")

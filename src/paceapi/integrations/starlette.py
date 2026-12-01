@@ -9,17 +9,15 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import cast, final
 
 from starlette.concurrency import run_in_threadpool
-from starlette.exceptions import HTTPException
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from paceapi.integrations._checks import UNHANDLED, check_scope
+from paceapi.integrations._checks import check_scope, failed_with
 from paceapi.integrations._decisions import tightest_decision, with_headers
 from paceapi.integrations._endpoints import connection_among, is_async_endpoint, named
 from paceapi.integrations._limit import ConnectionLimit
 from paceapi.keys import Key, client_ip
-from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import CountPolicy, Limiter, MissingKeyPolicy
 from paceapi.rates import Rate, RateLike
 
@@ -74,17 +72,21 @@ class PaceMiddleware:
             [`MissingKeyError`][paceapi.errors.MissingKeyError]. `"skip"`
             means the limit does not apply to that request.
         count: `"failures"` counts a request only if its response is an
-            error, as a login throttle wants. A caller with no failures
-            left is turned away before the app runs.
+            error, as a login throttle wants. It is counted before the
+            response is sent. A caller with no failures left is turned away
+            before the app runs.
         failures: The statuses that are failures, such as `{401, 403}`. By
             default any status of 400 or above other than 429.
 
     Raises:
         TypeError: If `limiter` is not a limiter, `limit` is not a rate or
-            several, the key needs more than the connection, or an argument
-            is of the wrong kind.
+            several, the key needs more than the connection, an argument is
+            of the wrong kind, or only failures are counted and there is no
+            `limit`.
         ValueError: If the cost is negative or could never fit the rates,
-            the scope is empty, or `on_missing_key` is not a known policy.
+            the scope is empty, `on_missing_key` or `count` is not a known
+            choice, or `failures` is given without `count="failures"` or
+            holds something other than error statuses.
         InvalidRateError: If a rate given as text cannot be read.
     """
 
@@ -138,30 +140,30 @@ class PaceMiddleware:
         # limiter's headers further in must not be held back by it.
         if style is not None and decision is not None:
             self._limit.record(connection, decision)
-        status = UNHANDLED
 
         async def watching(message: Message) -> None:
             # Whatever made the response, and whether or not it is an error,
             # it starts here. The headers describe the limit the caller is
             # closest to.
-            nonlocal status
             if message["type"] == "http.response.start":
-                status = message["status"]
                 tightest = None if style is None else tightest_decision(connection)
                 if style is not None and tightest is not None:
                     message = with_headers(message, style.headers(tightest))
+                if counted is not None:
+                    # A failure is counted before its caller hears of it, so
+                    # that their next request finds it counted.
+                    await counted.finished(message["status"])
             await send(message)
 
         try:
             await self._app(scope, receive, watching)
-        except Exception:
+        except Exception as error:
             # An error nothing handled, which the server answers with a 500.
-            # A request that was cancelled is not told to the limit at all.
+            # One raised after the response started changes nothing, and a
+            # request that was cancelled is not told to the limit at all.
             if counted is not None:
-                await counted.finished(status)
+                await counted.finished(failed_with(error))
             raise
-        if counted is not None:
-            await counted.finished(status)
 
 
 def limited[**P](  # noqa: PLR0913 - the same independent options as a limit anywhere else
@@ -219,7 +221,9 @@ def limited[**P](  # noqa: PLR0913 - the same independent options as a limit any
         TypeError: If no rate is given, an argument is of the wrong kind, or
             the key needs more than the request.
         ValueError: If the cost is negative or could never fit the rates,
-            the scope is empty, or `on_missing_key` is not a known policy.
+            the scope is empty, `on_missing_key` or `count` is not a known
+            choice, or `failures` is given without `count="failures"` or
+            holds something other than error statuses.
         InvalidRateError: If a rate given as text cannot be read.
     """
     if not rates:
@@ -257,11 +261,8 @@ def limited[**P](  # noqa: PLR0913 - the same independent options as a limit any
                 raise limit.denied(counted.decision)
             try:
                 response = await run(*args, **kwargs)
-            except RateLimitExceeded:
-                raise  # turned away by another limit, which is nobody's failure
             except Exception as error:
-                failed = error.status_code if isinstance(error, HTTPException) else UNHANDLED
-                await counted.finished(failed)
+                await counted.finished(failed_with(error))
                 raise
             # Typed as a response, but code the type checker never saw may
             # return something else, and must not fail after it has run.

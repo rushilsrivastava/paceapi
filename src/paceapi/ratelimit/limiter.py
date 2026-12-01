@@ -270,7 +270,9 @@ class Limiter:
         429 if not. The endpoint then counts what the request cost with the
         [`Meter`][paceapi.ratelimit.meter.Meter] this resolves to, which has
         an example. Requests in flight together can take a caller past the
-        limit; the debt is paid off before the next one is let in.
+        limit. A token bucket has that debt paid back before the caller is
+        let in again, and a window forgets it when the window has passed. A
+        meter made while the limiter is switched off never counts.
 
         Args:
             *rates: The rates to count against, or one dependency that
