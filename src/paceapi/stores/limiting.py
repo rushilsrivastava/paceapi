@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import ClassVar, Protocol
+from typing import Protocol
 
 from paceapi.rates import Rate
 
@@ -54,8 +54,10 @@ class Algorithm(Protocol):
       no time had passed.
     """
 
-    name: ClassVar[str]
-    """A short, stable identifier. It becomes part of every bucket's key."""
+    @property
+    def name(self) -> str:
+        """A short, stable identifier. It becomes part of every bucket's key."""
+        ...
 
     def step(
         self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
@@ -104,6 +106,8 @@ class LimiterStore(Protocol):
       A `reset_after` of zero stores nothing and removes whatever was stored
       under that key.
     - `now=None` means the store's own clock.
+
+    Callers pass each bucket key at most once per call.
     """
 
     async def apply(

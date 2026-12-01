@@ -6,7 +6,7 @@ Each one is a small, pure state machine that follows the rules set out on
 
 import math
 from dataclasses import dataclass
-from typing import ClassVar, Final, final
+from typing import Final, final
 
 from paceapi.rates import Rate
 from paceapi.stores.limiting import Decision, State
@@ -38,7 +38,10 @@ class FixedWindow:
     add up to twice the limit in a short time.
     """
 
-    name: ClassVar[str] = "fixed-window"
+    @property
+    def name(self) -> str:
+        """The identifier used in storage keys."""
+        return "fixed-window"
 
     def step(
         self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
@@ -75,7 +78,10 @@ class TokenBucket:
     below zero, and that debt is repaid by the refill before anything else fits.
     """
 
-    name: ClassVar[str] = "token-bucket"
+    @property
+    def name(self) -> str:
+        """The identifier used in storage keys."""
+        return "token-bucket"
 
     def step(
         self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
@@ -88,17 +94,22 @@ class TokenBucket:
             tokens = min(float(rate.limit), tokens + max(0.0, now - updated) * refill)
             updated = max(now, updated)
 
+        # After a backward step the bucket's own time is ahead of the clock, and
+        # nothing refills until the clock catches up. Waits have to include that.
+        behind = updated - now
+
         fits = tokens + _TOLERANCE >= cost
-        wait = (cost - tokens) / refill
+        wait = behind + (cost - tokens) / refill
         retry_after = _retry_after(fits=fits, cost=cost, rate=rate, wait=wait)
         if fits or force:
             tokens -= cost
 
+        missing = rate.limit - tokens
         decision = Decision(
             allowed=fits,
             rate=rate,
             remaining=max(0, math.floor(tokens + _TOLERANCE)),
-            reset_after=max(0.0, (rate.limit - tokens) / refill),
+            reset_after=behind + missing / refill if missing > 0 else 0.0,
             retry_after=retry_after,
         )
         return (tokens, updated), decision
@@ -117,14 +128,20 @@ class SlidingWindow:
     the limit across a boundary when they were not.
     """
 
-    name: ClassVar[str] = "sliding-window"
+    @property
+    def name(self) -> str:
+        """The identifier used in storage keys."""
+        return "sliding-window"
 
     def step(
         self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
     ) -> tuple[State, Decision]:
         """Apply a cost. See [`Algorithm.step`][paceapi.stores.limiting.Algorithm.step]."""
         window, current, previous = _roll(state, float(math.floor(now / rate.period)))
-        elapsed = min(1.0, max(0.0, (now - window * rate.period) / rate.period))
+        # How far through the window the clock is. It is negative after a
+        # backward step: the window is kept, and waits are measured from it.
+        position = (now - window * rate.period) / rate.period
+        elapsed = min(1.0, max(0.0, position))
         weighted = previous * (1 - elapsed) + current
 
         fits = weighted + cost <= rate.limit + _TOLERANCE
@@ -133,15 +150,15 @@ class SlidingWindow:
         elif cost > rate.limit:
             retry_after = rate.period
         else:
-            retry_after = _sliding_wait(rate, cost, current, previous, elapsed)
+            retry_after = _sliding_wait(rate, cost, current, previous, position)
         if fits or force:
             current += cost
             weighted += cost
 
         if current > 0:
-            reset_after = (2 - elapsed) * rate.period
+            reset_after = (2 - position) * rate.period
         elif previous > 0:
-            reset_after = (1 - elapsed) * rate.period
+            reset_after = (1 - position) * rate.period
         else:
             reset_after = 0.0
         decision = Decision(
@@ -166,13 +183,17 @@ def _roll(state: State | None, natural: float) -> tuple[float, float, float]:
     return natural, 0.0, 0.0
 
 
-def _sliding_wait(rate: Rate, cost: int, current: float, previous: float, elapsed: float) -> float:
-    """How long a denied cost has to wait before the sliding window admits it."""
+def _sliding_wait(rate: Rate, cost: int, current: float, previous: float, position: float) -> float:
+    """How long a denied cost has to wait before the sliding window admits it.
+
+    `position` is how far through the current window the clock is, as a
+    fraction; the answer is the distance from there to where the cost fits.
+    """
     room = rate.limit - current - cost
     if room >= 0:
         # The current window has room; the earlier one only has to fade enough.
         needed = 1 - room / previous
-        return (needed - elapsed) * rate.period
+        return (needed - position) * rate.period
     # The current window is too full, so wait until it is the earlier one.
     needed = max(0.0, 1 - (rate.limit - cost) / current)
-    return (1 - elapsed + needed) * rate.period
+    return (1 - position + needed) * rate.period

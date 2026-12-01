@@ -12,6 +12,7 @@ def test_rate_holds_a_limit_and_a_period_in_seconds() -> None:
     assert Rate(100, MINUTE) == Rate(100, 60.0)
     assert str(Rate(100, MINUTE)) == "100/60s"
     assert str(Rate(1, 0.5)) == "1/0.5s"
+    assert str(Rate(1, 2_592_001.0)) == "1/2592001s"  # long periods keep every digit
 
 
 def test_the_unit_constants_are_seconds() -> None:

@@ -47,6 +47,17 @@ def test_time_moving_backwards_does_not_refill() -> None:
     assert [d.allowed for d in decisions] == [True, False, False, True]
 
 
+def test_time_moving_backwards_does_not_forget_what_was_used() -> None:
+    decisions = replay(TokenBucket(), RATE, [(10.0, 9), (5.0, 1), (10.0, 1)])
+    assert [d.allowed for d in decisions] == [True, True, False]
+
+
+def test_waits_after_a_backward_step_are_measured_from_the_buckets_own_time() -> None:
+    decisions = replay(TokenBucket(), RATE, [(10.0, 9), (5.0, 1), (5.0, 1)])
+    assert decisions[1].reset_after == pytest.approx(15.0)  # full again at 20
+    assert decisions[2].retry_after == pytest.approx(6.0)  # the next token arrives at 11
+
+
 def test_a_token_that_is_due_is_not_lost_to_rounding() -> None:
     rate = Rate(3, 10.0)  # 0.3 tokens a second cannot be written exactly in binary
     decisions = replay(TokenBucket(), rate, [(0.0, 3), (10.0 / 3, 1), (20.0 / 3, 1), (10.0, 1)])

@@ -1,6 +1,7 @@
 """The limiter: turns keys and rates into one decision."""
 
-from collections.abc import Sequence
+import logging
+from collections.abc import Callable, Sequence
 from typing import final
 from urllib.parse import quote
 
@@ -10,6 +11,8 @@ from paceapi.ratelimit.algorithms import SlidingWindow
 from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore
 from paceapi.stores.memory import MemoryStore
+
+_logger = logging.getLogger("paceapi")
 
 
 @final
@@ -37,8 +40,14 @@ class Limiter:
         enabled: Whether to limit at all. When false every check is allowed
             and the store is never touched.
         on_store_error: What to do when the store fails: `"allow"` the
-            request, `"deny"` it, or `"raise"` the store's error.
-        observers: Told about every decision and every store failure.
+            request, `"deny"` it, or `"raise"` the store's error. With
+            `"allow"` and `"deny"` the failure is logged once on the `paceapi`
+            logger, and again when the store recovers.
+        observers: Told about every decision and every store failure. An
+            observer that raises is logged and otherwise ignored.
+
+    Raises:
+        TypeError: If `store` or `algorithm` is a class instead of an instance.
 
     Attributes:
         enabled: Whether the limiter is limiting. It can be changed at any time.
@@ -55,7 +64,14 @@ class Limiter:
         on_store_error: StoreErrorPolicy = "allow",
         observers: Sequence[Observer] = (),
     ) -> None:
+        # Typed as plain objects, because this guards callers the type checker never saw.
+        given: tuple[tuple[str, object], ...] = (("store", store), ("algorithm", algorithm))
+        for name, value in given:
+            if isinstance(value, type):
+                msg = f"{name} must be an instance, not a class; write {value.__name__}()."
+                raise TypeError(msg)
         self.enabled = enabled
+        self._store_is_down = False
         self._store: LimiterStore = MemoryStore() if store is None else store
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
         self._clock = clock
@@ -109,10 +125,20 @@ class Limiter:
         except Exception as error:  # noqa: BLE001 - any store failure follows the configured policy
             return self._store_failed(error, distinct[0])
 
+        if self._store_is_down:
+            self._store_is_down = False
+            _logger.info("The rate-limit store has recovered.")
         decision = _combine(decisions)
-        for observer in self._observers:
-            observer.on_decision(DecisionEvent(key, scope, cost, decision))
+        event = DecisionEvent(key, scope, cost, decision)
+        self._tell(lambda observer: observer.on_decision(event))
         return decision
+
+    def _tell(self, send: Callable[[Observer], None]) -> None:
+        for observer in self._observers:
+            try:
+                send(observer)
+            except Exception:
+                _logger.exception("An observer raised; the request carries on without it.")
 
     def _bucket_key(self, scope: str, key: str, rate: Rate) -> str:
         # Percent-encoding leaves no ":" inside a part, so parts cannot run together.
@@ -120,10 +146,19 @@ class Limiter:
         return ":".join((*parts, self._algorithm.name))
 
     def _store_failed(self, error: Exception, rate: Rate) -> Decision:
-        for observer in self._observers:
-            observer.on_store_error(StoreErrorEvent(error, self._on_store_error))
+        event = StoreErrorEvent(error, self._on_store_error)
+        self._tell(lambda observer: observer.on_store_error(event))
         if self._on_store_error == "raise":
             raise error
+        if not self._store_is_down:
+            # Once per outage, with the traceback: a swallowed error must still be seen.
+            self._store_is_down = True
+            doing = "allowed" if self._on_store_error == "allow" else "denied"
+            _logger.error(
+                "The rate-limit store failed; requests are being %s until it recovers.",
+                doing,
+                exc_info=error,
+            )
         if self._on_store_error == "deny":
             return Decision(allowed=False, rate=rate, remaining=0, reset_after=1.0, retry_after=1.0)
         return _open(rate)

@@ -53,6 +53,7 @@ def test_force_applies_the_cost_even_when_it_does_not_fit() -> None:
 def test_time_moving_backwards_does_not_open_a_new_window() -> None:
     decisions = replay(FixedWindow(), RATE, [(12.0, 3), (8.0, 1)])
     assert [d.allowed for d in decisions] == [True, False]
+    assert decisions[1].retry_after == pytest.approx(12.0)  # the window it reached ends at 20
 
 
 def test_windows_are_right_at_epoch_scale() -> None:

@@ -1,6 +1,7 @@
 """A store that keeps everything in this process's memory."""
 
 import time
+from collections import OrderedDict
 from collections.abc import Sequence
 from typing import final
 
@@ -18,7 +19,8 @@ class MemoryStore:
 
     Memory is bounded. Once `max_entries` keys are held, the key written
     longest ago is dropped to make room, so a flood of distinct keys cannot
-    grow the store without limit.
+    grow the store without limit. Keep `max_entries` well above the number of
+    rates used in one check, or a check can drop its own buckets.
 
     Args:
         max_entries: The most keys to hold at once. At least 1.
@@ -32,8 +34,8 @@ class MemoryStore:
             msg = f"max_entries must be at least 1, not {max_entries!r}."
             raise ValueError(msg)
         self._max_entries = max_entries
-        # Insertion order is write order, so the first key is the oldest.
-        self._entries: dict[str, tuple[State, float]] = {}
+        # Ordered by when each key was last written, oldest first.
+        self._entries: OrderedDict[str, tuple[State, float]] = OrderedDict()
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -55,7 +57,7 @@ class MemoryStore:
             for bucket, state, decision in zip(buckets, new_states, decisions, strict=True):
                 self._write(bucket.key, state, moment + decision.reset_after, moment)
             while len(self._entries) > self._max_entries:
-                del self._entries[next(iter(self._entries))]
+                self._entries.popitem(last=False)
         return decisions
 
     def _read(self, key: str, moment: float) -> State | None:

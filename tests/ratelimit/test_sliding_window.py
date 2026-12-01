@@ -65,18 +65,25 @@ def test_time_moving_backwards_does_not_reopen_an_earlier_window() -> None:
     assert [d.allowed for d in decisions] == [True, False]
 
 
+def test_time_moving_backwards_keeps_counting_in_the_window_it_had_reached() -> None:
+    events = [(5.0, 5), (12.0, 5), (8.0, 0), (8.0, 1)]
+    decisions = replay(SlidingWindow(), RATE, events)
+    assert [d.allowed for d in decisions] == [True, True, True, False]
+    assert decisions[2].remaining == 0
+    assert decisions[2].reset_after == pytest.approx(22.0)  # the window after next ends at 30
+    assert decisions[3].retry_after == pytest.approx(4.0)  # it would fit at 12
+
+
 @given(data=st.data())
-def test_is_exact_per_aligned_window_and_under_twice_the_limit_in_any_trailing_one(
-    data: st.DataObject,
-) -> None:
+def test_agrees_with_a_reference_that_keeps_every_windows_total(data: st.DataObject) -> None:
     rate = data.draw(rates())
     events = data.draw(timelines(rate))
-    decisions = replay(SlidingWindow(), rate, events)
-    admitted = [(now, cost) for (now, cost), d in zip(events, decisions, strict=True) if d.allowed]
-    aligned: dict[int, int] = {}
-    for now, cost in admitted:
+    totals: dict[int, int] = {}
+    for (now, cost), decision in zip(events, replay(SlidingWindow(), rate, events), strict=True):
         window = math.floor(now / rate.period)
-        aligned[window] = aligned.get(window, 0) + cost
-        trailing = sum(c for t, c in admitted if now - rate.period < t <= now)
-        assert trailing <= 2 * rate.limit
-    assert all(total <= rate.limit for total in aligned.values())
+        overlap = 1 - (now / rate.period - window)
+        weighted = totals.get(window - 1, 0) * overlap + totals.get(window, 0)
+        assert decision.allowed == (weighted + cost <= rate.limit + 1e-9)
+        if decision.allowed:
+            totals[window] = totals.get(window, 0) + cost
+    assert all(total <= rate.limit for total in totals.values())
