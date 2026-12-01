@@ -2,6 +2,7 @@
 
 from importlib.metadata import version
 
+from paceapi.cache.cache import Cache
 from paceapi.errors import InvalidRateError, MissingKeyError, PaceError, StoreUnavailableError
 from paceapi.keys import (
     ClientIP,
@@ -24,6 +25,7 @@ __all__ = [
     "HOUR",
     "MINUTE",
     "SECOND",
+    "Cache",
     "ClientIP",
     "Decision",
     "FixedWindow",

@@ -18,6 +18,7 @@ def test_public_api_is_exactly_what_all_declares() -> None:
         "HOUR",
         "MINUTE",
         "SECOND",
+        "Cache",
         "ClientIP",
         "Decision",
         "FixedWindow",

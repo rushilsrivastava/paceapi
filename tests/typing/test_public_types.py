@@ -21,6 +21,7 @@ import paceapi
 from paceapi import (
     MINUTE,
     SECOND,
+    Cache,
     ClientIP,
     Decision,
     FixedWindow,
@@ -35,6 +36,7 @@ from paceapi import (
     combine,
     first_of,
 )
+from paceapi.cache.cache import Namespace
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
 from paceapi.integrations.otel import OTelObserver
@@ -189,6 +191,25 @@ async def test_the_memory_store_keeps_a_caches_values_as_well() -> None:
     assert_type(entry.tokens, tuple[str, ...])
     assert_type(entry.expires_in, float)
     assert_type(await store.sweep("k", limit=10), int)
+
+
+@pytest.mark.anyio
+async def test_a_cache_has_the_documented_types() -> None:
+    cache = Cache(MemoryStore(), ttl=60, clock=FrozenClock(), prefix="types")
+    assert_type(cache, Cache)
+    users = cache.namespace("user", ttl=30)
+    assert_type(users, Namespace)
+    assert_type(users.scope(42), Namespace)
+    assert_type(users.scope("42"), Namespace)
+    assert_type(await users.set("count", 3, ttl=10), None)
+    assert_type(await users.get("count"), object)
+    assert_type(await users.get("count", default=0), object)
+    assert_type(await users.delete("count"), None)
+
+    async def make() -> int:
+        return 3
+
+    assert_type(await users.get_or_set("count", make, ttl=10), object)
 
 
 def test_third_party_parts_satisfy_the_protocols() -> None:
