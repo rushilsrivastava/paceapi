@@ -45,6 +45,32 @@ To send other names or formats, write a class with a `headers(decision)` method
 and pass an instance of it as `headers`. See
 [`HeaderStyle`][paceapi.ratelimit.headers.HeaderStyle].
 
+## The IETF headers
+
+An IETF draft is working towards standard rate limit headers. paceapi can send
+them in place of `X-RateLimit-*`:
+
+```python
+--8<-- "examples/openapi_429.py:ietf"
+```
+
+| Header | What it says |
+|---|---|
+| `RateLimit-Policy: "100/60s";q=100;w=60` | The rate: a quota of 100 in a window of 60 seconds. The name in quotes is the rate itself |
+| `RateLimit: "100/60s";a=42;w=18` | 42 are available, and no more than those can be used in the next 18 seconds |
+
+On a 429 the seconds in `RateLimit` are the wait, the same number `Retry-After`
+carries. A rate whose period is not a whole number of seconds is described
+without its window, because the draft counts in whole seconds.
+
+!!! warning "Experimental"
+
+    These are the headers of `draft-ietf-httpapi-ratelimit-headers-12`, from
+    November 2026. The draft has changed its syntax from one version to the
+    next and is not a standard yet. This style follows the draft, so what it
+    sends may change in any release. `X-RateLimit-*` stays the default,
+    because it is what clients read today.
+
 ## The 429 response
 
 A request over the limit raises
@@ -66,3 +92,30 @@ does not pass through them.
 `error.decision` holds the details of the decision, and `error.headers` holds
 the headers the default response would have carried. Pass them on:
 well-behaved clients wait for as long as `Retry-After` says.
+
+## In your API's documentation
+
+FastAPI builds its OpenAPI document from what each route declares, and a
+dependency cannot declare a response. So a limited route does not say that it
+may answer 429 until you tell it, with FastAPI's own `responses` argument and
+[`too_many_requests`][paceapi.integrations.fastapi.too_many_requests]:
+
+```python
+--8<-- "examples/openapi_429.py:documented"
+```
+
+`too_many_requests(limiter)` describes the response a limit sends: the JSON
+body, `Retry-After`, and the headers of the limiter's header style. It goes
+wherever FastAPI takes `responses`:
+
+- On a router, as here, for every route of the router.
+- On one route, beside its `dependencies`.
+- On the app, as `FastAPI(responses=too_many_requests(limiter))`, for every
+  route. That is how to document a limit in `PaceMiddleware`, which no route
+  knows of.
+
+To document other responses on the same route, merge them where you pass them:
+`responses={**too_many_requests(limiter), 404: {"description": "No such report"}}`.
+
+It describes the response paceapi sends. If a handler of yours answers
+`RateLimitExceeded` in its own way, describe that response yourself.
