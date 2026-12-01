@@ -9,7 +9,7 @@ authors = [{ name = "Rushil Srivastava", email = "pypi@rushil.sh" }]
 requires-python = ">=3.12"
 keywords = ["asgi", "cache", "caching", "fastapi", "rate-limit", "rate-limiting", "redis", "starlette", "throttling"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Framework :: AsyncIO",
     "Framework :: FastAPI",
     "Intended Audience :: Developers",
@@ -130,15 +130,7 @@ minversion = "9.0"
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 xfail_strict = true
-filterwarnings = [
-    "error",
-    # Older releases of Starlette and FastAPI use things that their own
-    # dependencies have since deprecated. Those warnings are theirs to fix. A
-    # deprecation about how paceapi calls them is raised against paceapi's
-    # modules, and still fails the suite.
-    "ignore::DeprecationWarning:starlette",
-    "ignore::DeprecationWarning:fastapi",
-]
+filterwarnings = ["error"]
 
 [tool.coverage.run]
 branch = true
