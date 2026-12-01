@@ -86,5 +86,6 @@ nav:
       - From slowapi: migrating/slowapi.md
   - Concepts:
       - Algorithms: concepts/algorithms.md
+      - What a limit costs: concepts/performance.md
   - API reference: reference.md
   - Contributing: contributing.md
