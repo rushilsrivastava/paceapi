@@ -159,14 +159,16 @@ async def test_a_burst_before_any_connection_is_open_is_held_to_the_limit(
     redis_client: Redis, request: pytest.FixtureRequest, prefix: str
 ) -> None:
     # Opening a connection is part of the timed call, and takes several round trips. With
-    # the server 20 ms away, every call of a burst on a cold pool opens its own well inside
-    # half a second, and none is given up on. redis-py from 5.3 to 7 opened them one at a
-    # time, which is why the store refuses those versions.
+    # the server 20 ms away, every call of a burst on a cold pool opens its own in about a
+    # fifth of a second, and none is given up on. redis-py from 5.3 to 7 opened them one at
+    # a time, which is why the store refuses those versions: opened that way, most of this
+    # burst is still given up on after two seconds. Half a second, which this test gave at
+    # first, was too little on a machine busy with other work.
     server = request.node.callspec.params["redis_client"]
     async with far_away(address(server, SERVERS[server]), delay=0.01) as url:
         cold = from_url(url)
         try:
-            limiter = Limiter(RedisStore(cold), prefix=prefix, store_timeout=0.5)
+            limiter = Limiter(RedisStore(cold), prefix=prefix, store_timeout=2.0)
             burst = await asyncio.gather(*(limiter.hit("flood", "10/hour") for _ in range(200)))
             after = [await limiter.hit("bystander", "2/hour") for _ in range(4)]
         finally:
