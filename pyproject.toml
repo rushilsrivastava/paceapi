@@ -37,6 +37,10 @@ Source = "https://github.com/rushilsrivastava/paceapi"
 # The floor here and in the test group below are kept the same by a test, and
 # CI proves the suite passes with it.
 redis = ["redis>=8.0.0"]
+# The API alone: an app brings the SDK it exports with. Recent FastAPI installs
+# this itself. CI proves this floor in its lowest-direct jobs. Older versions
+# may work, and are not tested.
+otel = ["opentelemetry-api>=1.20.0"]
 
 [dependency-groups]
 dev = [
@@ -68,6 +72,9 @@ test = [
     "httpx>=0.28.1",
     "httpx2>=2.17.0",
     "hypothesis>=6.170.27",
+    "opentelemetry-api>=1.20.0",
+    # Only the tests read what was counted, which takes the SDK.
+    "opentelemetry-sdk>=1.20.0",
     "pytest>=9.2.0",
     "redis>=8.0.0",
 ]

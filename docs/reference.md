@@ -49,6 +49,8 @@ they are defined, along with the extension points.
 
 ::: paceapi.observe
 
+::: paceapi.integrations.otel
+
 ## Clocks and testing
 
 ::: paceapi.clock

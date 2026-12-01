@@ -76,6 +76,7 @@ nav:
           - Stores: learn/rate-limiting/stores.md
           - Failure modes: learn/rate-limiting/failure-modes.md
           - Testing your app: learn/rate-limiting/testing.md
+      - Observability: learn/observability.md
   - Concepts:
       - Algorithms: concepts/algorithms.md
   - API reference: reference.md

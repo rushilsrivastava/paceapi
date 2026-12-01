@@ -12,6 +12,7 @@ from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreError
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.ratelimit.headers import X_RATE_LIMIT
 from paceapi.ratelimit.limiter import Limiter
+from paceapi.ratelimit.meter import Meter
 from paceapi.rates import MINUTE, Rate
 from paceapi.stores.limiting import Bucket, Decision
 from paceapi.stores.memory import MemoryStore
@@ -286,6 +287,37 @@ async def test_bad_calls_fail_before_the_store_is_asked() -> None:
 
 async def test_without_a_clock_the_store_uses_its_own() -> None:
     assert (await Limiter().hit("u", "1/minute")).allowed
+
+
+async def test_an_event_says_whether_the_count_was_forced() -> None:
+    # Three kinds of event: an ordinary count, a look with a cost of zero, and a charge
+    # that was counted whether or not it fitted. Anything that counts requests turned
+    # away has to tell them apart.
+    recorder = Recorder()
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow(), observers=[recorder])
+    await limiter.hit("u", "2/minute")
+    await limiter.hit("u", "2/minute", cost=0)
+    await limiter.hit("u", "2/minute", cost=5, force=True)
+    await limiter.hit("u", "2/minute", cost=0, force=True)  # told as it was asked
+    told = [(event.cost, event.forced, event.decision.allowed) for event in recorder.decisions]
+    assert told == [(1, False, True), (0, False, True), (5, True, False), (0, True, False)]
+
+
+async def test_a_meter_charges_by_force_and_takes_without() -> None:
+    recorder = Recorder()
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow(), observers=[recorder])
+    meter = Meter(limiter, "u", "2/minute")
+    await meter.take()
+    await meter.charge(3)
+    assert [(event.cost, event.forced) for event in recorder.decisions] == [(1, False), (3, True)]
+
+
+def test_an_event_made_by_hand_is_not_forced_unless_it_says_so() -> None:
+    decision = Decision(
+        allowed=True, rate=Rate(1, 60.0), remaining=0, reset_after=0.0, retry_after=0.0
+    )
+    assert not DecisionEvent("u", "search", 1, decision).forced
+    assert DecisionEvent("u", "search", 1, decision, forced=True).forced
 
 
 async def test_an_observer_that_raises_cannot_break_a_request(

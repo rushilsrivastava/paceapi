@@ -119,6 +119,8 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 - **In your API's documentation:** a limited route can show its 429 in
   OpenAPI, with its headers. The IETF draft's `RateLimit` headers are there to
   try, marked experimental.
+- **Watching it work:** an observer is told of every decision and every store
+  failure, and one for OpenTelemetry is included.
 - **Plain Starlette too:** middleware for a limit on the whole app, a
   decorator for one endpoint, and rate limit headers on every response.
 - **Mistakes that show up early:** a rate that cannot be read fails when the
@@ -128,7 +130,6 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 
 ## What is planned
 
-- OpenTelemetry.
 - **Caching** for functions and HTTP responses, organised by namespace so
   related entries are invalidated together.
 - **Traffic management:** concurrency limits, deadlines and load shedding.

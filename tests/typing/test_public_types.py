@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal, assert_type
 import pytest
 import redis.asyncio
 from fastapi import APIRouter, FastAPI
+from opentelemetry.sdk.metrics import MeterProvider
 from starlette.endpoints import HTTPEndpoint
 from starlette.middleware import Middleware
 from starlette.requests import HTTPConnection, Request
@@ -36,6 +37,7 @@ from paceapi import (
 )
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
+from paceapi.integrations.otel import OTelObserver
 from paceapi.integrations.starlette import PaceMiddleware, limited
 from paceapi.keys import ConnectionKey, Key, resolve, takes_connection
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
@@ -111,6 +113,8 @@ def test_events_have_the_documented_types() -> None:
     assert_type(happened.scope, str)
     assert_type(happened.cost, int)
     assert_type(happened.decision, Decision)
+    assert_type(happened.forced, bool)
+    assert_type(DecisionEvent("user:1", "search", 1, decision, forced=True), DecisionEvent)
     failed = StoreErrorEvent(RuntimeError("down"), "allow")
     assert_type(failed.error, Exception)
     assert_type(failed.outcome, Literal["allow", "deny", "raise", "fallback"])
@@ -303,6 +307,18 @@ def test_header_styles_have_the_documented_types() -> None:
     style = _as_style(RemainingOnly())
     assert style.headers(decision) == {"RateLimit-Remaining": "4"}
     assert_type(Limiter(headers=style).headers, HeaderStyle | None)
+
+
+def test_the_opentelemetry_observer_has_the_documented_types() -> None:
+    decision = Decision(
+        allowed=True, rate=Rate(5, MINUTE), remaining=4, reset_after=60.0, retry_after=0.0
+    )
+    observer = OTelObserver(meter_provider=MeterProvider())
+    assert_type(observer, OTelObserver)
+    assert_type(OTelObserver(), OTelObserver)
+    assert_type(observer.on_decision(DecisionEvent("user:1", "search", 1, decision)), None)
+    assert_type(observer.on_store_error(StoreErrorEvent(RuntimeError("down"), "allow")), None)
+    assert_type(Limiter(observers=[_as_observer(observer)]), Limiter)
 
 
 def test_the_fastapi_integration_has_the_documented_types() -> None:
