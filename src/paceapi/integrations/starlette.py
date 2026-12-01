@@ -1,22 +1,21 @@
 """Starlette integration: a limit for the whole app as middleware, or for one endpoint.
 
 This module needs nothing but Starlette, so it works in an app with no
-FastAPI in it, and in a FastAPI app as well.
+FastAPI in it. The middleware is for FastAPI apps as well.
 """
 
 import functools
-import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import cast, final
 
 from starlette.concurrency import run_in_threadpool
-from starlette.datastructures import MutableHeaders
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from paceapi.integrations._checks import check_scope
-from paceapi.integrations._decisions import is_tightest_so_far, tightest_decision
+from paceapi.integrations._decisions import tightest_decision
+from paceapi.integrations._endpoints import connection_among, is_async_endpoint, named
 from paceapi.integrations._limit import ConnectionLimit
 from paceapi.keys import Key, client_ip
 from paceapi.ratelimit.limiter import Limiter, MissingKeyPolicy
@@ -39,17 +38,21 @@ class PaceMiddleware:
     429 with a JSON body, `Retry-After`, and the limiter's rate limit headers.
     WebSockets pass straight through.
 
-    The middleware also puts the rate limit headers on every response,
-    including one an endpoint built itself, a streamed one and an error. They
-    describe the limit the caller is closest to, whether it is this one or a
-    limit on the route. With no `limit` that is all the middleware does:
+    The middleware also puts the rate limit headers on every response the
+    app sends, including one an endpoint built itself, a streamed one and an
+    error. They describe the limit the caller is closest to, whether it is
+    this one or a limit on the route. A response that already carries rate
+    limit headers keeps its own. With no `limit` that is all the middleware
+    does:
 
     ```python
     app.add_middleware(PaceMiddleware, limiter=limiter)
     ```
 
-    Starlette makes its middleware when the app starts, so a mistake in the
-    arguments stops the app from starting.
+    Starlette makes its middleware when the server first calls the app, so
+    a mistake in the arguments is raised then. A server that waits for the
+    app to start, such as `uvicorn --lifespan on`, refuses to start. With
+    most servers' defaults the app starts and every request fails.
 
     Args:
         app: The app to wrap. Starlette passes this itself.
@@ -58,11 +61,12 @@ class PaceMiddleware:
             objects or text such as `"100/minute"`. `None` enforces nothing.
         key: Who each request is counted against. It is called with the
             connection and nothing else, so it cannot be a key that depends
-            on FastAPI's injection. Defaults to
+            on FastAPI's injection. `None` means the caller's address,
             [`client_ip`][paceapi.keys.client_ip].
         cost: How much each request counts for.
-        scope: The name of the bucket. Give two limits on one app different
-            scopes, or they count against the same allowance.
+        scope: The name of the bucket. Two limits on one app with the same
+            rate and key need different scopes, or each request is counted
+            twice against one allowance.
         on_missing_key: What to do when the key returns `None` or an empty
             string. `"error"` fails the request with
             [`MissingKeyError`][paceapi.errors.MissingKeyError]. `"skip"`
@@ -83,14 +87,18 @@ class PaceMiddleware:
         *,
         limiter: Limiter,
         limit: RateLike | Sequence[RateLike] | None = None,
-        key: Key = client_ip,
+        key: Key | None = None,
         cost: int = 1,
         scope: str = "app",
         on_missing_key: MissingKeyPolicy = "error",
     ) -> None:
         self._app = app
         self._limit = ConnectionLimit(
-            limiter, _several(limit), key=key, cost=cost, on_missing_key=on_missing_key
+            limiter,
+            _several(limit),
+            key=client_ip if key is None else key,
+            cost=cost,
+            on_missing_key=on_missing_key,
         )
         self._scope = _bucket_name(scope)
 
@@ -113,24 +121,23 @@ class PaceMiddleware:
             response = JSONResponse({"detail": denied.detail}, denied.status_code, denied.headers)
             await response(scope, receive, send)
             return
-        if decision is not None:
-            is_tightest_so_far(connection, decision)
         style = limiter.headers
         if style is None:
+            # Nothing is recorded either. Another limiter's headers further
+            # in must not be held back by a limit that sends none.
             await self._app(scope, receive, send)
             return
+        if decision is not None:
+            self._limit.record(connection, decision)
 
         async def send_with_headers(message: Message) -> None:
             # Whatever made the response, and whether or not it is an error,
             # it starts here. The headers describe the limit the caller is
-            # closest to, and are left alone where a route already set them.
+            # closest to.
             if message["type"] == "http.response.start":
                 tightest = tightest_decision(connection)
                 if tightest is not None:
-                    message.setdefault("headers", [])
-                    present = MutableHeaders(scope=message)
-                    for name, value in style.headers(tightest).items():
-                        present.setdefault(name, value)
+                    message = _with_headers(message, style.headers(tightest))
             await send(message)
 
         await self._app(scope, receive, send_with_headers)
@@ -139,7 +146,7 @@ class PaceMiddleware:
 def limited[**P](
     limiter: Limiter,
     *rates: RateLike,
-    key: Key = client_ip,
+    key: Key | None = None,
     cost: int = 1,
     scope: str | None = None,
     on_missing_key: MissingKeyPolicy = "error",
@@ -165,12 +172,13 @@ def limited[**P](
         *rates: The rates to enforce, as [`Rate`][paceapi.rates.Rate] objects
             or text such as `"100/minute"`. At least one.
         key: Who each request is counted against. It is called with the
-            request and nothing else. Defaults to
+            request and nothing else. `None` means the caller's address,
             [`client_ip`][paceapi.keys.client_ip].
         cost: How much each request counts for.
         scope: By default each endpoint keeps a bucket of its own, named
             after the function. Give a scope to share one bucket between
-            endpoints.
+            endpoints, or to keep apart endpoints that share a name because
+            one function made them all.
         on_missing_key: What to do when the key returns `None` or an empty
             string: `"error"` fails the request with
             [`MissingKeyError`][paceapi.errors.MissingKeyError], and `"skip"`
@@ -190,30 +198,39 @@ def limited[**P](
     if not rates:
         msg = "limited() needs at least one rate, such as '100/minute'."
         raise TypeError(msg)
-    limit = ConnectionLimit(limiter, rates, key=key, cost=cost, on_missing_key=on_missing_key)
+    limit = ConnectionLimit(
+        limiter,
+        rates,
+        key=client_ip if key is None else key,
+        cost=cost,
+        on_missing_key=on_missing_key,
+    )
     check_scope(scope)
 
     def decorate(
         endpoint: Callable[P, Response | Awaitable[Response]],
     ) -> Callable[P, Awaitable[Response]]:
-        name = str(getattr(endpoint, "__qualname__", "endpoint"))
-        bucket = f"{endpoint.__module__}.{name}" if scope is None else scope
-        is_async = inspect.iscoroutinefunction(endpoint)
+        name, bucket = named(endpoint, scope)
+        is_async = is_async_endpoint(endpoint)
 
         @functools.wraps(endpoint)
         async def limited_endpoint(*args: P.args, **kwargs: P.kwargs) -> Response:
-            connection = _connection_among(name, args, kwargs)
+            connection = connection_among(name, args, kwargs)
             decision = await limit.count(connection, bucket)
-            if decision is not None and not decision.allowed:
-                raise limit.denied(decision)
+            if decision is not None:
+                limit.record(connection, decision)
+                if not decision.allowed:
+                    raise limit.denied(decision)
             if is_async:
                 response = await cast("Callable[P, Awaitable[Response]]", endpoint)(*args, **kwargs)
             else:
                 # As Starlette would have run it, had it not been wrapped.
                 blocking = cast("Callable[P, Response]", endpoint)
                 response = await run_in_threadpool(blocking, *args, **kwargs)
-            if decision is not None:
-                limit.describe(connection, decision, response.headers)
+            # Typed as a response, but code the type checker never saw may
+            # return something else, and must not fail after it has run.
+            if decision is not None and isinstance(cast("object", response), Response):
+                limit.describe(connection, response.headers)
             return response
 
         return limited_endpoint
@@ -221,18 +238,22 @@ def limited[**P](
     return decorate
 
 
-def _connection_among(
-    name: str, args: Sequence[object], kwargs: Mapping[str, object]
-) -> HTTPConnection:
-    """Find the request an endpoint was called with."""
-    for value in (*args, *kwargs.values()):
-        if isinstance(value, HTTPConnection):
-            return cast("HTTPConnection", value)
-    msg = (
-        f"{name} was called without a request, so there is nobody to count. "
-        "@limited is for Starlette endpoints, which are called with the request."
-    )
-    raise TypeError(msg)
+def _with_headers(start: Message, headers: Mapping[str, str]) -> Message:
+    """The start of a response with rate limit headers added, unless it has some already.
+
+    A response that carries any of them is left exactly as it is: they are
+    a route's own, or an upstream's, and ours mixed in would describe
+    nothing. The message is copied, because an app may send the same one
+    again.
+    """
+    present: list[tuple[bytes, bytes]] = list(start.get("headers", ()))
+    names = {name.lower() for name, _ in present}
+    ours = [
+        (name.lower().encode("latin-1"), value.encode("latin-1")) for name, value in headers.items()
+    ]
+    if any(name in names for name, _ in ours):
+        return start
+    return {**start, "headers": [*present, *ours]}
 
 
 # The arguments below are typed loosely on purpose: these guard callers the

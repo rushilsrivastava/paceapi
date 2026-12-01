@@ -8,8 +8,11 @@ from starlette.requests import HTTPConnection, Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+# --8<-- [start:imports]
 from paceapi import Limiter, authenticated_user, client_ip, first_of
 from paceapi.integrations.starlette import PaceMiddleware, limited
+
+# --8<-- [end:imports]
 
 
 class TokenAuth(AuthenticationBackend):

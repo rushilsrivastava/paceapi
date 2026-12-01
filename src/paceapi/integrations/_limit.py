@@ -12,7 +12,7 @@ from starlette.requests import HTTPConnection
 
 from paceapi.errors import MissingKeyError
 from paceapi.integrations._checks import check_cost, check_fits, check_missing_key_policy
-from paceapi.integrations._decisions import is_tightest_so_far, nobody
+from paceapi.integrations._decisions import is_tightest_so_far, nobody, tightest_decision
 from paceapi.keys import ClientIP, Key, resolve, takes_connection
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import Limiter
@@ -76,14 +76,17 @@ class ConnectionLimit:
         """
         if not self.rates or not self.limiter.enabled:
             return None
-        identity = await resolve(self._key, connection)
+        # Typed loosely, because a key may return anything whatever its type says.
+        identity = cast("object", await resolve(self._key, connection))
         # A blank key names nobody, just as `None` does.
-        if identity is None or not identity.strip():
+        if identity is None or (isinstance(identity, str) and not identity.strip()):
             if self._skip_missing_key:
                 return None
             by_address = isinstance(self._key, ClientIP)
             raise MissingKeyError(nobody(scope, by_address=by_address))
-        return await self.limiter.hit(identity, *self.rates, cost=self._cost, scope=scope)
+        # A key that is not text is refused by the limiter, which says how to fix it.
+        who = cast("str", identity)
+        return await self.limiter.hit(who, *self.rates, cost=self._cost, scope=scope)
 
     def denied(self, decision: Decision) -> RateLimitExceeded:
         """The 429 for a request that a decision turned away."""
@@ -91,17 +94,25 @@ class ConnectionLimit:
         headers = {} if style is None else dict(style.headers(decision))
         return RateLimitExceeded(decision, headers=headers)
 
-    def describe(
-        self, connection: HTTPConnection, decision: Decision, headers: MutableHeaders
-    ) -> None:
-        """Put a decision's headers on a response, if no tighter limit counted the request.
+    def record(self, connection: HTTPConnection, decision: Decision) -> None:
+        """Note a decision on the request, so that whatever answers it can be described.
 
-        Headers that are already there are left as they are.
+        A denial is noted too. Its headers are what a caller should see even
+        if the app answers the 429 in its own way.
+        """
+        if self.limiter.headers is not None:
+            is_tightest_so_far(connection, decision)
+
+    def describe(self, connection: HTTPConnection, headers: MutableHeaders) -> None:
+        """Put on a response the headers of the tightest limit that counted its request.
+
+        They replace any that are there, because a response object may be
+        one the app sends again and again.
         """
         style = self.limiter.headers
-        if style is not None and is_tightest_so_far(connection, decision):
-            for name, value in style.headers(decision).items():
-                headers.setdefault(name, value)
+        tightest = tightest_decision(connection)
+        if style is not None and tightest is not None:
+            headers.update(dict(style.headers(tightest)))
 
 
 def _rates(rates: Sequence[object]) -> tuple[Rate, ...]:

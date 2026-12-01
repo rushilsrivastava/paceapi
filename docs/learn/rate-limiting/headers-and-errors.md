@@ -23,7 +23,9 @@ own, FastAPI sends it exactly as it is, and the headers are not on it. The
 same is true of an error response. The limit still applies in both cases.
 
 [`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] puts the
-headers on every response, whatever made it:
+headers on every response the app sends, whatever made it. The one exception
+is the 500 for an error nothing handled, which Starlette makes outside every
+middleware:
 
 ```python
 --8<-- "examples/every_response.py:middleware"
@@ -53,7 +55,9 @@ A handler registered for `starlette.exceptions.HTTPException` receives it too.
 One registered for `fastapi.HTTPException` does not, because that class is a
 narrower one that paceapi, which does not depend on FastAPI, cannot raise.
 
-To give it a response of its own, register a handler for the class:
+To give it a response of its own, register a handler for the class. A 429
+that `PaceMiddleware` sends for its own limit is made outside your handlers and
+does not pass through them.
 
 ```python
 --8<-- "examples/per_user.py:handler"

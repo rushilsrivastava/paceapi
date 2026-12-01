@@ -148,6 +148,10 @@ class _RateLimit:
         style = self._limiter.headers
         headers = {} if style is None else dict(style.headers(decision))
         if not decision.allowed:
+            # Noted for the middleware, in case the app answers the 429 in a
+            # way of its own that leaves the headers off.
+            if headers:
+                is_tightest_so_far(connection, decision)
             raise RateLimitExceeded(decision, headers=headers)
         # A WebSocket has no response to put headers on.
         if response is not None and headers and is_tightest_so_far(connection, decision):

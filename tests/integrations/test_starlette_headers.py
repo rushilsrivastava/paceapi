@@ -3,16 +3,17 @@
 from collections.abc import AsyncIterator, Mapping
 from typing import Protocol
 
+import pytest
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, Response, StreamingResponse
+from starlette.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
-from starlette.types import Receive, Scope, Send
+from starlette.types import Message, Receive, Scope, Send
 
-from paceapi import FixedWindow, Limiter
+from paceapi import FixedWindow, Limiter, RateLimitExceeded
 from paceapi.integrations.starlette import PaceMiddleware
 from paceapi.testing import FrozenClock
 
@@ -161,6 +162,126 @@ def test_a_plain_starlette_app_gets_the_headers_of_its_app_wide_limit() -> None:
     with TestClient(app) as client:
         remaining = [client.get("/").headers.get("x-ratelimit-remaining") for _ in range(3)]
     assert remaining == ["2", "1", "0"]
+
+
+def test_a_429_from_a_route_keeps_the_headers_of_the_limit_that_turned_it_away() -> None:
+    app, _ = app_with(new_limiter(), app_wide="100/minute")
+    with TestClient(app) as client:
+        denied = [client.get("/plain") for _ in range(6)][-1]
+    assert denied.status_code == 429
+    assert rate_limit_headers(denied) == {
+        "x-ratelimit-limit": "5",
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": "60",
+    }
+
+
+def test_a_routes_429_answered_without_headers_gets_those_of_the_limit_that_denied() -> None:
+    limiter = new_limiter()
+    app = FastAPI()
+    app.add_middleware(PaceMiddleware, limiter=limiter, limit="100/minute")
+
+    @app.exception_handler(RateLimitExceeded)
+    async def slow_down(request: Request, error: RateLimitExceeded) -> JSONResponse:
+        return JSONResponse({"slow": "down"}, status_code=429)
+
+    @app.get("/search", dependencies=[Depends(limiter.limit("1/minute"))])
+    async def search() -> dict[str, str]:
+        return {}
+
+    with TestClient(app) as client:
+        client.get("/search")
+        denied = client.get("/search")
+    assert denied.json() == {"slow": "down"}
+    # Not the 98 of 100 left on the app, which would tell the caller to carry on.
+    assert rate_limit_headers(denied)["x-ratelimit-limit"] == "1"
+    assert rate_limit_headers(denied)["x-ratelimit-remaining"] == "0"
+
+
+def test_a_quiet_limit_on_the_app_does_not_hide_the_headers_of_a_route() -> None:
+    # Two limiters: the one on the whole app sends no headers, the one on the route does.
+    quiet, talkative = new_limiter(headers=False), new_limiter()
+    app = FastAPI()
+    app.add_middleware(PaceMiddleware, limiter=talkative)
+    app.add_middleware(PaceMiddleware, limiter=quiet, limit="3/minute")
+
+    @app.get("/own", dependencies=[Depends(talkative.limit("10/minute"))])
+    async def own() -> Response:
+        return PlainTextResponse("made by hand")
+
+    with TestClient(app) as client:
+        response = client.get("/own")
+    assert rate_limit_headers(response)["x-ratelimit-limit"] == "10"
+    assert rate_limit_headers(response)["x-ratelimit-remaining"] == "9"
+
+
+def test_headers_under_another_spelling_are_not_sent_twice() -> None:
+    async def shouting(scope: Scope, receive: Receive, send: Send) -> None:
+        headers = [(b"X-RateLimit-Remaining", b"7")]
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send({"type": "http.response.body", "body": b""})
+
+    wrapped = PaceMiddleware(shouting, limiter=new_limiter(), limit="3/minute")
+    response = TestClient(wrapped).get("/")
+    assert response.headers.get_list("x-ratelimit-remaining") == ["7"]
+    # They are the app's numbers, so ours are not mixed in with them.
+    assert "x-ratelimit-limit" not in response.headers
+    assert "x-ratelimit-reset" not in response.headers
+
+
+@pytest.mark.anyio
+async def test_the_apps_own_messages_are_left_as_they_were() -> None:
+    start = {"type": "http.response.start", "status": 200, "headers": [(b"x-app", b"yes")]}
+    body = {"type": "http.response.body", "body": b"hello"}
+
+    async def constant(scope: Scope, receive: Receive, send: Send) -> None:
+        await send(start)  # the very same objects for every request
+        await send(body)
+
+    wrapped = PaceMiddleware(constant, limiter=new_limiter(), limit="3/minute")
+    remaining: list[bytes] = []
+    for _ in range(2):
+        sent: list[Message] = []
+
+        async def receive() -> Message:
+            raise NotImplementedError
+
+        async def send(message: Message) -> None:
+            sent.append(message)  # noqa: B023 - used before the loop comes round
+
+        scope: Scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [],
+            "client": ("a", 1),
+        }
+        await wrapped(scope, receive, send)
+        remaining.append(dict(sent[0]["headers"])[b"x-ratelimit-remaining"])
+        assert sent[1] is body  # only the start of a response is touched
+    assert remaining == [b"2", b"1"]
+    assert start["headers"] == [(b"x-app", b"yes")]
+
+
+def test_headers_survive_a_server_with_no_state_and_a_layer_that_copies_the_scope() -> None:
+    limiter = new_limiter()
+    inner = FastAPI()
+
+    @inner.get("/own", dependencies=[Depends(limiter.limit("5/minute"))])
+    async def own() -> Response:
+        return PlainTextResponse("made by hand")
+
+    async def copying(scope: Scope, receive: Receive, send: Send) -> None:
+        await inner(dict(scope), receive, send)  # as some middleware does
+
+    wrapped = PaceMiddleware(copying, limiter=limiter)
+
+    async def stateless(scope: Scope, receive: Receive, send: Send) -> None:
+        scope.pop("state", None)  # a server that offers no lifespan state
+        await wrapped(scope, receive, send)
+
+    response = TestClient(stateless).get("/own")
+    assert rate_limit_headers(response) == EXPECTED
 
 
 def test_a_response_that_starts_without_any_headers_still_gets_them() -> None:

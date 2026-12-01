@@ -1,9 +1,10 @@
 """Keys: who a request is counted against."""
 
-from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, cast
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import TYPE_CHECKING, Annotated, cast
 
 import pytest
+from fastapi import Cookie, Depends, Header, Query
 from starlette.authentication import BaseUser, SimpleUser, UnauthenticatedUser
 from starlette.requests import HTTPConnection, Request
 from starlette.websockets import WebSocket
@@ -283,8 +284,71 @@ def typed_as_something_else(user_id: int) -> str:
     return str(user_id)
 
 
-def depends_on_something(user: str = "from a dependency") -> str:
+def has_a_default_of_its_own(conn: HTTPConnection | None = None) -> str:
+    return "d"
+
+
+def typed_as_either(conn: Request | WebSocket) -> str:
+    return "e"
+
+
+def typed_as_a_request_or_nothing(conn: Request | None) -> str:
+    return "o"
+
+
+def typed_with_a_note(conn: Annotated[Request, "the request"]) -> str:
+    return "a"
+
+
+def typed_as_anything(conn: object) -> str:
+    return "x"
+
+
+def takes_whatever_comes(*args: object) -> str:
+    return "v"
+
+
+class Unreadable:
+    """A callable that says nothing sensible about how to call it."""
+
+    __signature__ = "ask someone else"
+
+    def __call__(self, conn: HTTPConnection) -> str:
+        return "?"
+
+
+# Keys written for FastAPI, which fills these parameters in. Called with the connection
+# alone they would see the marker itself, and put every caller in one bucket.
+
+
+async def current_user() -> str:
+    return "ada"
+
+
+def from_a_dependency(user: str = Depends(current_user)) -> str:
     return user
+
+
+def from_a_header(request: Request, x_tenant: str = Header("public")) -> str:
+    return x_tenant
+
+
+def from_the_query(request: Request, tenant: str = Query("public")) -> str:
+    return tenant
+
+
+def from_a_cookie(request: Request, tenant: str = Cookie("")) -> str:
+    return tenant
+
+
+def from_an_annotated_header(
+    request: Request, x_tenant: Annotated[str, Header()] = "public"
+) -> str:
+    return x_tenant
+
+
+async def from_a_dependency_that_cleans_up(request: Request) -> AsyncIterator[str]:
+    yield "ada"
 
 
 def takes_nothing() -> str:
@@ -310,12 +374,27 @@ def typed_as_a_name_only_the_type_checker_sees(conn: "OnlyForTheChecker") -> str
         (has_a_default, True),
         (typed_as_a_request, True),
         (typed_as_a_socket, True),
+        (has_a_default_of_its_own, True),
+        (typed_as_either, True),
+        (typed_as_a_request_or_nothing, True),
+        (typed_with_a_note, True),
+        (typed_as_anything, True),
+        (takes_whatever_comes, True),
+        # An import kept for the type checker is how a linter likes `Request` imported, and
+        # FastAPI could not have injected anything through a name it cannot read either.
+        (typed_as_a_name_only_the_type_checker_sees, True),
         (needs_a_user, False),
         (typed_as_something_else, False),
         (takes_nothing, False),
         (by_keyword_only, False),
-        (typed_as_a_name_only_the_type_checker_sees, False),
-        (depends_on_something, False),
+        (from_a_dependency, False),
+        (from_a_header, False),
+        (from_the_query, False),
+        (from_a_cookie, False),
+        (from_an_annotated_header, False),
+        (from_a_dependency_that_cleans_up, False),
+        (first_of(from_a_header, client_ip), False),
+        (Unreadable(), False),
         (first_of(needs_a_user, client_ip), False),
     ],
 )
@@ -368,6 +447,60 @@ class Nameless(Named):
 async def test_a_user_with_no_name_at_all_is_nobody() -> None:
     # Counting them would put every such user in one bucket.
     assert await authenticated_user(signed_in(Nameless())) is None
+
+
+class Numbered(Named):
+    """A user with an identity that is not its display name, and not a string either."""
+
+    @property
+    def identity(self) -> str:
+        return cast("str", 42)
+
+
+class Guest(Numbered):
+    """Somebody the app knows of, who has not signed in."""
+
+    @property
+    def is_authenticated(self) -> bool:
+        return False
+
+
+class Unfinished(Numbered):
+    """A user object whose identity has not been filled in."""
+
+    @property
+    def identity(self) -> str:
+        return cast("str", None)
+
+
+class OldFashioned:
+    """A user class that wrote `is_authenticated` as a method, which is always true to `if`."""
+
+    identity = "guest"
+
+    def is_authenticated(self) -> bool:
+        return False
+
+
+@pytest.mark.anyio
+async def test_the_identity_is_what_counts_where_there_is_one() -> None:
+    assert await authenticated_user(signed_in(Numbered())) == "user:42"
+
+
+@pytest.mark.anyio
+async def test_somebody_who_has_not_signed_in_is_nobody_whatever_they_are_called() -> None:
+    assert await authenticated_user(signed_in(Guest())) is None
+    assert await authenticated_user(signed_in(OldFashioned())) is None
+
+
+@pytest.mark.anyio
+async def test_an_identity_of_none_is_no_name() -> None:
+    assert await authenticated_user(signed_in(Unfinished())) is None
+
+
+def test_a_composed_key_says_what_it_is_made_of() -> None:
+    key = first_of(from_a_header, combine(RequestHeader("X-Tenant"), client_ip))
+    assert repr(key) == "first_of(from_a_header, combine(RequestHeader, ClientIP))"
 
 
 @pytest.mark.anyio

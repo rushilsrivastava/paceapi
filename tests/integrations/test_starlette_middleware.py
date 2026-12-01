@@ -120,13 +120,18 @@ def test_a_key_of_ones_own_decides_who_shares_an_allowance() -> None:
 
 def test_two_limits_with_different_scopes_count_apart() -> None:
     limiter = new_limiter()
-    app = app_with(
-        limited_by(limiter, limit="2/minute", scope="burst"),
-        limited_by(limiter, limit="3/minute", scope="steady"),
+    apart = app_with(
+        limited_by(limiter, limit="2/minute", scope="inner"),
+        limited_by(limiter, limit="2/minute", scope="outer"),
     )
-    with TestClient(app) as client:
-        # One bucket for both would count every request twice and turn away the second.
+    with TestClient(apart) as client:
         assert [client.get("/").status_code for _ in range(3)] == [200, 200, 429]
+    # With one scope, the same rate and the same caller, both count against one bucket:
+    # every request is counted twice, and the second is turned away.
+    shared = new_limiter()
+    together = app_with(limited_by(shared, limit="2/minute"), limited_by(shared, limit="2/minute"))
+    with TestClient(together) as client:
+        assert [client.get("/").status_code for _ in range(2)] == [200, 429]
 
 
 def test_a_key_that_names_nobody_fails_the_request_loudly() -> None:
@@ -143,6 +148,31 @@ def test_a_caller_with_no_address_is_told_about_unix_sockets() -> None:
         await app(scope, receive, send)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
     with TestClient(from_nowhere) as client, pytest.raises(MissingKeyError, match="Unix socket"):  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        client.get("/")
+
+
+async def blank(connection: HTTPConnection) -> str:
+    return "   "
+
+
+async def numbered(connection: HTTPConnection) -> str:
+    return cast("str", 42)
+
+
+def test_a_blank_key_names_nobody_either() -> None:
+    app = app_with(limited_by(new_limiter(), limit="3/minute", key=blank))
+    with TestClient(app) as client, pytest.raises(MissingKeyError):
+        client.get("/")
+    skipping = app_with(
+        limited_by(new_limiter(), limit="1/minute", key=blank, on_missing_key="skip")
+    )
+    with TestClient(skipping) as client:
+        assert [client.get("/").status_code for _ in range(2)] == [200, 200]
+
+
+def test_a_key_that_is_not_text_is_refused_with_the_reason() -> None:
+    app = app_with(limited_by(new_limiter(), limit="3/minute", key=numbered))
+    with TestClient(app) as client, pytest.raises(TypeError, match="key must be a string, not int"):
         client.get("/")
 
 
