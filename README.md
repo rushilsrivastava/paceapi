@@ -111,8 +111,8 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
   limit in one round trip, tested against Redis 7, Redis 8 and Valkey 8. The
   default keeps counts in memory, which needs no setup.
 - **A Redis outage that stays a Redis outage:** a slow store is given up on,
-  a failed one is left alone for a moment, and limits can carry on from
-  memory until it is back.
+  one that keeps failing is left alone for a moment, and limits can carry on
+  from memory until it is back.
 - **Mistakes that show up early:** a rate that cannot be read fails when the
   app starts, and a key that names nobody fails the request, so a limit is
   never switched off without anyone noticing.

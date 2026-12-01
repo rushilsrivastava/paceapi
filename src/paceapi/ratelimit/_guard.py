@@ -1,18 +1,26 @@
 """The store call, guarded, so that a store in trouble costs a request little."""
 
-import asyncio
 import time
 from collections.abc import Callable, Sequence
-from typing import final
+from typing import Final, final
 
 from paceapi.clock import Clock
 from paceapi.errors import StoreUnavailableError
 from paceapi.observe import StoreErrorEvent, StoreErrorOutcome, StoreErrorPolicy
 from paceapi.ratelimit._options import seconds
 from paceapi.ratelimit._reporting import Reporter
+from paceapi.ratelimit._timing import can_time, within
 from paceapi.rates import Rate
-from paceapi.stores.limiting import Bucket, Decision, LimiterStore
+from paceapi.stores.limiting import Bucket, Decision, LimiterStore, QueueingStore
 from paceapi.stores.memory import MemoryStore
+
+_DOUBT_AFTER: Final = 3
+"""How many failures in a row, with no success between, put a store in doubt."""
+
+_FIRST_REST: Final = 1 / 32
+"""The share of the cooldown a store is left alone for at first."""
+
+_NOTE: Final = "The first store had failed just before"
 
 
 def open_decision(rate: Rate) -> Decision:
@@ -21,25 +29,26 @@ def open_decision(rate: Rate) -> Decision:
 
 
 class _LeftAlone(Exception):  # noqa: N818 - a signal between two classes here, never raised to a caller
-    """The store was not tried, because it is in doubt and someone else is finding out."""
+    """The store was not tried, because it is in doubt and this request is not finding out."""
 
-    def __init__(self, failure: Exception) -> None:
+    def __init__(self, failure: Exception | None) -> None:
         super().__init__()
         self.failure = failure
 
 
 @final
 class _Watched:
-    """One store, a limit on how long it may take, and the memory of how it last went.
+    """One store, a limit on how long it may take, and the memory of how it has been doing.
 
-    One failure only puts a store in doubt. The next request tries it as
-    usual, and while that request waits for its answer the others skip the
-    store. If the store answers, the doubt is gone, and all it cost was one
-    round trip. If it fails again, it is left alone for the cooldown, and
-    after that one request at a time finds out whether it is back.
+    Three failures in a row, with no success between them, put a store in
+    doubt. One request at a time then finds out whether it works, and the
+    others do not go near it. A request that finds it still failing starts a
+    rest: short at first, twice as long after each further one, and never
+    longer than the cooldown. Any call that succeeds clears all of this.
 
-    So a single error cannot switch a store off, and a store that is down is
-    asked once in a while and not by everyone.
+    So an error or two cost only the requests they happened to, a store that
+    is down is asked once in a while and not by everyone, and a store that is
+    back is found out about quickly.
     """
 
     def __init__(
@@ -51,14 +60,21 @@ class _Watched:
         clock: Clock | None,
     ) -> None:
         self._store = store
+        self._turn = store.turn if isinstance(store, QueueingStore) else None
         # A memory store answers without waiting for anything, so there is
         # nothing to time, and no need for asyncio at all.
         self._timeout = None if isinstance(store, MemoryStore) else timeout
-        self._cooldown = cooldown
+        self._cooldown = cooldown or 0.0  # zero: the store is never left alone
+        # A request that is finding out has come back by then, unless its
+        # call was never going to end.
+        self._claim_lasts = (self._timeout or 0.0) + self._cooldown
         self._clock = clock
         self._failure: Exception | None = None
-        self._finding_out = False
-        self._rest_until = 0.0
+        self._failures = 0
+        self._finder: object | None = None
+        self._claimed_at = 0.0
+        self._rest = 0.0
+        self._rested_at = 0.0
 
     async def apply(
         self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None
@@ -69,39 +85,83 @@ class _Watched:
             _LeftAlone: If the store was not tried.
             Exception: Whatever the store raised, or `TimeoutError`.
         """
-        finding_out = self._claim()
+        if self._turn is None:
+            return await self._count(self._store, buckets, cost=cost, force=force, now=now)
+        self._claim(only_look=True)  # no point in joining the line for a store left alone
+        # Waiting in line is not the store taking long. It is not timed and
+        # not held against the store, and what is known about the store may
+        # have changed by the time the wait is over.
+        async with self._turn(buckets) as ready:
+            return await self._count(ready, buckets, cost=cost, force=force, now=now)
+
+    async def _count(
+        self,
+        store: LimiterStore,
+        buckets: Sequence[Bucket],
+        *,
+        cost: int,
+        force: bool,
+        now: float | None,
+    ) -> list[Decision]:
+        finder = self._claim()
         try:
-            if self._timeout is None:
-                decisions = await self._store.apply(buckets, cost=cost, force=force, now=now)
+            if self._timeout is None or not can_time():
+                decisions = await store.apply(buckets, cost=cost, force=force, now=now)
             else:
-                async with asyncio.timeout(self._timeout):
-                    decisions = await self._store.apply(buckets, cost=cost, force=force, now=now)
+                decisions = await within(
+                    self._timeout, lambda: store.apply(buckets, cost=cost, force=force, now=now)
+                )
         except Exception as error:
-            self._failure = error
-            if finding_out and self._cooldown is not None:
-                self._rest_until = self._time() + self._cooldown
+            self._failed(error, finder)
             raise
         else:
-            self._failure = None
+            self._worked()
             return decisions
         finally:
             # Also when the request was cancelled, which says nothing about
             # the store: the next request finds out instead.
-            if finding_out:
-                self._finding_out = False
+            if self._finder is finder:
+                self._finder = None
 
-    def _claim(self) -> bool:
-        """Decide whether this request tries the store, and whether it is the one finding out."""
-        if self._failure is None or self._cooldown is None:
-            return False
-        if self._finding_out:
+    def _claim(self, *, only_look: bool = False) -> object | None:
+        """Decide whether this request may try the store, and whether it is the one finding out.
+
+        Returns:
+            What marks this request as the one finding out, or `None` if the
+            store is not in doubt.
+
+        Raises:
+            _LeftAlone: If the store is in doubt, and is resting or has
+                another request finding out.
+        """
+        if not self._cooldown or self._failures < _DOUBT_AFTER:
+            return None
+        now = self._time()
+        # A rest or a claim that began in the future can only mean the clock
+        # was set back. Either counts as over, or it could last as long as
+        # the correction.
+        resting = 0 <= now - self._rested_at < self._rest
+        claimed = self._finder is not None and 0 <= now - self._claimed_at < self._claim_lasts
+        if resting or claimed:
             raise _LeftAlone(self._failure)
-        # A rest longer than the cooldown can only mean the clock was set
-        # back. It counts as over, or it could last as long as the correction.
-        if 0 < self._rest_until - self._time() <= self._cooldown:
-            raise _LeftAlone(self._failure)
-        self._finding_out = True
-        return True
+        if only_look:
+            return None
+        self._finder, self._claimed_at = object(), now
+        return self._finder
+
+    def _failed(self, error: Exception, finder: object | None) -> None:
+        self._failure = error
+        self._failures += 1
+        # Only the request that is finding out starts a rest. Not one whose
+        # claim has lapsed, and not one that was overtaken by a success.
+        if finder is not None and self._finder is finder:
+            self._rest = min(self._cooldown, max(2 * self._rest, self._cooldown * _FIRST_REST))
+            self._rested_at = self._time()
+
+    def _worked(self) -> None:
+        if self._failures:
+            self._failure, self._failures, self._finder = None, 0, None
+            self._rest = 0.0
 
     def _time(self) -> float:
         return time.monotonic() if self._clock is None else self._clock.now()
@@ -115,10 +175,11 @@ class Guard:
         store: The store that counts.
         fallback: A store to count in while the first is failing, or `None`.
         timeout: The longest one call may take, in seconds, or `None` to wait.
-        cooldown: How long a store that failed twice running is left alone,
-            in seconds, or `None` to try it on every request.
-        clock: Where the time for that pause comes from. `None` uses a
-            clock that only moves forward.
+        cooldown: The longest a store that keeps failing is left alone
+            between two attempts, in seconds, or `None` to try it on every
+            request.
+        clock: Where the time for a rest comes from. `None` uses a clock
+            that only moves forward.
         on_error: What to answer when nothing could count.
         report: Where failures and recoveries are logged.
         tell: Passes a store error on to the limiter's observers.
@@ -156,7 +217,7 @@ class Guard:
             up to suit the policy, when no store could count.
         """
         # What each store raised on this request, and what was already known
-        # about a store that this request left alone.
+        # about the first of the stores that this request left alone.
         raised: list[Exception | None] = [None, None]
         known: Exception | None = None
         for index, store in enumerate((self._first, self._second)):
@@ -165,7 +226,7 @@ class Guard:
             try:
                 decisions = await store.apply(buckets, cost=cost, force=force, now=now)
             except _LeftAlone as skipped:
-                known = skipped.failure
+                known = known or skipped.failure
             except Exception as error:  # noqa: BLE001 - any store failure follows the policy
                 raised[index] = error
             else:
@@ -196,8 +257,10 @@ class Guard:
             return open_decision(rate)
         first, second = raised
         if second is not None:
-            if first is not None:
-                second.add_note(f"The first store had failed just before, with {first!r}.")
+            notes: Sequence[str] = getattr(second, "__notes__", ())
+            # A store may raise one exception object again and again.
+            if first is not None and not any(note.startswith(_NOTE) for note in notes):
+                second.add_note(f"{_NOTE}, with {first!r}.")
             raise second
         if first is not None:
             raise first
@@ -205,7 +268,7 @@ class Guard:
         # The stored failure is not raised again: every raise would add this
         # request's frames to its traceback, for as long as the outage lasts.
         msg = (
-            "The rate-limit store failed a moment ago and is being left alone, "
+            "The rate-limit store kept failing and is being left alone for a moment, "
             "so this request was not counted."
         )
         raise StoreUnavailableError(msg) from known

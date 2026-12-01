@@ -68,11 +68,14 @@ class Limiter:
             the store has recovered.
         store_timeout: The longest one call to the store may take, in
             seconds. A call that takes longer is given up on and counts as
-            a failure. `None` waits for as long as the store takes.
-        store_cooldown: How long a store that has failed twice running is
-            left alone, in seconds. Requests in that time do not wait on a
-            store that is down, and then one request at a time finds out
-            whether it is back. `None` tries the store on every request.
+            a failure. Time spent waiting in line for the store, or with
+            the event loop held up, does not count. `None` waits for as
+            long as the store takes.
+        store_cooldown: The longest a store that keeps failing is left
+            alone between two attempts, in seconds. After three failures
+            in a row, one request at a time finds out whether the store is
+            back, and the others do not wait on it. `None` tries the store
+            on every request.
         fallback: A second store to count in while the first is failing,
             such as a `MemoryStore()` behind a Redis store. Limits then hold
             for each process until the first store is back. If it fails

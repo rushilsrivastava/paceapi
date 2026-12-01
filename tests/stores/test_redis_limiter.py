@@ -10,8 +10,9 @@ import pytest
 from fastapi import FastAPI
 from redis.asyncio import Redis, RedisCluster, from_url
 
-from paceapi import Limiter
+from paceapi import Decision, Limiter, MemoryStore
 from paceapi.stores.redis import RedisStore
+from tests.ratelimit.failing import Seen
 from tests.stores.servers import SERVERS, address
 
 pytestmark = pytest.mark.anyio
@@ -91,10 +92,53 @@ async def test_the_fallback_example_does_not_wait_long_for_a_redis_that_hangs() 
             codes = [(await client.get("/search")).status_code for _ in range(6)]
             took = loop.time() - started
     assert codes == [200, 200, 200, 200, 200, 429]  # the fallback counted all six
-    # The first request waited for Redis and so did the second, which was finding out
-    # whether it was really down. The other four never went near it.
-    assert connections == 2
-    assert 0.4 < took < 5
+    # Three requests waited for Redis before it was in doubt, and so did the fourth, which
+    # was finding out whether it was really down. The other two never went near it.
+    assert connections == 4
+    assert 0.9 < took < 5
+
+
+@pytest.mark.parametrize("fallback", [None, MemoryStore()], ids=["allow", "fallback"])
+async def test_a_redis_that_goes_quiet_under_traffic_turns_nobody_away(
+    fallback: MemoryStore | None,
+) -> None:
+    # Requests from different callers, each well inside its limit, keep arriving while
+    # Redis takes connections and says nothing. None of them may be told 429, and only a
+    # handful may wait: the store's room fills with calls that are never answered, and
+    # everyone behind them must not be made to pay for that.
+    async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()
+        writer.close()
+
+    seen = Seen()
+    loop = asyncio.get_running_loop()
+    async with await asyncio.start_server(silent, "127.0.0.1", 0) as quiet:
+        port = quiet.sockets[0].getsockname()[1]
+        client = from_url(f"redis://127.0.0.1:{port}", max_connections=4)  # two calls at a time
+        try:
+            limiter = Limiter(
+                RedisStore(client), store_timeout=0.1, fallback=fallback, observers=[seen]
+            )
+            started = loop.time()
+            requests: list[asyncio.Future[Decision]] = []
+            for caller in range(60):
+                requests.append(asyncio.ensure_future(limiter.hit(f"user:{caller}", "5/minute")))
+                await asyncio.sleep(0.005)
+            taken = await asyncio.gather(*requests)
+            took = loop.time() - started
+        finally:
+            await client.aclose()
+    assert all(decision.allowed for decision in taken)
+    assert took < 2
+    # Two calls wait out the timeout, then two more, and Redis is in doubt. After that one
+    # request at a time finds out, with a rest in between.
+    assert 5 <= len(seen.errors) <= 9
+    if fallback is None:
+        assert set(seen.outcomes) == {"allow"}
+        assert seen.decisions == []
+    else:
+        assert set(seen.outcomes) == {"fallback"}
+        assert len(seen.decisions) == 60  # every one of them was counted, in memory
 
 
 async def test_a_burst_is_held_to_the_limit_and_opens_nothing(

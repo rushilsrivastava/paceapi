@@ -205,7 +205,9 @@ STEP: Final = """
             if keep > 0 then
                 local parts = {'p1', text(now + keep)}
                 for _, number in ipairs(state) do parts[#parts + 1] = text(number) end
-                local milliseconds = math.max(1, math.ceil(keep * 1000)) + grace
+                -- No longer than a hundred years, which is the longest a key is kept.
+                local milliseconds =
+                    math.min(math.max(1, math.ceil(keep * 1000)) + grace, 3162240000000)
                 local value = table.concat(parts, ' ')
                 redis.call('SET', key, value, 'PX', string.format('%.0f', milliseconds))
             else

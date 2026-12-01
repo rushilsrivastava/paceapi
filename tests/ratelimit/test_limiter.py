@@ -444,7 +444,13 @@ async def test_a_cost_no_rate_could_allow_is_turned_away_like_any_other_that_doe
     assert [(await limiter.hit("u", "3/minute")).allowed for _ in range(4)] == [True] * 3 + [False]
 
 
-@pytest.mark.parametrize("cost", [1.5, "2", None])
+async def test_a_large_cost_that_a_rate_can_hold_is_counted_exactly() -> None:
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
+    decision = await limiter.hit("u", Rate(2**50, 60.0), cost=2**40)
+    assert (decision.allowed, decision.remaining) == (True, 2**50 - 2**40)
+
+
+@pytest.mark.parametrize("cost", [1.5, "2", None, True])
 async def test_a_cost_that_is_not_a_whole_number_is_the_callers_mistake(cost: object) -> None:
     # Raised to the caller whatever the policy for a failing store, because no store failed.
     limiter = Limiter(clock=FrozenClock(), on_store_error="allow")

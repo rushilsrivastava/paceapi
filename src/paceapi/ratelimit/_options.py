@@ -68,7 +68,7 @@ def whole_cost(cost: object) -> int:
     request, and a store that chokes on it would look like a store that is
     down, which lets requests through.
     """
-    if not isinstance(cost, int):
+    if isinstance(cost, bool) or not isinstance(cost, int):
         msg = f"cost must be a whole number, not {cost!r}."
         raise TypeError(msg)
     if cost < 0:

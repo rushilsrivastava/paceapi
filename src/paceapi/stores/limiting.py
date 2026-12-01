@@ -1,8 +1,9 @@
 """The contract between rate-limiting algorithms and the stores that run them."""
 
 from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from paceapi.rates import Rate
 
@@ -129,6 +130,35 @@ class LimiterStore(Protocol):
 
         Returns:
             One decision per bucket, in the order the buckets were given.
+        """
+        ...
+
+
+@runtime_checkable
+class QueueingStore(LimiterStore, Protocol):
+    """A store whose calls wait in line, and that lets a limiter see the line.
+
+    A store that runs only so many calls at once makes the rest wait, as
+    [`RedisStore`][paceapi.stores.redis.RedisStore] does to stay inside its
+    connection pool. A limiter that timed a call from the moment it joined
+    the line could not tell a long line from a slow server, and a burst would
+    look like an outage. So where a store has `turn`, a limiter waits there
+    first, and starts its timeout only once the wait is over.
+
+    A store with nothing to wait in line for has no need of this.
+    """
+
+    def turn(self, buckets: Sequence[Bucket]) -> AbstractAsyncContextManager[LimiterStore]:
+        """Wait in line for one step on some buckets.
+
+        Args:
+            buckets: The buckets the step is going to be applied to.
+
+        Returns:
+            An async context manager. Entering it waits for as long as the
+            line takes, and gives a store whose `apply` takes the same
+            buckets without waiting in line again. Leaving it gives the
+            place in line up.
         """
         ...
 

@@ -46,8 +46,8 @@ Nothing else about your limits changes.
 - **A burst waits its turn.** redis-py's connection pool raises when it runs
   out of connections, and a limiter that treated that as a failure would let
   the burst through. The store never has more than half of the client's pool
-  in use at once, and the rest of a burst queues for up to a tenth of a
-  second. A request that is still waiting then is answered as over the limit.
+  in use at once, and the rest of a burst waits in line. A limiter does not
+  count that wait against its timeout.
 - **Valkey works too.** The store is tested against Redis 7, Redis 8 and
   Valkey 8.
 
@@ -102,8 +102,9 @@ write that only goes through if nothing changed in the meantime.
 That costs two round trips for each limit. Requests for one caller that arrive
 in the same process take turns. Across processes a write can lose to another
 and has to be tried again; one that keeps losing is in the end answered as over
-the limit, never let through uncounted. For a limit that is busy across many
-processes, the built-in algorithms are the better choice.
+the limit, never let through uncounted, and a warning is logged at most once a
+minute. A forced cost is tried until it is counted. For a limit that is busy
+across many processes, the built-in algorithms are the better choice.
 
 ## A store of your own
 
@@ -111,3 +112,9 @@ A store is anything with the `apply` method of
 [`LimiterStore`][paceapi.stores.limiting.LimiterStore]. The rules it has to
 keep are written there, and [`evaluate`][paceapi.stores.limiting.evaluate] does
 the part that is the same for every store.
+
+If your store makes calls wait in line, as one with a connection pool does,
+give it the `turn` method of
+[`QueueingStore`][paceapi.stores.limiting.QueueingStore] as well. A limiter
+then waits there before it starts its timeout, so that a long line is not
+taken for a slow server.

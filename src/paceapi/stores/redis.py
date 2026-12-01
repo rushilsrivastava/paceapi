@@ -6,16 +6,19 @@ This module needs redis-py, which comes with the `redis` extra:
 
 import asyncio
 import hashlib
+import logging
 import math
 import random
+import time
 import weakref
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager
 from typing import Final, cast, final
 
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
-from paceapi.rates import Rate
 from paceapi.stores import _redis_scripts as scripts
-from paceapi.stores.limiting import Algorithm, Bucket, Decision, State, evaluate
+from paceapi.stores._redis_values import OWN_CLOCK_GRACE, change, decode, seconds, text
+from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore, evaluate
 
 try:
     from redis.asyncio import Redis, RedisCluster
@@ -51,8 +54,7 @@ _READ: Final = _Script(scripts.READ)
 _WRITE: Final = _Script(scripts.WRITE)
 _STEP: Final = _Script(scripts.STEP)
 
-_FORMAT: Final = "p1"
-"""What every stored value starts with. See `_redis_scripts` for the format."""
+_logger = logging.getLogger("paceapi")
 
 _MOST_AT_ONCE: Final = 64
 """The most calls a store has in flight at once, whatever the pool allows."""
@@ -60,23 +62,8 @@ _MOST_AT_ONCE: Final = 64
 _ATTEMPTS: Final = 32
 """How often a write that keeps losing races is tried before the call gives up."""
 
-_LONGEST_WAIT: Final = 0.1
-"""How long a call waits for its turn, in seconds, before it is turned away."""
-
-
-class _Busy(Exception):  # noqa: N818 - a signal inside this module, never raised to a caller
-    """A call could not get its turn in time."""
-
-
-_OWN_CLOCK_GRACE: Final = 60_000
-"""Extra milliseconds a key is kept when the caller brings its own clock.
-
-A key's time to live runs on the server's clock. When the time comes from the
-server too, the two agree and a key lives exactly as long as its state. A
-caller with a clock of its own, such as a test that holds time still, can take
-longer in real time than the state lasts on its clock. The expiry stored in
-the value is what decides, so the key only has to outlive it comfortably.
-"""
+_SAY_SO_EVERY: Final = 60.0
+"""The shortest time, in seconds, between two log lines about giving up on a key."""
 
 _TWINS: Final[dict[type[Algorithm], str]] = {
     FixedWindow: "fixed-window",
@@ -88,6 +75,91 @@ _TWINS: Final[dict[type[Algorithm], str]] = {
 They are recognised by type, not by name, so that another algorithm which
 happens to share a name is never run by the wrong code.
 """
+
+
+@final
+class _Direct:
+    """The store without its line: every call goes straight to the server."""
+
+    def __init__(self, client: Redis | RedisCluster) -> None:
+        self._client = client
+        self._said_so = -math.inf
+
+    async def apply(
+        self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None = None
+    ) -> list[Decision]:
+        if cost < 0:
+            msg = f"cost must not be negative; got {cost!r}."
+            raise ValueError(msg)
+        if not buckets:
+            return []
+        keys = [bucket.key for bucket in buckets]
+        grace = 0 if now is None else OWN_CLOCK_GRACE
+        twins = [_TWINS.get(type(bucket.algorithm)) for bucket in buckets]
+        if None in twins:
+            return await self._run_here(buckets, keys, cost=cost, force=force, now=now, grace=grace)
+        at = "" if now is None else f"{now:.17g}"
+        args = [f"{cost:d}", "1" if force else "0", at, str(grace)]
+        for bucket, twin in zip(buckets, twins, strict=True):
+            args += [str(twin), str(bucket.rate.limit), f"{bucket.rate.period:.17g}"]
+        reply = cast("list[object]", await _STEP.run(self._client, keys, args))
+        return [
+            Decision(
+                allowed=text(reply[4 * index]) == "1",
+                rate=bucket.rate,
+                remaining=int(float(text(reply[4 * index + 1]))),
+                reset_after=float(text(reply[4 * index + 2])),
+                retry_after=float(text(reply[4 * index + 3])),
+            )
+            for index, bucket in enumerate(buckets)
+        ]
+
+    async def _run_here(  # noqa: PLR0913 - one private call carrying a step's inputs
+        self,
+        buckets: Sequence[Bucket],
+        keys: Sequence[str],
+        *,
+        cost: int,
+        force: bool,
+        now: float | None,
+        grace: int,
+    ) -> list[Decision]:
+        """Read, decide in this process, and write only if nothing changed in between."""
+        decisions: list[Decision] = []
+        lost = 0
+        # A forced cost is for work already done, so it is never given up on.
+        while force or lost < _ATTEMPTS:
+            whole, micros, stored, digests = cast(
+                "tuple[object, object, list[object], list[object]]",
+                await _READ.run(self._client, keys, ()),
+            )
+            moment = seconds(whole, micros) if now is None else now
+            states = [decode(value, moment) for value in stored]
+            new_states, decisions = evaluate(buckets, states, cost=cost, force=force, now=moment)
+            if new_states is None:
+                return decisions
+            changes: list[str] = []
+            for digest, state, decision in zip(digests, new_states, decisions, strict=True):
+                changes += change(text(digest), state, moment, decision.reset_after, grace)
+            if await _WRITE.run(self._client, keys, changes) == 1:
+                return decisions
+            # Another process changed a key first. Wait a moment, a little
+            # longer each time and never the same as the others, then look again.
+            lost += 1
+            await asyncio.sleep(random.uniform(0, 0.001 * min(lost, _ATTEMPTS)))  # noqa: S311 - jitter
+        # The keys never stood still. Nothing was counted, so the cost cannot
+        # be said to fit, and letting it through would make contention a way
+        # around a limit.
+        if time.monotonic() - self._said_so >= _SAY_SO_EVERY:
+            self._said_so = time.monotonic()
+            _logger.warning(
+                "A rate-limit key in Redis changed %d times running while a cost was being "
+                "counted against it, so the request was answered as over the limit. "
+                "This is logged at most once every %d seconds.",
+                _ATTEMPTS,
+                _SAY_SO_EVERY,
+            )
+        return [_too_busy(decision) for decision in decisions]
 
 
 @final
@@ -111,12 +183,12 @@ class RedisStore:
     through if nothing changed. That costs two round trips, callers in one
     process take turns at a key, and a call that keeps losing to other
     processes is in the end answered as over the limit, never let through.
+    A forced cost is the exception: it is tried until it is counted.
 
     The store has at most half of the client's connection pool in use at
-    once, and no more than 64 calls, where the pool on its own would raise
-    once it ran out. A call waits up to a tenth of a second for its turn.
-    After that it is answered as over the limit, because a burst too large
-    to count is not something to let through.
+    once, and no more than 64 calls. A burst waits in line, where the pool
+    on its own would raise once it ran out. A limiter does not count that
+    wait against its `store_timeout`.
 
     Args:
         client: A redis-py asyncio client, standalone or cluster, that your
@@ -124,7 +196,7 @@ class RedisStore:
     """
 
     def __init__(self, client: Redis | RedisCluster) -> None:
-        self._client = client
+        self._direct = _Direct(client)
         self._room = asyncio.Semaphore(_most_at_once(client))
         # One lock for each key that callers are waiting at, forgotten as
         # soon as nobody is.
@@ -138,111 +210,52 @@ class RedisStore:
         The rules are set out on
         [`LimiterStore`][paceapi.stores.limiting.LimiterStore].
         """
-        if cost < 0:
-            msg = f"cost must not be negative; got {cost!r}."
-            raise ValueError(msg)
-        if not buckets:
-            return []
-        keys = [bucket.key for bucket in buckets]
-        grace = 0 if now is None else _OWN_CLOCK_GRACE
-        twins = [_TWINS.get(type(bucket.algorithm)) for bucket in buckets]
-        try:
-            if None not in twins:
-                at = "" if now is None else f"{now:.17g}"
-                args = [f"{cost:d}", "1" if force else "0", at, str(grace)]
-                return await self._run_in_redis(buckets, keys, twins, args)
-            # Callers in this process take turns at a key. Racing each other
-            # would cost every loser another read and write for nothing.
-            turn = self._turns.get(keys[0])
-            if turn is None:
-                turn = self._turns[keys[0]] = asyncio.Lock()
-            async with _Turn(turn):
-                return await self._run_here(
-                    buckets, keys, cost=cost, force=force, now=now, grace=grace
-                )
-        except _Busy:
-            # Nothing was counted, so the cost cannot be said to fit, and
-            # letting it through would make a flood a way around a limit.
-            return [_too_busy(bucket.rate) for bucket in buckets]
+        async with self.turn(buckets) as ready:
+            return await ready.apply(buckets, cost=cost, force=force, now=now)
 
-    async def _run(self, script: _Script, keys: Sequence[str], args: Sequence[str]) -> object:
-        async with _Turn(self._room):
-            return await script.run(self._client, keys, args)
+    @asynccontextmanager
+    async def turn(self, buckets: Sequence[Bucket]) -> AsyncGenerator[LimiterStore]:
+        """Wait in line for one step on some buckets.
 
-    async def _run_in_redis(
-        self,
-        buckets: Sequence[Bucket],
-        keys: Sequence[str],
-        twins: Sequence[str | None],
-        args: list[str],
-    ) -> list[Decision]:
-        for bucket, twin in zip(buckets, twins, strict=True):
-            args += [str(twin), str(bucket.rate.limit), f"{bucket.rate.period:.17g}"]
-        reply = cast("list[object]", await self._run(_STEP, keys, args))
-        return [
-            Decision(
-                allowed=_text(reply[4 * index]) == "1",
-                rate=bucket.rate,
-                remaining=int(float(_text(reply[4 * index + 1]))),
-                reset_after=float(_text(reply[4 * index + 2])),
-                retry_after=float(_text(reply[4 * index + 3])),
-            )
-            for index, bucket in enumerate(buckets)
-        ]
+        `apply` does this for you. A limiter does it separately, so that it
+        can tell the wait in line from the wait for the server. See
+        [`QueueingStore`][paceapi.stores.limiting.QueueingStore].
 
-    async def _run_here(  # noqa: PLR0913 - one private call carrying a step's inputs
-        self,
-        buckets: Sequence[Bucket],
-        keys: Sequence[str],
-        *,
-        cost: int,
-        force: bool,
-        now: float | None,
-        grace: int,
-    ) -> list[Decision]:
-        """Read, decide in this process, and write only if nothing changed in between."""
-        for attempt in range(_ATTEMPTS):
-            seconds, micros, stored, digests = cast(
-                "tuple[object, object, list[object], list[object]]",
-                await self._run(_READ, keys, ()),
-            )
-            moment = _seconds(seconds, micros) if now is None else now
-            states = [_decode(value, moment) for value in stored]
-            new_states, decisions = evaluate(buckets, states, cost=cost, force=force, now=moment)
-            if new_states is None:
-                return decisions
-            changes: list[str] = []
-            for digest, state, decision in zip(digests, new_states, decisions, strict=True):
-                changes += _change(_text(digest), state, moment, decision.reset_after, grace)
-            if await self._run(_WRITE, keys, changes) == 1:
-                return decisions
-            # Another process changed a key first. Wait a moment, a little
-            # longer each time and never the same as the others, then look again.
-            await asyncio.sleep(random.uniform(0, 0.001 * (attempt + 1)))  # noqa: S311 - jitter
-        raise _Busy  # the keys never stood still
+        ```python
+        async with store.turn(buckets) as ready:
+            decisions = await ready.apply(buckets, cost=1, force=False, now=None)
+        ```
+
+        Args:
+            buckets: The buckets the step is going to be applied to.
+
+        Yields:
+            The store without its line. Its `apply` takes the same buckets
+            and goes straight to the server.
+        """
+        if all(type(bucket.algorithm) in _TWINS for bucket in buckets):
+            async with self._room:
+                yield self._direct
+            return
+        # An algorithm of the caller's own. Callers in this process take
+        # turns at a key, because racing each other would cost every loser
+        # another read and write for nothing.
+        turn = self._turns.get(buckets[0].key)
+        if turn is None:
+            turn = self._turns[buckets[0].key] = asyncio.Lock()
+        async with turn, self._room:
+            yield self._direct
 
 
-@final
-class _Turn:
-    """Waits for a lock or a place among the calls in flight, but not for long."""
-
-    def __init__(self, gate: asyncio.Lock | asyncio.Semaphore) -> None:
-        self._gate = gate
-
-    async def __aenter__(self) -> None:
-        try:
-            async with asyncio.timeout(_LONGEST_WAIT):
-                await self._gate.acquire()
-        except TimeoutError:
-            raise _Busy from None
-
-    async def __aexit__(self, *_: object) -> None:
-        self._gate.release()
-
-
-def _too_busy(rate: Rate) -> Decision:
-    """The decision for a cost that could not be counted because the store was too busy."""
-    return Decision(allowed=False, rate=rate, remaining=0, reset_after=1.0, retry_after=1.0)
+def _too_busy(decision: Decision) -> Decision:
+    """The decision for a cost that could not be counted because its key kept changing."""
+    return Decision(
+        allowed=False,
+        rate=decision.rate,
+        remaining=0,
+        reset_after=decision.reset_after,
+        retry_after=max(1.0, decision.retry_after),
+    )
 
 
 def _most_at_once(client: object) -> int:
@@ -258,43 +271,3 @@ def _most_at_once(client: object) -> int:
     if not isinstance(size, int):
         return _MOST_AT_ONCE
     return max(1, min(size // 2, _MOST_AT_ONCE))
-
-
-def _change(
-    digest: str, state: State, moment: float, keep: float, grace: int
-) -> tuple[str, str, str]:
-    """The three arguments the write script takes for one key."""
-    if keep <= 0:
-        return digest, "", "0"
-    numbers = (moment + keep, *state)
-    value = " ".join((_FORMAT, *(f"{number:.17g}" for number in numbers)))
-    return digest, value, str(max(1, math.ceil(keep * 1000)) + grace)
-
-
-def _decode(stored: object, moment: float) -> State | None:
-    """Read a stored value: when its state stops meaning anything, then the state.
-
-    The expiry travels with the state because the caller's clock decides when
-    state is stale, and in a test that clock is not the server's. A value that
-    paceapi did not write reads as nothing.
-    """
-    if stored is None:
-        return None
-    try:
-        marker, *parts = _text(stored).split()
-        expires_at, *numbers = (float(part) for part in parts)
-    except ValueError:
-        return None
-    if marker != _FORMAT or moment >= expires_at:
-        return None
-    return tuple(numbers)
-
-
-def _seconds(seconds: object, micros: object) -> float:
-    """The server's clock, from the two whole numbers its TIME command gives."""
-    return float(_text(seconds)) + float(_text(micros)) / 1_000_000
-
-
-def _text(value: object) -> str:
-    """A reply as text, whether or not the client was set up to decode replies."""
-    return value.decode() if isinstance(value, bytes) else str(value)

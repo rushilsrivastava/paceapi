@@ -35,8 +35,9 @@ how long to wait.
   [Algorithms](concepts/algorithms.md).
 - **Counts shared by every process** through Redis or Valkey, in one round
   trip for each limit. See [Stores](learn/rate-limiting/stores.md).
-- **A store in trouble costs little:** a timeout, a pause after a failure, and
-  a fallback store. See [Failure modes](learn/rate-limiting/failure-modes.md).
+- **A store in trouble costs little:** a timeout, a rest for a store that
+  keeps failing, and a fallback store. See
+  [Failure modes](learn/rate-limiting/failure-modes.md).
 - **Tests without sleeping.** See
   [Testing your app](learn/rate-limiting/testing.md).
 

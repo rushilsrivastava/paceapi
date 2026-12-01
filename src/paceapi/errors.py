@@ -19,7 +19,7 @@ class MissingKeyError(PaceError):
 
 
 class StoreUnavailableError(PaceError):
-    """A request was not counted because its store is being left alone after failing.
+    """A request was not counted because its store keeps failing and is being left alone.
 
     Raised only by a limiter with `on_store_error="raise"`, for a request that
     did not try the store at all. Its cause is what the store last failed with.
