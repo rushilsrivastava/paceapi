@@ -46,6 +46,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     assert names == [
         "anonymous_or_user",
         "every_response",
+        "login_attempts",
         "per_ip",
         "per_user",
         "plan_tiers",
@@ -55,6 +56,8 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "several_limits",
         "starlette_app",
         "tenant_quota",
+        "token_budget",
+        "websocket_messages",
     ]
     for name in names:
         module = load(name)
@@ -166,6 +169,52 @@ def test_every_response_carries_the_headers_even_one_the_endpoint_built_itself()
     assert made_by_hand.headers["x-ratelimit-remaining"] == "1"
     assert (an_error.status_code, an_error.headers["x-ratelimit-remaining"]) == (404, "0")
     assert over.status_code == 429
+
+
+def test_the_token_budget_is_charged_what_each_request_used() -> None:
+    app, clock = build("token_budget")
+    key = {"X-Api-Key": "secret"}
+    with TestClient(app) as client:
+        # 1,000 tokens a day. Each reply costs what it turned out to cost.
+        first = client.post("/chat", json={"prompt": "hello"}, headers=key)
+        assert (first.status_code, first.json()["tokens"]) == (200, 400)
+        assert [
+            client.post("/chat", json={"prompt": "x"}, headers=key).status_code for _ in range(3)
+        ] == [
+            200,
+            200,
+            429,
+        ]  # the third reply went 200 over, so the fourth request is turned away
+        assert (
+            client.post("/chat", json={"prompt": "x"}, headers={"X-Api-Key": "other"}).status_code
+            == 200
+        )
+        clock.advance(24 * 3600)
+        assert client.post("/chat", json={"prompt": "x"}, headers=key).status_code == 200
+
+
+def test_login_attempts_counts_wrong_passwords_and_not_logins() -> None:
+    app, clock = build("login_attempts")
+    right = {"username": "ada", "password": "correct horse"}
+    wrong = {"username": "ada", "password": "guess"}
+    with TestClient(app) as client:
+        assert [client.post("/login", json=right).status_code for _ in range(8)] == [200] * 8
+        assert [client.post("/login", json=wrong).status_code for _ in range(5)] == [401] * 5
+        locked = client.post("/login", json=right)  # even the right password has to wait now
+        assert locked.status_code == 429
+        assert 0 < int(locked.headers["retry-after"]) <= 15 * 60
+        clock.advance(15 * 60)
+        assert client.post("/login", json=right).status_code == 200
+
+
+def test_websocket_messages_are_counted_one_by_one() -> None:
+    app, _ = build("websocket_messages")
+    with TestClient(app) as client, client.websocket_connect("/chat") as socket:
+        replies: list[str] = []
+        for word in ("one", "two", "three", "four"):
+            socket.send_text(word)
+            replies.append(socket.receive_text())
+    assert replies == ["ONE", "TWO", "THREE", "Slow down: try again in 60 seconds."]
 
 
 def test_the_starlette_app_limits_the_whole_app_and_one_endpoint_more_tightly() -> None:
