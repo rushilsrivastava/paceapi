@@ -133,8 +133,8 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 
 - Python 3.12 or newer.
 - Starlette 0.44 or newer, which is installed with paceapi.
-- For the Redis store, redis-py, through `pip install "paceapi[redis]"`, and
-  Redis 7 or newer or Valkey 8 or newer.
+- For the Redis store, redis-py 5.0.1 or newer, through
+  `pip install "paceapi[redis]"`, and Redis 7 or newer or Valkey 8 or newer.
 - FastAPI 0.115.7 or newer for the limits shown above. paceapi does not
   install FastAPI: it uses the one your app already has.
 

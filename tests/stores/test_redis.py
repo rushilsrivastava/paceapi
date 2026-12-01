@@ -3,7 +3,7 @@
 from typing import cast
 
 import pytest
-from redis.asyncio import Redis, RedisCluster
+from redis.asyncio import Redis, RedisCluster, from_url
 from redis.exceptions import RedisClusterException
 
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
@@ -11,7 +11,7 @@ from paceapi.rates import Rate
 from paceapi.stores.limiting import Algorithm, Bucket, LimiterStore
 from paceapi.stores.redis import RedisStore
 from tests.stores.conformance import FW, LimiterStoreContract, Probe
-from tests.stores.servers import Counting, Plain, Prefixed
+from tests.stores.servers import SERVERS, Counting, Plain, Prefixed, address
 
 pytestmark = pytest.mark.anyio
 
@@ -193,3 +193,20 @@ async def test_a_built_in_and_a_custom_algorithm_in_one_call_still_stand_or_fall
     assert (
         seen.remaining == 1
     )  # the probe's state is from the first call; the denied one wrote nothing
+
+
+@pytest.mark.parametrize("algorithm", [FW, Plain(FW)], ids=["in Redis", "in Python"])
+async def test_a_client_that_decodes_replies_works_the_same(
+    algorithm: Algorithm, redis_client: Redis, request: pytest.FixtureRequest, prefix: str
+) -> None:
+    # Many apps create their client with decode_responses=True, and then replies are text.
+    server = request.node.callspec.params["redis_client"]
+    decoding = from_url(address(server, SERVERS[server]), decode_responses=True)
+    try:
+        store = Prefixed(RedisStore(decoding), prefix)
+        bucket = Bucket("k", algorithm, Rate(2, 60.0))
+        taken = [(await store.apply([bucket], cost=1, force=False, now=None))[0] for _ in range(3)]
+    finally:
+        await decoding.aclose()
+    assert [decision.allowed for decision in taken] == [True, True, False]
+    assert [decision.remaining for decision in taken] == [1, 0, 0]

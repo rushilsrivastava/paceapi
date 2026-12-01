@@ -44,10 +44,7 @@ class _Script:
 
 
 _READ: Final = _Script(scripts.READ)
-
 _WRITE: Final = _Script(scripts.WRITE)
-
-
 _STEP: Final = _Script(scripts.STEP)
 
 _OWN_CLOCK_GRACE: Final = 60_000
@@ -65,7 +62,7 @@ _TWINS: Final[dict[type[Algorithm], str]] = {
     SlidingWindow: "sliding-window",
     TokenBucket: "token-bucket",
 }
-"""The algorithms the script above can run, and what it calls them.
+"""The algorithms the step script can run, and what it calls them.
 
 They are recognised by type, not by name, so that another algorithm which
 happens to share a name is never run by the wrong code.

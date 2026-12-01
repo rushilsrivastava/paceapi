@@ -24,7 +24,7 @@ process shares one count:
 --8<-- "examples/redis_store.py:store"
 ```
 
-It needs redis-py, which comes with the `redis` extra:
+It needs redis-py 5.0.1 or newer, which comes with the `redis` extra:
 
 ```bash
 pip install "paceapi[redis]"
