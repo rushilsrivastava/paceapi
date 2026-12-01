@@ -83,6 +83,10 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"examples/**" = [
+    "D",       # the examples explain themselves in comments, as the docs show them
+    "INP001",  # standalone scripts, not a package
+]
 "tests/**" = [
     "ARG",     # test doubles must keep the parameter names of what they stand in for
     "D",       # test names say what they check
@@ -97,7 +101,7 @@ convention = "google"
 docstring-code-format = true
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "examples"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 # Only `# pyright: ignore[...]` silences pyright, and an ignore that silences
@@ -106,7 +110,7 @@ enableTypeIgnoreComments = false
 reportUnnecessaryTypeIgnoreComment = "error"
 
 [tool.mypy]
-files = ["src", "tests"]
+files = ["src", "tests", "examples"]
 python_version = "3.12"
 strict = true
 warn_unreachable = true
