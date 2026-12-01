@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from starlette.applications import Starlette
 
 from paceapi import FixedWindow, Limiter, TokenBucket
+from paceapi.ratelimit.headers import IETF_RATE_LIMIT
 from paceapi.testing import FrozenClock
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -48,6 +49,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "anonymous_or_user",
         "every_response",
         "login_attempts",
+        "openapi_429",
         "per_ip",
         "per_user",
         "plan_tiers",
@@ -170,6 +172,27 @@ def test_every_response_carries_the_headers_even_one_the_endpoint_built_itself()
     assert made_by_hand.headers["x-ratelimit-remaining"] == "1"
     assert (an_error.status_code, an_error.headers["x-ratelimit-remaining"]) == (404, "0")
     assert over.status_code == 429
+
+
+def test_openapi_429_documents_the_limited_routes_and_sends_the_drafts_headers() -> None:
+    module = load("openapi_429")
+    app = module.create_app(
+        Limiter(clock=FrozenClock(), algorithm=FixedWindow(), headers=IETF_RATE_LIMIT)
+    )
+    paths = app.openapi()["paths"]
+    documented = paths["/reports/{year}"]["get"]["responses"]["429"]
+    assert set(documented["headers"]) == {"Retry-After", "RateLimit-Policy", "RateLimit"}
+    assert "429" not in paths["/health"]["get"]["responses"]
+    with TestClient(app) as client:
+        first = client.get("/reports/2024")
+        client.get("/reports/2025")
+        over = client.get("/reports/2026")
+    assert first.headers["ratelimit-policy"] == '"2/60s";q=2;w=60'
+    assert first.headers["ratelimit"] == '"2/60s";a=1;w=60'
+    assert (over.status_code, over.headers["retry-after"]) == (429, "60")
+    # The example's own limiter sends the draft's headers as well.
+    with TestClient(module.app) as client:
+        assert "ratelimit-policy" in client.get("/reports/2024").headers
 
 
 def test_the_token_budget_is_charged_what_each_request_used() -> None:

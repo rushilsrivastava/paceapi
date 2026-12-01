@@ -41,6 +41,9 @@ how long to wait.
 - **Counting what matters:** a meter for costs known only afterwards, limits
   that count only failed requests, and limits on each WebSocket message. See
   [Counting what matters](learn/rate-limiting/counting.md).
+- **In your API's documentation:** a limited route can show its 429 in
+  OpenAPI, and the IETF draft's `RateLimit` headers are there to try. See
+  [Headers and errors](learn/rate-limiting/headers-and-errors.md).
 - **Plain Starlette too:** middleware for a limit on the whole app, a
   decorator for one endpoint, and rate limit headers on every response. See
   [Without FastAPI](learn/rate-limiting/starlette.md).

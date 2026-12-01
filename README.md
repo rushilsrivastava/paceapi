@@ -116,6 +116,9 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 - **Counting what matters:** a meter for costs known only afterwards, such as
   the tokens a reply used, limits that count only failed requests, and limits
   on each WebSocket message.
+- **In your API's documentation:** a limited route can show its 429 in
+  OpenAPI, with its headers. The IETF draft's `RateLimit` headers are there to
+  try, marked experimental.
 - **Plain Starlette too:** middleware for a limit on the whole app, a
   decorator for one endpoint, and rate limit headers on every response.
 - **Mistakes that show up early:** a rate that cannot be read fails when the
