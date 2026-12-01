@@ -1,19 +1,19 @@
 """The limiter: turns keys and rates into one decision."""
 
-import hashlib
 from collections.abc import Awaitable, Callable, Generator, Sequence
 from contextlib import contextmanager
 from typing import Final, Literal, final
-from urllib.parse import quote
 
 from paceapi.clock import Clock
 from paceapi.keys import Key
 from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
+from paceapi.ratelimit._buckets import combine, part
 from paceapi.ratelimit._guard import Guard, open_decision
 from paceapi.ratelimit._options import check_options, check_text, whole_cost
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit.algorithms import SlidingWindow
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
+from paceapi.ratelimit.meter import Meter
 from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore
 from paceapi.stores.memory import MemoryStore
@@ -33,8 +33,8 @@ type CostSource = Callable[..., int] | Callable[..., Awaitable[int]]
 type MissingKeyPolicy = Literal["error", "skip"]
 """What a limit does when its key returns `None`: fail loudly, or not apply."""
 
-_LONGEST_PART: Final = 128
-"""Key parts longer than this many characters are stored as a digest instead."""
+type MeterDependency = Callable[..., Awaitable[Meter]]
+"""What `Limiter.meter()` returns: something to wrap in FastAPI's `Depends`."""
 
 
 @final
@@ -119,7 +119,7 @@ class Limiter:
         self._report = Reporter()
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
         self._clock = clock
-        self._prefix = _part(prefix)
+        self._prefix = part(prefix)
         self._observers = tuple(observers)
         self._guard = Guard(
             MemoryStore() if store is None else store,
@@ -176,7 +176,7 @@ class Limiter:
         counted = await self._guard.apply(buckets, cost=cost, force=force, now=now)
         if isinstance(counted, Decision):  # the store failed, and this is the policy's answer
             return counted
-        decision = _combine(counted)
+        decision = combine(counted)
         event = DecisionEvent(key, scope, cost, decision)
         self._tell(lambda observer: observer.on_decision(event))
         return decision
@@ -242,6 +242,44 @@ class Limiter:
             self, rates, key=key, cost=cost, scope=scope, on_missing_key=on_missing_key
         )
 
+    def meter(
+        self,
+        *rates: RateLike | RateSource,
+        key: Key | None = None,
+        scope: str | None = None,
+        on_missing_key: MissingKeyPolicy = "error",
+    ) -> MeterDependency:
+        """Make a meter for FastAPI routes, for costs only known as the request goes on.
+
+        A request is let in while its caller has anything left, and gets a
+        429 if not. The endpoint then counts what the request cost with the
+        [`Meter`][paceapi.ratelimit.meter.Meter] this resolves to, which has
+        an example. Requests in flight together can take a caller past the
+        limit; the debt is paid off before the next one is let in.
+
+        Args:
+            *rates: The rates to count against, or one dependency that
+                returns them.
+            key: Who is counted, resolved as a FastAPI dependency. `None`
+                means the caller's address.
+            scope: A name for one bucket shared across routes. By default
+                each route keeps its own.
+            on_missing_key: `"error"` fails a request whose key names
+                nobody. `"skip"` hands it a meter that counts nothing.
+
+        Returns:
+            A dependency that resolves to the request's meter.
+
+        Raises:
+            TypeError: If no rate is given or an argument is of the wrong kind.
+            ValueError: If the scope is empty or the policy is not a known one.
+            InvalidRateError: If a rate given as text cannot be read.
+            ImportError: If FastAPI is not installed.
+        """
+        from paceapi.integrations.fastapi import meter  # noqa: PLC0415 - only this needs FastAPI
+
+        return meter(self, rates, key=key, scope=scope, on_missing_key=on_missing_key)
+
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
         """Switch limiting off for the length of a `with` block.
@@ -268,27 +306,5 @@ class Limiter:
         # inside them alone, so every rate of one call lands in the same slot
         # and one script can update them together. The parts are encoded, so
         # they hold no braces of their own.
-        caller = f"{{{_part(scope)}:{_part(key)}}}"
+        caller = f"{{{part(scope)}:{part(key)}}}"
         return f"{self._prefix}:{caller}:{rate}:{self._algorithm.name}"
-
-
-def _part(text: str) -> str:
-    """Make one part of a storage key.
-
-    Percent-encoding leaves no ":" inside a part, so two parts can never run
-    together. A part that is long once encoded is replaced by a digest, so a
-    caller who controls the key cannot make the store hold arbitrarily large
-    strings. The "#" that marks a digest never appears in an encoded part.
-    """
-    encoded = quote(text, safe="", errors="surrogatepass")
-    if len(encoded) > _LONGEST_PART:
-        return "#" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-    return encoded
-
-
-def _combine(decisions: Sequence[Decision]) -> Decision:
-    """Reduce one decision per rate to the one the caller should act on."""
-    denied = [decision for decision in decisions if not decision.allowed]
-    if denied:
-        return max(denied, key=lambda decision: decision.retry_after)
-    return min(decisions, key=lambda decision: decision.remaining)

@@ -24,6 +24,7 @@ def test_public_api_is_exactly_what_all_declares() -> None:
         "InvalidRateError",
         "Limiter",
         "MemoryStore",
+        "Meter",
         "MissingKeyError",
         "PaceError",
         "Rate",

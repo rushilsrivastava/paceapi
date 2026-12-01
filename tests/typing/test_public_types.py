@@ -39,7 +39,7 @@ from paceapi.integrations.starlette import PaceMiddleware, limited
 from paceapi.keys import ConnectionKey, Key, resolve, takes_connection
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle, XRateLimitHeaders
-from paceapi.ratelimit.limiter import RateLimitDependency
+from paceapi.ratelimit.limiter import MeterDependency, RateLimitDependency
 from paceapi.rates import as_rate
 from paceapi.stores.limiting import (
     Algorithm,
@@ -311,6 +311,20 @@ def test_the_429_error_has_the_documented_types() -> None:
     assert_type(error.status_code, int)
 
 
+async def a_meter_counts_and_answers_with_decisions(limiter: Limiter) -> None:
+    budget = limiter.meter(
+        "100/day", "5/second", key=client_ip, scope="chat", on_missing_key="skip"
+    )
+    assert_type(budget, MeterDependency)
+    assert_type(limiter.meter(_plan_rate), MeterDependency)
+    meter = paceapi.Meter(limiter, "user:1", ["100/day", Rate(5, SECOND)], scope="chat")
+    assert_type(meter, paceapi.Meter)
+    assert_type(await meter.take(), Decision)
+    assert_type(await meter.take(2), Decision)
+    assert_type(await meter.charge(40), Decision)
+    assert_type(paceapi.Meter(limiter, None, "100/day"), paceapi.Meter)
+
+
 async def _an_app(scope: Scope, receive: Receive, send: Send) -> None:
     raise NotImplementedError
 
@@ -381,6 +395,8 @@ if TYPE_CHECKING:
     Limiter().limit("1/minute", on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit("1/minute", name="shared")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     ClientIP(["10.0.0.0/8"])  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    Limiter().meter("1/day", cost=2)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    paceapi.Meter(Limiter(), "user:1", 100)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     PaceMiddleware(_an_app, limit="5/minute")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     PaceMiddleware(_an_app, limiter=Limiter(), limit=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     PaceMiddleware(_an_app, limiter=Limiter(), cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
