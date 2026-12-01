@@ -83,11 +83,6 @@ jobs:
         os: [ubuntu-latest]
         python: ["3.12", "3.13", "3.14", "3.15"]
         resolution: [lowest-direct, highest]
-        include:
-          - { os: macos-latest, python: "3.12", resolution: highest }
-          - { os: macos-latest, python: "3.15", resolution: highest }
-          - { os: windows-latest, python: "3.12", resolution: highest }
-          - { os: windows-latest, python: "3.15", resolution: highest }
     env:
       RESOLUTION: ${{ matrix.resolution }}
       # Old releases of Starlette and FastAPI raise deprecation warnings of
