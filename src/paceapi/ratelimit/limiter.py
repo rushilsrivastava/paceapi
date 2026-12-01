@@ -71,6 +71,11 @@ class Limiter:
         store_timeout: The longest one call to the store may take, in
             seconds. A call that takes longer is given up on and counts as
             a failure. `None` waits for as long as the store takes.
+        store_cooldown: How long a store that has just failed is left
+            alone, in seconds. Requests in that time follow
+            `on_store_error` without waiting on a store that is down, and
+            then one request at a time finds out whether it is back. `None`
+            tries the store on every request.
         observers: Told about every decision and every store failure. Their
             methods are called synchronously. An observer that raises is
             logged, at most once a minute, and otherwise ignored.
@@ -99,6 +104,7 @@ class Limiter:
         observers: Sequence[Observer] = (),
         headers: HeaderStyle | None = X_RATE_LIMIT,
         store_timeout: float | None = 1.0,
+        store_cooldown: float | None = 1.0,
     ) -> None:
         _check_options(store, algorithm, on_store_error, observers)
         self.enabled: bool = enabled
@@ -111,6 +117,8 @@ class Limiter:
         self._guard = Guard(
             MemoryStore() if store is None else store,
             timeout=store_timeout,
+            cooldown=store_cooldown,
+            clock=clock,
             on_error=on_store_error,
             report=self._report,
             tell=lambda event: self._tell(lambda observer: observer.on_store_error(event)),

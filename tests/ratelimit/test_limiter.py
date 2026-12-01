@@ -332,7 +332,9 @@ async def test_an_outage_that_continues_is_logged_again_after_a_while(
 ) -> None:
     store = RelayStore()
     store.down = True
-    limiter = Limiter(store, clock=FrozenClock(), on_store_error="deny")
+    # No pause after a failure, so that every request here reaches the store and fails:
+    # this test is about how often that is logged.
+    limiter = Limiter(store, clock=FrozenClock(), on_store_error="deny", store_cooldown=None)
     with caplog.at_level(logging.INFO, logger="paceapi"):
         await limiter.hit("u", "5/minute")
         uptime.now += 30
@@ -347,7 +349,7 @@ async def test_recovery_is_logged_once_the_store_has_stayed_up(
     caplog: pytest.LogCaptureFixture, uptime: Uptime
 ) -> None:
     store = RelayStore()
-    limiter = Limiter(store, clock=FrozenClock())
+    limiter = Limiter(store, clock=FrozenClock(), store_cooldown=None)
     with caplog.at_level(logging.INFO, logger="paceapi"):
         store.down = True
         await limiter.hit("u", "5/minute")
