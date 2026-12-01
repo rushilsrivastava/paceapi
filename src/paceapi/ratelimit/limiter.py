@@ -20,6 +20,15 @@ from paceapi.stores.memory import MemoryStore
 type RateLimitDependency = Callable[..., Awaitable[Decision]]
 """What `Limiter.limit()` returns: something to wrap in FastAPI's `Depends`."""
 
+type RateSource = (
+    Callable[..., RateLike | Sequence[RateLike]]
+    | Callable[..., Awaitable[RateLike | Sequence[RateLike]]]
+)
+"""A dependency that returns the rate, or rates, for the request at hand."""
+
+type CostSource = Callable[..., int] | Callable[..., Awaitable[int]]
+"""A dependency that returns what the request at hand costs."""
+
 type MissingKeyPolicy = Literal["error", "skip"]
 """What a limit does when its key returns `None`: fail loudly, or not apply."""
 
@@ -152,9 +161,9 @@ class Limiter:
 
     def limit(
         self,
-        *rates: RateLike,
+        *rates: RateLike | RateSource,
         key: Key | None = None,
-        cost: int = 1,
+        cost: int | CostSource = 1,
         name: str | None = None,
         on_missing_key: MissingKeyPolicy = "error",
     ) -> RateLimitDependency:
@@ -171,12 +180,15 @@ class Limiter:
 
         Args:
             *rates: The rates to enforce, as [`Rate`][paceapi.rates.Rate]
-                objects or text such as `"100/minute"`. At least one.
+                objects or text such as `"100/minute"`. At least one. Or a
+                single dependency that returns the rate, or rates, for each
+                request, which is how different plans get different limits.
             key: Who each request is counted against. It is resolved as a
                 FastAPI dependency, so it can depend on your own, such as the
                 current user. Defaults to
                 [`client_ip`][paceapi.keys.client_ip].
-            cost: How much each request counts for.
+            cost: How much each request counts for, or a dependency that
+                returns it.
             name: By default each route keeps its own bucket. Give a name to
                 share one bucket across every route the limit is attached to.
             on_missing_key: What to do when the key returns `None`.
@@ -191,7 +203,8 @@ class Limiter:
             wants to read it.
 
         Raises:
-            TypeError: If no rate is given.
+            TypeError: If no rate is given, or a rate dependency is mixed
+                with other rates.
             ValueError: If the cost is negative, the name is empty, or
                 `on_missing_key` is not a known policy.
             InvalidRateError: If a rate given as text cannot be read.

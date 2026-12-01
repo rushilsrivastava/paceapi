@@ -6,8 +6,9 @@ that request.
 """
 
 import hashlib
+import inspect
 import ipaddress
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import Final, final
 
 from starlette.requests import HTTPConnection
@@ -115,6 +116,80 @@ def header(name: str) -> ConnectionKey:
         msg = "header() needs the name of a header, such as 'X-API-Key'."
         raise ValueError(msg)
     return _Header(cleaned)
+
+
+def first_of(*keys: Key) -> Key:
+    """Use the first of several keys that names the caller.
+
+    `first_of(user_key, client_ip)` counts a signed-in caller as that user
+    and everyone else by address.
+
+    Every key is resolved on each request, so one that refuses the request
+    outright (an auth dependency that answers 401, say) still does. Give
+    `first_of` keys that return `None` when they have nothing to say.
+
+    Args:
+        *keys: The keys to try, in order. At least two.
+
+    Returns:
+        A key that gives the first value that is not `None`, or `None`.
+
+    Raises:
+        TypeError: If fewer than two keys are given.
+    """
+    return _Composed(keys, _first)
+
+
+def combine(*keys: Key) -> Key:
+    """Count each combination of several keys separately.
+
+    `combine(user_key, client_ip)` keeps one bucket per user per address.
+
+    Args:
+        *keys: The keys to join. At least two.
+
+    Returns:
+        A key that joins the values with `+`, or gives `None` if any of
+        them is `None`.
+
+    Raises:
+        TypeError: If fewer than two keys are given.
+    """
+    return _Composed(keys, _joined)
+
+
+def _first(found: Sequence[str | None]) -> str | None:
+    return next((value for value in found if value is not None), None)
+
+
+def _joined(found: Sequence[str | None]) -> str | None:
+    values = [value for value in found if value is not None]
+    return "+".join(values) if len(values) == len(found) else None
+
+
+@final
+class _Composed:
+    """Several keys behind one, resolved by FastAPI as dependencies."""
+
+    def __init__(
+        self, keys: tuple[Key, ...], choose: Callable[[Sequence[str | None]], str | None]
+    ) -> None:
+        if len(keys) < 2:  # noqa: PLR2004 - composing one key is a mistake
+            msg = "Composing keys needs at least two keys."
+            raise TypeError(msg)
+        self._keys = keys
+        self._choose = choose
+
+    @property
+    def __signature__(self) -> inspect.Signature:
+        # FastAPI reads this to learn what to resolve. Building it needs
+        # FastAPI, so it is put off until something asks.
+        from paceapi.integrations.fastapi import keys_signature  # noqa: PLC0415
+
+        return keys_signature(self._keys)
+
+    def __call__(self, **found: str | None) -> str | None:
+        return self._choose([found[f"key{index}"] for index in range(len(self._keys))])
 
 
 @final
