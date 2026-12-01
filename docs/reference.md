@@ -37,6 +37,8 @@ they are defined, along with the extension points.
 
 ::: paceapi.stores.memory
 
+::: paceapi.stores.redis
+
 ## Observing
 
 ::: paceapi.observe
