@@ -43,9 +43,12 @@ and pass an instance of it as `headers`. See
 ## The 429 response
 
 A request over the limit raises
-[`RateLimitExceeded`][paceapi.ratelimit.exceeded.RateLimitExceeded]. It is an
-`HTTPException`, so FastAPI already knows how to send it, and a handler you
-have registered for `HTTPException` will receive it too.
+[`RateLimitExceeded`][paceapi.ratelimit.exceeded.RateLimitExceeded]. It is one
+of Starlette's `HTTPException`s, so FastAPI already knows how to send it.
+
+A handler registered for `starlette.exceptions.HTTPException` receives it too.
+One registered for `fastapi.HTTPException` does not, because that class is a
+narrower one that paceapi, which does not depend on FastAPI, cannot raise.
 
 To give it a response of its own, register a handler for the class:
 

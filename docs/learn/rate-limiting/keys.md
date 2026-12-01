@@ -33,11 +33,28 @@ The header is read from right to left, skipping your proxies. The first address
 that is not yours is the caller. Anything further left is only what the caller
 claimed.
 
-!!! tip "If your server already rewrites the address"
+!!! warning "If your server rewrites the address itself"
 
-    Some servers can do this themselves: uvicorn does when started with
-    `--forwarded-allow-ips`. The connection's address is then already the
-    caller's, and plain `client_ip` is enough. Do one or the other, not both.
+    Some servers replace the connection's address with the forwarded one before
+    your app sees it. uvicorn does this for the proxies listed in
+    `--forwarded-allow-ips`, which is `127.0.0.1` unless you change it. The
+    address is then already the caller's, and plain `client_ip` is enough.
+
+    List your proxies' addresses there. Do not use `*` unless nothing can reach
+    the app except through the proxy: with `*`, uvicorn believes any connection
+    and takes the first address in the header, which is the one the caller
+    wrote.
+
+## Over a Unix socket
+
+When a proxy talks to your app through a socket file, the server has no address
+for the other end, and `client_ip` cannot name anyone. A limit keyed on it
+fails each request and says why.
+
+Have the proxy put the caller's address in a header that it always sets
+itself, and key on that header. With nginx, that is
+`proxy_set_header X-Real-IP $remote_addr;` in its configuration and
+`key=header("X-Real-IP")` on the limit.
 
 ## IPv6 callers
 
@@ -48,12 +65,19 @@ counts exact addresses.
 
 ## A request header
 
-[`header("X-API-Key")`][paceapi.keys.header] names the caller by the value of a
-header. The store holds a digest of the value, never the value, so credentials
-do not end up in the store or in logs.
+[`header("X-Real-IP")`][paceapi.keys.header] names the caller by the value of a
+header. The store holds a digest of the value, never the value itself, so
+nothing sensitive ends up in the store or in logs.
 
-Use it only for values a caller cannot make up. If any value is accepted, each
-new one gets a fresh allowance.
+!!! warning "Only for values the caller cannot choose"
+
+    A key is only as good as the caller's inability to change it. If a header
+    can hold anything, every new value is a new caller with a fresh allowance.
+    That includes an API key header on a route that does not check the key
+    first: someone guessing keys would never be limited.
+
+    Use `header()` for a header your own proxy sets. For credentials, key on
+    what your authentication found, as [Limiting by user](by-user.md) does.
 
 ## A function of your own
 
@@ -61,22 +85,28 @@ A key can be any function that returns a string. In FastAPI it is resolved as a
 dependency, which means it can use the signed-in user.
 [Limiting by user](by-user.md) shows how.
 
+Write keys with `async def` unless they do blocking work. FastAPI runs a
+dependency written with a plain `def` on a worker thread, which costs more than
+a small function is worth. The built-in keys are `async` for the same reason,
+so a key of your own that uses one awaits it: `await client_ip(request)`.
+
 ## When a key has no answer
 
-A key may return `None`, meaning it cannot tell who the caller is.
-`header("X-API-Key")` does when the header is missing, and `client_ip` does
-when the server has no address for the peer, as over a Unix socket.
+A key may return `None`, or an empty string, meaning it cannot tell who the
+caller is. `header("X-Real-IP")` does when the header is missing, and
+`client_ip` does over a Unix socket.
 
 By default the request then fails with
 [`MissingKeyError`][paceapi.errors.MissingKeyError], which reaches the caller as
 a 500 and names the route in your logs. This is loud on purpose. A key that
-quietly named nobody would switch the limit off, and you would find out during
-an incident.
+quietly named nobody would switch the limit off, or put every such caller in
+one shared bucket, and you would find out during an incident.
 
 There are two ways to say what you want instead:
 
-- **Fall back to another key.** `first_of(header("X-API-Key"), client_ip)`
-  counts by the header when it is there and by address when it is not.
+- **Fall back to another key.** `first_of(user_key, client_ip)` counts a
+  signed-in caller by account and anyone else by address.
+  [Limiting by user](by-user.md#signed-in-callers-and-everyone-else) shows it.
 - **Say the limit does not apply.**
   `limiter.limit("5/minute", key=..., on_missing_key="skip")` lets such
   requests through without counting them.

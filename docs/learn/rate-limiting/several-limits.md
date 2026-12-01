@@ -15,6 +15,9 @@ Give `limit()` several rates and a request has to fit all of them:
 A request that does not fit every rate is counted against none of them. The
 caller is told about the rate they have to wait longest for.
 
+The whole app is in
+[`examples/several_limits.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/several_limits.py).
+
 ## A whole router, or the whole app
 
 A limit is a dependency, so it goes wherever FastAPI takes `dependencies`: on a
@@ -27,8 +30,10 @@ route, on an `APIRouter`, on `include_router()` or on `FastAPI()` itself.
 ## Each route counts on its own, unless you name the limit
 
 A limit keeps a separate count for each route it is attached to. The route is
-identified by its method and its path as you declared it, so `/items/1` and
-`/items/2` share a count, while `GET /items` and `POST /items` do not.
+identified by its method and its path as you declared it, with the prefix of
+every router it is included in. So `/items/1` and `/items/2` share a count,
+while `GET /items` and `POST /items` do not, and neither do `/users/` and
+`/orders/` when two routers both declare `/`.
 
 This means `"10/minute"` on a router gives every route ten a minute each. Give
 the limit a `name` when the routes should draw on one allowance, as the router
@@ -47,6 +52,9 @@ Each `limit()` is all or nothing across its own rates, but separate limits are
 separate steps. A request that an earlier limit allows and a later one turns
 away has still been counted by the earlier one. Put rates that must stand or
 fall together in one `limit()`.
+
+Two limits with the same rate that meet on one route are the same count, and
+the request is added to it twice. Give one of them a `name`, or drop one.
 
 The response headers describe the limit the caller is closest to using up.
 

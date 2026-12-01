@@ -15,8 +15,9 @@ For a test that is not about rate limits:
 --8<-- "tests/examples/test_examples.py:disabled"
 ```
 
-Inside the block every request is allowed and nothing is counted. The limiter
-goes back to how it was afterwards, even if the test fails.
+Inside the block every request is allowed, nothing is counted and no rate
+limit headers are sent. The limiter goes back to how it was afterwards, even if
+the test fails.
 
 ## Control the clock
 

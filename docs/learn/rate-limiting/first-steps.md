@@ -37,7 +37,7 @@ Three things happen here:
    endpoint, and the endpoint does not run for a request that is over the limit.
 
 No key was given, so callers are told apart by their network address.
-[Keys](keys.md) covers what to do behind a proxy, and
+[Keys](keys.md) covers what to do behind a proxy or a Unix socket, and
 [Limiting by user](by-user.md) counts by account instead.
 
 ## What the caller sees

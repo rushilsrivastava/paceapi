@@ -8,7 +8,7 @@ Async-native, strictly typed, and built on one dependency: Starlette.
     Rate limiting for FastAPI is ready to try. Caching and traffic management
     are planned. The API may change without notice until `1.0`.
 
-## A limit in ten lines
+## A limit in a few lines
 
 ```python
 --8<-- "examples/quickstart.py"

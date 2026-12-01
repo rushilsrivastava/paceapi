@@ -37,7 +37,7 @@ async def search(q: str = "") -> dict[str, str]:
     return {"query": q}
 ```
 
-Each caller gets five searches a minute. Every response says where they stand:
+Each caller gets five searches a minute, and the response says where they stand:
 
 ```http
 HTTP/1.1 200 OK
@@ -71,13 +71,13 @@ limiter = Limiter()
 app = FastAPI()
 
 
-def current_user(authorization: Annotated[str | None, Header()] = None) -> str:
+async def current_user(authorization: Annotated[str | None, Header()] = None) -> str:
     if authorization is None:  # your real authentication goes here
         raise HTTPException(401, "Not signed in")
     return authorization.removeprefix("Bearer ")
 
 
-def user_key(user: Annotated[str, Depends(current_user)]) -> str:
+async def user_key(user: Annotated[str, Depends(current_user)]) -> str:
     return f"user:{user}"
 
 
@@ -86,9 +86,9 @@ async def reports(user: Annotated[str, Depends(current_user)]) -> dict[str, str]
     return {"user": user}
 ```
 
-`current_user` runs once per request, however many limits and endpoints depend
-on it. A request that fails authentication is turned away before it is counted,
-so a stranger cannot use up anyone's allowance.
+FastAPI resolves `current_user` once per request and shares the result between
+the limit and the endpoint. A request that fails authentication is turned away
+before it is counted, so a stranger cannot use up anyone's allowance.
 
 The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first-steps/) goes on from here.
 
@@ -97,8 +97,9 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 - **Limits where FastAPI takes dependencies:** on a route, a router or the
   whole app.
 - **Keys that know who is calling:** the caller's address, a header, or any
-  dependency of your own. `first_of(user_key, client_ip)` covers signed-in and
-  anonymous callers with one limit.
+  dependency of your own. `first_of` falls back from one key to the next, so
+  one limit can count signed-in callers by account and everyone else by
+  address.
 - **Addresses you can rely on:** `X-Forwarded-For` is believed only when it
   comes from a proxy you named, and IPv6 callers are grouped by `/64`.
 - **A rate for each plan:** the rate can be a dependency as well, so free and

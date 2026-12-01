@@ -19,12 +19,16 @@ the same things your endpoints ask for:
 
 - **Authentication runs once.** The key and the endpoint both depend on
   `current_user`, and FastAPI resolves a dependency once per request. There is
-  no second database lookup.
+  no second database lookup. FastAPI treats `Security(current_user, scopes=...)`
+  as a different dependency from `Depends(current_user)`, so if your endpoints
+  ask for the user that way, have the key ask the same way.
 - **A request that is not signed in counts for nothing.** `current_user`
   answers 401 before the limiter is asked, so a stranger cannot use up anyone's
   allowance or fill the store with keys.
 - **Give keys a prefix**, such as `user:`. It keeps a user's key from ever
   matching a key of another kind.
+
+The whole app is in [`examples/per_user.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/per_user.py).
 
 ## Different rates for different plans
 
@@ -42,6 +46,8 @@ A rate dependency returns one rate, or a list of them when several apply. It is
 passed to `limit()` on its own, in place of the rates.
 
 A caller who moves to another plan starts a fresh count under the new rate.
+
+The whole app is in [`examples/plan_tiers.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/plan_tiers.py).
 
 ## Signed-in callers and everyone else
 
@@ -61,9 +67,16 @@ dependency that returns `None` for a caller who is not signed in, as
 `optional_user` does. One that answers 401 would turn anonymous callers away
 before the fallback is tried.
 
+The whole app is in
+[`examples/anonymous_or_user.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/anonymous_or_user.py).
+
 ## Counting combinations
 
 [`combine`][paceapi.keys.combine] keeps a separate count for each combination
 of several keys. `combine(user_key, client_ip)` allows each user so much from
-each address, which suits a route such as a password check, where neither the
-account nor the address alone says enough.
+each address.
+
+A combined key is narrower than either of its parts, so it never replaces a
+limit on one of them. An address that tries a thousand accounts uses a thousand
+different combinations, and only a limit on the address alone would notice.
+Attach both.
