@@ -1,6 +1,7 @@
 """The limiter: keys and rates in, one decision out."""
 
 import logging
+import re
 from collections.abc import Sequence
 from typing import cast
 
@@ -146,7 +147,34 @@ async def test_the_storage_key_format_is_stable() -> None:
     # Changing this format abandons every counter already in a shared store.
     store = RelayStore()
     await Limiter(store, algorithm=FixedWindow()).hit("user:1", "5/minute", scope="search")
-    assert [bucket.key for bucket in store.calls[0]] == ["pace:search:user%3A1:5/60s:fixed-window"]
+    assert [bucket.key for bucket in store.calls[0]] == [
+        "pace:{search:user%3A1}:5/60s:fixed-window"
+    ]
+
+
+def hash_tags(store: RelayStore) -> list[set[str]]:
+    """For each call, the text a Redis cluster hashes to choose a slot for each key."""
+    tags: list[set[str]] = []
+    for call in store.calls:
+        matches = [re.fullmatch(r"[^{}]+:\{([^{}]+)\}:[^{}]+", bucket.key) for bucket in call]
+        assert all(matches), [bucket.key for bucket in call]
+        tags.append({match[1] for match in matches if match is not None})
+    return tags
+
+
+async def test_the_buckets_of_one_call_share_a_cluster_slot() -> None:
+    # A Redis cluster runs a script only if all its keys hash to one slot, and it
+    # hashes just the part of a key that is between braces.
+    store = RelayStore()
+    limiter = Limiter(store, clock=FrozenClock(), prefix="a{b}")
+    await limiter.hit("user:1", "1/second", "5/minute", "100/hour", scope="GET /items/{item_id}")
+    await limiter.hit("user:2", "1/second", "5/minute", scope="GET /items/{item_id}")
+    await limiter.hit("user:1", "1/second", "5/minute", scope="")
+    one, other_caller, other_scope = hash_tags(store)
+    assert len(store.calls[0]) == 3
+    assert len(one) == len(other_caller) == len(other_scope) == 1
+    assert len(one | other_caller | other_scope) == 3
+    assert all(bucket.key.startswith("a%7Bb%7D:{") for bucket in store.calls[0])
 
 
 async def test_a_forced_cost_is_counted_even_though_it_did_not_fit() -> None:
@@ -356,7 +384,7 @@ async def test_a_short_key_that_looks_like_a_digest_is_a_different_bucket() -> N
     store = RelayStore()
     limiter = Limiter(store, clock=FrozenClock(), algorithm=FixedWindow())
     await limiter.hit("x" * 1000, "1/minute")
-    digest = store.calls[0][0].key.split(":")[2]
+    digest = store.calls[0][0].key.split(":")[2].rstrip("}")
     assert (await limiter.hit(digest, "1/minute")).allowed
 
 
