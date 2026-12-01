@@ -33,6 +33,7 @@ def test_public_api_is_exactly_what_all_declares() -> None:
         "StoreUnavailableError",
         "TokenBucket",
         "__version__",
+        "authenticated_user",
         "client_ip",
         "combine",
         "first_of",

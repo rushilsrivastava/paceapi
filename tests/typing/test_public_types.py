@@ -4,12 +4,16 @@ Each `assert_type` fails type-checking if the API's types drift. The functions
 also run under pytest, so every example here is real, working code.
 """
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Literal, assert_type
 
 import pytest
 import redis.asyncio
-from starlette.requests import HTTPConnection
+from starlette.endpoints import HTTPEndpoint
+from starlette.middleware import Middleware
+from starlette.requests import HTTPConnection, Request
+from starlette.responses import JSONResponse, PlainTextResponse, Response
+from starlette.types import Receive, Scope, Send
 
 import paceapi
 from paceapi import (
@@ -31,7 +35,8 @@ from paceapi import (
 )
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit
-from paceapi.keys import ConnectionKey, Key
+from paceapi.integrations.starlette import PaceMiddleware, limited
+from paceapi.keys import ConnectionKey, Key, resolve, takes_connection
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle, XRateLimitHeaders
 from paceapi.ratelimit.limiter import RateLimitDependency
@@ -248,6 +253,10 @@ async def test_keys_have_the_documented_types() -> None:
         assert _as_key(key) is key
     assert callable(_as_key(first_of(_user_key, client_ip)))
     assert callable(_as_key(combine(_user_key, client_ip)))
+    assert _as_connection_key(paceapi.authenticated_user) is paceapi.authenticated_user
+    assert_type(await paceapi.authenticated_user(connection), str | None)
+    assert_type(await resolve(first_of(tenant, client_ip), connection), str | None)
+    assert_type(takes_connection(client_ip), bool)
 
 
 def test_limits_have_the_documented_types() -> None:
@@ -302,6 +311,60 @@ def test_the_429_error_has_the_documented_types() -> None:
     assert_type(error.status_code, int)
 
 
+async def _an_app(scope: Scope, receive: Receive, send: Send) -> None:
+    raise NotImplementedError
+
+
+async def _returns_no_response(request: Request) -> dict[str, str]:
+    return {}
+
+
+def test_the_starlette_middleware_takes_the_documented_options() -> None:
+    limiter = Limiter()
+    caller = first_of(paceapi.authenticated_user, client_ip)
+    one = PaceMiddleware(_an_app, limiter=limiter)
+    assert_type(one, PaceMiddleware)
+    several = PaceMiddleware(
+        _an_app,
+        limiter=limiter,
+        limit=["5/second", Rate(100, MINUTE)],
+        key=caller,
+        cost=2,
+        scope="everything",
+        on_missing_key="skip",
+    )
+    assert_type(several, PaceMiddleware)
+    assert_type(
+        PaceMiddleware(_an_app, limiter=limiter, limit="5/minute", key=None), PaceMiddleware
+    )
+    listed = Middleware(PaceMiddleware, limiter=limiter, limit=Rate(5, SECOND), key=client_ip)
+    assert listed.kwargs["limiter"] is limiter
+
+
+def test_a_limited_endpoint_is_async_and_keeps_its_parameters() -> None:
+    limiter = Limiter()
+
+    @limited(limiter, "5/minute")
+    async def search(request: Request) -> JSONResponse:
+        return JSONResponse({})
+
+    @limited(limiter, "5/second", Rate(100, MINUTE), key=client_ip, cost=2, scope="reports")
+    def blocking(request: Request) -> PlainTextResponse:
+        return PlainTextResponse("done")
+
+    class Items(HTTPEndpoint):
+        @limited(limiter, "5/minute", key=None, on_missing_key="skip")
+        async def get(self, request: Request) -> Response:
+            return PlainTextResponse("items")
+
+    counted: Callable[[Request], Awaitable[Response]] = search
+    off_the_loop: Callable[[Request], Awaitable[Response]] = blocking
+    method: Callable[[Items, Request], Awaitable[Response]] = Items.get
+    assert callable(counted)
+    assert callable(off_the_loop)
+    assert callable(method)
+
+
 if TYPE_CHECKING:
     # Calls the type checkers must reject. Each ignore is itself checked, so if
     # one of these calls ever becomes valid, type-checking fails here.
@@ -318,3 +381,10 @@ if TYPE_CHECKING:
     Limiter().limit("1/minute", on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit("1/minute", name="shared")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     ClientIP(["10.0.0.0/8"])  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    PaceMiddleware(_an_app, limit="5/minute")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    PaceMiddleware(_an_app, limiter=Limiter(), limit=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    PaceMiddleware(_an_app, limiter=Limiter(), cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    PaceMiddleware(_an_app, limiter=Limiter(), on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    limited(Limiter(), 5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    limited(Limiter(), "5/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    limited(Limiter(), "5/minute")(_returns_no_response)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

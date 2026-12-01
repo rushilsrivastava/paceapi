@@ -49,11 +49,9 @@ def check_limit(
     if key is not None and not callable(key):
         msg = f"key must be a callable that names the caller, such as client_ip; got {key!r}."
         raise TypeError(msg)
-    _check_cost(cost)
-    _check_scope(scope)
-    if on_missing_key not in _MISSING_KEY_POLICIES:
-        msg = f"on_missing_key must be 'error' or 'skip', not {on_missing_key!r}."
-        raise ValueError(msg)
+    check_cost(cost)
+    check_scope(scope)
+    check_missing_key_policy(on_missing_key)
     for what, dependency in (
         ("key", key),
         ("rate dependency", [*sources, None][0]),
@@ -63,7 +61,26 @@ def check_limit(
             _check_parameters(what, dependency)
 
 
-def _check_cost(cost: object) -> None:
+def check_missing_key_policy(on_missing_key: object) -> None:
+    """Refuse a policy for a missing key that is not one of the two there are."""
+    if on_missing_key not in _MISSING_KEY_POLICIES:
+        msg = f"on_missing_key must be 'error' or 'skip', not {on_missing_key!r}."
+        raise ValueError(msg)
+
+
+def check_fits(cost: int, rates: Sequence[Rate]) -> None:
+    """Refuse a cost that the tightest of some rates could never allow."""
+    tightest = min(rates, key=lambda rate: rate.limit)
+    if cost > tightest.limit:
+        msg = (
+            f"A cost of {cost} could never fit the rate {tightest}, so every request "
+            "would be turned away."
+        )
+        raise ValueError(msg)
+
+
+def check_cost(cost: object) -> None:
+    """Refuse a cost that is not a whole number of at least zero, or a dependency."""
     if callable(cost):
         return
     if type(cost) is not int:
@@ -74,7 +91,8 @@ def _check_cost(cost: object) -> None:
         raise ValueError(msg)
 
 
-def _check_scope(scope: object) -> None:
+def check_scope(scope: object) -> None:
+    """Refuse a scope that is not text, or is empty. `None` means a bucket per route."""
     if scope is None:
         return
     if not isinstance(scope, str):

@@ -71,6 +71,7 @@ nav:
           - Limiting by user: learn/rate-limiting/by-user.md
           - Several limits: learn/rate-limiting/several-limits.md
           - Headers and errors: learn/rate-limiting/headers-and-errors.md
+          - Without FastAPI: learn/rate-limiting/starlette.md
           - Stores: learn/rate-limiting/stores.md
           - Failure modes: learn/rate-limiting/failure-modes.md
           - Testing your app: learn/rate-limiting/testing.md

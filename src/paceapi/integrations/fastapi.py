@@ -12,7 +12,8 @@ from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
 from paceapi.errors import MissingKeyError
-from paceapi.integrations._checks import check_limit
+from paceapi.integrations._checks import check_fits, check_limit
+from paceapi.integrations._decisions import is_tightest_so_far, nobody, not_limited
 from paceapi.integrations._routes import route_scope
 from paceapi.keys import ClientIP, Key, client_ip
 from paceapi.ratelimit.exceeded import RateLimitExceeded
@@ -73,13 +74,7 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
     sources = [rate for rate in rates if callable(rate)]
     fixed = tuple(as_rate(rate) for rate in rates if not callable(rate))
     if fixed and not callable(cost):
-        tightest = min(fixed, key=lambda rate: rate.limit)
-        if cost > tightest.limit:
-            msg = (
-                f"A cost of {cost} could never fit the rate {tightest}, so every request "
-                "would be turned away."
-            )
-            raise ValueError(msg)
+        check_fits(cost, fixed)
     return _RateLimit(
         limiter,
         sources[0] if sources else fixed,
@@ -139,23 +134,27 @@ class _RateLimit:
         rates = _rates_from(resolved["rates"]) if "rates" in resolved else self._rates
         cost = cast("int", resolved.get("cost", self._cost))
         if not self._limiter.enabled:
-            return _not_limited(rates[0])
+            return not_limited(rates[0])
         scope = route_scope(connection) if self._scope is None else self._scope
 
         # A blank key names nobody, just as `None` does. Counting it would put
         # every such caller in one bucket.
         if identity is None or (isinstance(identity, str) and not identity.strip()):
             if self._skip_missing_key:
-                return _not_limited(rates[0])
-            raise MissingKeyError(_nobody(scope, by_address=self._by_address))
+                return not_limited(rates[0])
+            raise MissingKeyError(nobody(scope, by_address=self._by_address))
 
         decision = await self._limiter.hit(cast("str", identity), *rates, cost=cost, scope=scope)
         style = self._limiter.headers
         headers = {} if style is None else dict(style.headers(decision))
         if not decision.allowed:
+            # Noted for the middleware, in case the app answers the 429 in a
+            # way of its own that leaves the headers off.
+            if headers:
+                is_tightest_so_far(connection, decision)
             raise RateLimitExceeded(decision, headers=headers)
         # A WebSocket has no response to put headers on.
-        if response is not None and headers and _is_tightest_so_far(connection, decision):
+        if response is not None and headers and is_tightest_so_far(connection, decision):
             response.headers.update(headers)
         return decision
 
@@ -193,36 +192,3 @@ def _rates_from(value: object) -> tuple[Rate, ...]:
 
 def _injected(name: str, annotation: object) -> inspect.Parameter:
     return inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation)
-
-
-def _nobody(scope: str, *, by_address: bool) -> str:
-    """Say why a request could not be counted, and what to do about it."""
-    if by_address:
-        return (
-            f"The limit on {scope} counts callers by address, and the server gave no address "
-            "for this connection, as happens over a Unix socket. If your proxy is on the "
-            "other end of that socket, use key=ClientIP(trust_unix_socket=True). Or pass "
-            "on_missing_key='skip' if such requests should not be limited."
-        )
-    return (
-        f"The key for the limit on {scope} returned nothing, so there is no one to count "
-        "this request against. Return a string, cover the gap with first_of(...), or pass "
-        "on_missing_key='skip' if such requests should not be limited."
-    )
-
-
-def _is_tightest_so_far(connection: HTTPConnection, decision: Decision) -> bool:
-    """Whether this decision leaves less than any other limit on the request has.
-
-    Several limits can apply to one request. The headers describe the one
-    the caller is closest to exhausting.
-    """
-    earlier = getattr(connection.state, "paceapi_decision", None)
-    if isinstance(earlier, Decision) and earlier.remaining <= decision.remaining:
-        return False
-    connection.state.paceapi_decision = decision
-    return True
-
-
-def _not_limited(rate: Rate) -> Decision:
-    return Decision(allowed=True, rate=rate, remaining=rate.limit, reset_after=0.0, retry_after=0.0)

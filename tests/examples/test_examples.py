@@ -10,6 +10,7 @@ from types import ModuleType
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.applications import Starlette
 
 from paceapi import FixedWindow, Limiter
 from paceapi.testing import FrozenClock
@@ -44,7 +45,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     names = sorted(path.stem for path in EXAMPLES.glob("*.py"))
     assert names == [
         "anonymous_or_user",
-        "own_response",
+        "every_response",
         "per_ip",
         "per_user",
         "plan_tiers",
@@ -52,11 +53,12 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "redis_fallback",
         "redis_store",
         "several_limits",
+        "starlette_app",
         "tenant_quota",
     ]
     for name in names:
         module = load(name)
-        assert isinstance(module.app, FastAPI)
+        assert isinstance(module.app, Starlette)  # which a FastAPI app is as well
         assert isinstance(module.limiter, Limiter)
 
 
@@ -153,18 +155,40 @@ def test_several_limits_counts_a_heavy_route_for_more() -> None:
     assert replies[0].headers["x-ratelimit-remaining"] == "3"
 
 
-def test_own_response_carries_the_headers_the_endpoint_copied_onto_it() -> None:
-    app, _ = build("own_response")
+def test_every_response_carries_the_headers_even_one_the_endpoint_built_itself() -> None:
+    app, _ = build("every_response")
     with TestClient(app) as client:
-        first, second = client.get("/report.csv"), client.get("/report.csv")
-        third = client.get("/report.csv")
-    assert first.headers["content-type"].startswith("text/csv")
-    assert (first.headers["x-ratelimit-limit"], first.headers["x-ratelimit-remaining"]) == (
-        "2",
-        "1",
-    )
-    assert second.headers["x-ratelimit-remaining"] == "0"
-    assert third.status_code == 429
+        made_by_hand = client.get("/report.csv")
+        an_error = client.get("/reports/2019")
+        over = client.get("/report.csv")
+    assert made_by_hand.headers["content-type"].startswith("text/csv")
+    assert made_by_hand.headers["x-ratelimit-limit"] == "2"
+    assert made_by_hand.headers["x-ratelimit-remaining"] == "1"
+    assert (an_error.status_code, an_error.headers["x-ratelimit-remaining"]) == (404, "0")
+    assert over.status_code == 429
+
+
+def test_the_starlette_app_limits_the_whole_app_and_one_endpoint_more_tightly() -> None:
+    app = load("starlette_app").create_app(Limiter(clock=FrozenClock(), algorithm=FixedWindow()))
+    assert isinstance(app, Starlette)
+    assert not isinstance(app, FastAPI)
+    ada = {"Authorization": "Bearer ada"}
+    with TestClient(app) as client:
+        # The endpoint's own limit: two a minute for each caller.
+        searches = [client.get("/search", params={"q": "tea"}) for _ in range(3)]
+        assert [reply.status_code for reply in searches] == [200, 200, 429]
+        assert searches[0].json() == {"query": "tea"}
+        assert searches[0].headers["x-ratelimit-remaining"] == "1"
+        assert searches[2].text == "Rate limit exceeded. Try again in 60 seconds."
+        # A signed-in caller is counted as that user, not by the address they share.
+        assert codes(client, "/search", 3, ada) == [200, 200, 429]
+        # The limit on the whole app: a hundred a minute for each caller, whatever the
+        # route. Ada has made three requests already.
+        assert codes(client, "/", 97, ada) == [200] * 97
+        over = client.get("/", headers=ada)
+        assert client.get("/").status_code == 200  # someone else still has theirs
+    assert over.status_code == 429
+    assert over.json() == {"detail": "Rate limit exceeded. Try again in 60 seconds."}
 
 
 # The tests from here on are shown on the "Testing your app" page of the documentation.

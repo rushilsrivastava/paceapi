@@ -1,0 +1,140 @@
+"""One rate limit, ready to count a connection without FastAPI's help.
+
+The Starlette middleware and decorator share this. Everything that can be
+checked without a request is checked when the limit is made.
+"""
+
+from collections.abc import Sequence
+from typing import cast, final
+
+from starlette.datastructures import MutableHeaders
+from starlette.requests import HTTPConnection
+
+from paceapi.errors import MissingKeyError
+from paceapi.integrations._checks import check_cost, check_fits, check_missing_key_policy
+from paceapi.integrations._decisions import is_tightest_so_far, nobody, tightest_decision
+from paceapi.keys import ClientIP, Key, resolve, takes_connection
+from paceapi.ratelimit.exceeded import RateLimitExceeded
+from paceapi.ratelimit.limiter import Limiter
+from paceapi.rates import Rate, RateLike, as_rate
+from paceapi.stores.limiting import Decision
+
+
+@final
+class ConnectionLimit:
+    """A limiter, some rates, and who and how much each request counts for.
+
+    The arguments are typed loosely on purpose: this guards callers the type
+    checker never saw.
+
+    Raises:
+        TypeError: If an argument is of the wrong kind, or the key needs more
+            than the connection.
+        ValueError: If the cost is negative or could never fit the rates, or
+            `on_missing_key` is not a known policy.
+        InvalidRateError: If a rate given as text cannot be read.
+    """
+
+    def __init__(
+        self,
+        limiter: object,
+        rates: Sequence[object],
+        *,
+        key: object,
+        cost: object,
+        on_missing_key: object,
+    ) -> None:
+        if not isinstance(limiter, Limiter):
+            msg = f"limiter must be a Limiter; got {limiter!r}."
+            raise TypeError(msg)
+        self.limiter = limiter
+        self.rates = _rates(rates)
+        self._key = _connection_key(key)
+        if callable(cost):
+            msg = (
+                "cost must be a whole number here. A cost that depends on the request is "
+                "resolved by FastAPI, so use it with Limiter.limit() on a route."
+            )
+            raise TypeError(msg)
+        check_cost(cost)
+        self._cost = cast("int", cost)
+        check_missing_key_policy(on_missing_key)
+        self._skip_missing_key = on_missing_key == "skip"
+        if self.rates:
+            check_fits(self._cost, self.rates)
+
+    async def count(self, connection: HTTPConnection, scope: str) -> Decision | None:
+        """Count a request against the limit.
+
+        Returns:
+            The decision, or `None` if the limit does not apply: there are no
+            rates, the limiter is switched off, or the key named nobody and
+            that was to be skipped.
+
+        Raises:
+            MissingKeyError: If the key named nobody and that is an error.
+        """
+        if not self.rates or not self.limiter.enabled:
+            return None
+        # Typed loosely, because a key may return anything whatever its type says.
+        identity = cast("object", await resolve(self._key, connection))
+        # A blank key names nobody, just as `None` does.
+        if identity is None or (isinstance(identity, str) and not identity.strip()):
+            if self._skip_missing_key:
+                return None
+            by_address = isinstance(self._key, ClientIP)
+            raise MissingKeyError(nobody(scope, by_address=by_address))
+        # A key that is not text is refused by the limiter, which says how to fix it.
+        who = cast("str", identity)
+        return await self.limiter.hit(who, *self.rates, cost=self._cost, scope=scope)
+
+    def denied(self, decision: Decision) -> RateLimitExceeded:
+        """The 429 for a request that a decision turned away."""
+        style = self.limiter.headers
+        headers = {} if style is None else dict(style.headers(decision))
+        return RateLimitExceeded(decision, headers=headers)
+
+    def record(self, connection: HTTPConnection, decision: Decision) -> None:
+        """Note a decision on the request, so that whatever answers it can be described.
+
+        A denial is noted too. Its headers are what a caller should see even
+        if the app answers the 429 in its own way.
+        """
+        if self.limiter.headers is not None:
+            is_tightest_so_far(connection, decision)
+
+    def describe(self, connection: HTTPConnection, headers: MutableHeaders) -> None:
+        """Put on a response the headers of the tightest limit that counted its request.
+
+        They replace any that are there, because a response object may be
+        one the app sends again and again.
+        """
+        style = self.limiter.headers
+        tightest = tightest_decision(connection)
+        if style is not None and tightest is not None:
+            headers.update(dict(style.headers(tightest)))
+
+
+def _rates(rates: Sequence[object]) -> tuple[Rate, ...]:
+    for rate in rates:
+        if not isinstance(rate, (Rate, str)):
+            msg = f"A rate must be a Rate or text such as '100/minute'; got {rate!r}."
+            raise TypeError(msg)
+    return tuple(dict.fromkeys(as_rate(rate) for rate in cast("Sequence[RateLike]", rates)))
+
+
+def _connection_key(candidate: object) -> Key:
+    """Refuse a key that could not be called with the connection alone."""
+    if not callable(candidate):
+        msg = f"key must be a callable that names the caller, such as client_ip; got {candidate!r}."
+        raise TypeError(msg)
+    key = cast("Key", candidate)
+    if not takes_connection(key):
+        name = getattr(key, "__name__", repr(key))
+        msg = (
+            f"The key {name} needs more than the connection, and here a key is called with "
+            "the connection alone. A key that takes other parameters is resolved by "
+            "FastAPI, so use it with Limiter.limit() on a route."
+        )
+        raise TypeError(msg)
+    return key

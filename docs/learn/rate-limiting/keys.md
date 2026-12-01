@@ -93,6 +93,11 @@ dependency written with a plain `def` on a worker thread, which costs more than
 a small function is worth. The built-in keys are `async` for the same reason,
 so a key of your own that uses one awaits it: `await client_ip(request)`.
 
+In a Starlette app without FastAPI, a key is called with the request and
+nothing else. [`authenticated_user`][paceapi.keys.authenticated_user] is a
+ready-made one for Starlette's own authentication.
+[Without FastAPI](starlette.md#keys) says more.
+
 ## When a key has no answer
 
 A key may return `None`, or an empty string, meaning it cannot tell who the

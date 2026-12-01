@@ -3,7 +3,14 @@
 from importlib.metadata import version
 
 from paceapi.errors import InvalidRateError, MissingKeyError, PaceError, StoreUnavailableError
-from paceapi.keys import ClientIP, RequestHeader, client_ip, combine, first_of
+from paceapi.keys import (
+    ClientIP,
+    RequestHeader,
+    authenticated_user,
+    client_ip,
+    combine,
+    first_of,
+)
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import Limiter
@@ -31,6 +38,7 @@ __all__ = [
     "StoreUnavailableError",
     "TokenBucket",
     "__version__",
+    "authenticated_user",
     "client_ip",
     "combine",
     "first_of",

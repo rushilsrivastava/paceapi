@@ -19,11 +19,15 @@ from typing import Final, final
 
 from starlette.requests import HTTPConnection
 
+from paceapi._addresses import Address, read_address, read_network
+from paceapi._signatures import takes_one_connection
+
 type Key = Callable[..., str | None] | Callable[..., Awaitable[str | None]]
 """Something that names the caller of a request, or returns `None`.
 
 In a FastAPI route a key is resolved as a dependency, so it may be `async`
-and may declare dependencies of its own, such as the current user.
+and may declare dependencies of its own, such as the current user. Anywhere
+else a key is called with the connection and nothing more.
 """
 
 type ConnectionKey = Callable[[HTTPConnection], Awaitable[str | None]]
@@ -31,8 +35,6 @@ type ConnectionKey = Callable[[HTTPConnection], Awaitable[str | None]]
 
 Await it to use it in a key of your own: `await client_ip(request)`.
 """
-
-type _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 @final
@@ -74,7 +76,7 @@ class ClientIP:
         if not 1 <= ipv6_prefix <= 128:  # noqa: PLR2004 - the number of bits in an IPv6 address
             msg = f"ipv6_prefix must be between 1 and 128, not {ipv6_prefix!r}."
             raise ValueError(msg)
-        networks = [_network(entry) for entry in trusted_proxies]
+        networks = [read_network(entry) for entry in trusted_proxies]
         self._trusted = tuple(networks)
         self._ipv6_prefix = ipv6_prefix
         self._trust_unix_socket = trust_unix_socket
@@ -88,29 +90,29 @@ class ClientIP:
             # a proxy.
             forwarded = self._forwarded(connection) if self._trust_unix_socket else None
             return None if forwarded is None else f"ip:{self._label(forwarded)}"
-        peer = _address(client.host)
+        peer = read_address(client.host)
         if peer is None:  # a name, as a test client or a Unix socket may give
             return f"ip:{client.host}"
         if self._is_trusted(peer):
             peer = self._forwarded(connection) or peer
         return f"ip:{self._label(peer)}"
 
-    def _forwarded(self, connection: HTTPConnection) -> _Address | None:
+    def _forwarded(self, connection: HTTPConnection) -> Address | None:
         """The last forwarded address that is not one of the trusted proxies."""
         values = connection.headers.getlist("x-forwarded-for")
         entries = [entry for value in values for entry in value.split(",")]
         for entry in reversed(entries):
-            address = _address(entry)
+            address = read_address(entry)
             if address is None:
                 return None
             if not self._is_trusted(address):
                 return address
         return None
 
-    def _is_trusted(self, address: _Address) -> bool:
+    def _is_trusted(self, address: Address) -> bool:
         return any(address in network for network in self._trusted)
 
-    def _label(self, address: _Address) -> str:
+    def _label(self, address: Address) -> str:
         if isinstance(address, ipaddress.IPv6Address) and self._ipv6_prefix < address.max_prefixlen:
             return str(ipaddress.ip_network((address, self._ipv6_prefix), strict=False))
         return str(address)
@@ -161,6 +163,76 @@ class RequestHeader:
         return f"{self.name}:{hashlib.sha256(value.encode()).hexdigest()[:32]}"
 
 
+async def authenticated_user(connection: HTTPConnection) -> str | None:
+    """Name the caller as the user Starlette's authentication found.
+
+    With Starlette's `AuthenticationMiddleware` in the app, this counts a
+    signed-in caller as that user. It returns `None` for anyone else, and
+    when there is no authentication at all, so pair it with another key:
+    `first_of(authenticated_user, client_ip)`.
+
+    Args:
+        connection: The request or WebSocket being counted.
+
+    Returns:
+        `user:` followed by the user's `identity`, or by its `display_name`
+        where the user class has no identity. `None` if nobody is signed in.
+        Counting by `display_name` is only sound if it is unique and the
+        user cannot change it, so give your user class an `identity`.
+    """
+    user: object = connection.scope.get("user")
+    # Compared with True, because a user class that made this a method would
+    # otherwise count as signed in whatever the method says.
+    if getattr(user, "is_authenticated", False) is not True:
+        return None
+    try:
+        name: object = getattr(user, "identity", None)
+    except NotImplementedError:  # what Starlette's own base class does
+        name = getattr(user, "display_name", None)
+    return f"user:{name}" if name is not None and str(name) else None
+
+
+async def resolve(key: Key, connection: HTTPConnection) -> str | None:
+    """Ask a key who is calling, with only the connection to go on.
+
+    This is how a key is resolved where FastAPI is not doing it: in the
+    Starlette middleware and decorator, and inside
+    [`first_of`][paceapi.keys.first_of] and [`combine`][paceapi.keys.combine]
+    there.
+
+    Args:
+        key: A key that [takes the connection][paceapi.keys.takes_connection].
+        connection: The request or WebSocket being counted.
+
+    Returns:
+        What the key returned, awaited if it was awaitable.
+    """
+    found = key(connection)
+    if inspect.isawaitable(found):
+        return await found
+    return found
+
+
+def takes_connection(key: Key) -> bool:
+    """Whether a key can be called with the connection and nothing more.
+
+    The keys in this module can, and so can a function of your own that takes
+    the request. A key written for FastAPI to fill in, with a parameter such
+    as `user: User = Depends(current_user)` or `x_tenant: str = Header()`,
+    cannot: called with the connection alone it would see the marker, not
+    the value.
+
+    Args:
+        key: The key to look at.
+
+    Returns:
+        `True` if `key(connection)` is a complete call.
+    """
+    if isinstance(key, _Composed):
+        return all(takes_connection(part) for part in key.keys)
+    return takes_one_connection(key)
+
+
 def first_of(*keys: Key) -> Key:
     """Use the first of several keys that names the caller.
 
@@ -180,7 +252,7 @@ def first_of(*keys: Key) -> Key:
     Raises:
         TypeError: If fewer than two keys are given.
     """
-    return _Composed(keys, _first)
+    return _Composed("first_of", keys, _first)
 
 
 def combine(*keys: Key) -> Key:
@@ -199,7 +271,7 @@ def combine(*keys: Key) -> Key:
     Raises:
         TypeError: If fewer than two keys are given.
     """
-    return _Composed(keys, _joined)
+    return _Composed("combine", keys, _joined)
 
 
 def _first(found: Sequence[str | None]) -> str | None:
@@ -216,16 +288,34 @@ def _joined(found: Sequence[str | None]) -> str | None:
 
 @final
 class _Composed:
-    """Several keys behind one, resolved by FastAPI as dependencies."""
+    """Several keys behind one.
+
+    FastAPI resolves each of them as a dependency and passes the results by
+    name. Called with a connection instead, it resolves them itself.
+    """
 
     def __init__(
-        self, keys: tuple[Key, ...], choose: Callable[[Sequence[str | None]], str | None]
+        self,
+        verb: str,
+        keys: tuple[Key, ...],
+        choose: Callable[[Sequence[str | None]], str | None],
     ) -> None:
         if len(keys) < 2:  # noqa: PLR2004 - composing one key is a mistake
             msg = "Composing keys needs at least two keys."
             raise TypeError(msg)
-        self._keys = keys
+        self.keys = keys
+        self._verb = verb
         self._choose = choose
+
+    def __repr__(self) -> str:
+        # Short enough to read in an error message about one of the keys.
+        names = [
+            repr(key)
+            if isinstance(key, _Composed)
+            else getattr(key, "__name__", type(key).__name__)
+            for key in self.keys
+        ]
+        return f"{self._verb}({', '.join(names)})"
 
     @property
     def __signature__(self) -> inspect.Signature:
@@ -233,39 +323,11 @@ class _Composed:
         # FastAPI, so it is put off until something asks.
         from paceapi.integrations.fastapi import keys_signature  # noqa: PLC0415
 
-        return keys_signature(self._keys)
+        return keys_signature(self.keys)
 
-    async def __call__(self, **found: str | None) -> str | None:
-        return self._choose([found[f"key{index}"] for index in range(len(self._keys))])
-
-
-def _network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
-    try:
-        network = ipaddress.ip_network(entry, strict=False)
-    except ValueError:
-        msg = f"trusted_proxies must hold addresses or CIDR ranges; could not read {entry!r}."
-        raise ValueError(msg) from None
-    if not isinstance(network, ipaddress.IPv6Network):
-        return network
-    mapped = network.network_address.ipv4_mapped
-    if mapped is None:
-        return network
-    # Peers are compared as IPv4, so an IPv4-mapped range is kept as the IPv4
-    # range it stands for. The mapping takes up the first 96 bits.
-    return ipaddress.ip_network((mapped, network.prefixlen - 96), strict=False)
-
-
-def _address(text: str) -> _Address | None:
-    """Read an address, with or without a port or brackets. `None` if it is not one."""
-    candidate = text.strip()
-    if candidate.startswith("["):
-        candidate = candidate[1:].partition("]")[0]
-    elif candidate.count(":") == 1:
-        candidate = candidate.partition(":")[0]
-    try:
-        address = ipaddress.ip_address(candidate)
-    except ValueError:
-        return None
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        return address.ipv4_mapped
-    return address
+    async def __call__(
+        self, connection: HTTPConnection | None = None, /, **found: str | None
+    ) -> str | None:
+        if connection is not None:
+            return self._choose([await resolve(key, connection) for key in self.keys])
+        return self._choose([found[f"key{index}"] for index in range(len(self.keys))])

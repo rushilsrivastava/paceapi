@@ -1,0 +1,56 @@
+"""Rate limits in a Starlette app, with no FastAPI in it."""
+
+from starlette.applications import Starlette
+from starlette.authentication import AuthCredentials, AuthenticationBackend, SimpleUser
+from starlette.middleware import Middleware
+from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.requests import HTTPConnection, Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+# --8<-- [start:imports]
+from paceapi import Limiter, authenticated_user, client_ip, first_of
+from paceapi.integrations.starlette import PaceMiddleware, limited
+
+# --8<-- [end:imports]
+
+
+class TokenAuth(AuthenticationBackend):
+    """Stands in for real authentication: the token is the user's name."""
+
+    async def authenticate(self, conn: HTTPConnection) -> tuple[AuthCredentials, SimpleUser] | None:
+        token = conn.headers.get("Authorization", "").removeprefix("Bearer ")
+        return (AuthCredentials(["authenticated"]), SimpleUser(token)) if token else None
+
+
+# --8<-- [start:key]
+# A signed-in caller is counted as that user, and anyone else by address.
+caller = first_of(authenticated_user, client_ip)
+# --8<-- [end:key]
+
+
+def create_app(limiter: Limiter) -> Starlette:
+    # --8<-- [start:endpoint]
+    @limited(limiter, "2/minute", key=caller)
+    async def search(request: Request) -> JSONResponse:
+        return JSONResponse({"query": request.query_params.get("q", "")})
+
+    # --8<-- [end:endpoint]
+
+    async def home(request: Request) -> JSONResponse:
+        return JSONResponse({"path": request.url.path})
+
+    # --8<-- [start:app]
+    return Starlette(
+        routes=[Route("/", home), Route("/search", search)],
+        middleware=[
+            # Authentication goes first, so that the limit can see who is calling.
+            Middleware(AuthenticationMiddleware, backend=TokenAuth()),
+            Middleware(PaceMiddleware, limiter=limiter, limit="100/minute", key=caller),
+        ],
+    )
+    # --8<-- [end:app]
+
+
+limiter = Limiter()
+app = create_app(limiter)

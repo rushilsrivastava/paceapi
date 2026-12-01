@@ -17,19 +17,24 @@ caller is closest to using up.
 
 ## Responses the endpoint builds itself
 
-The headers are added to the response FastAPI builds from what your endpoint
-returns. When an endpoint returns a `Response` object of its own, FastAPI sends
-it exactly as it is, and the headers are not on it. The same is true of an
-error response. The limit still applies in both cases.
+A limit on a route adds the headers to the response FastAPI builds from what
+your endpoint returns. When an endpoint returns a `Response` object of its
+own, FastAPI sends it exactly as it is, and the headers are not on it. The
+same is true of an error response. The limit still applies in both cases.
 
-To put the headers on such a response, ask for the limit as a parameter. It
-resolves to the [`Decision`][paceapi.stores.limiting.Decision], which
-[`X_RATE_LIMIT`][paceapi.ratelimit.headers.X_RATE_LIMIT] turns into the
-default headers:
+[`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] puts the
+headers on every response the app sends, whatever made it. The one exception
+is the 500 for an error nothing handled, which Starlette makes outside every
+middleware:
 
 ```python
---8<-- "examples/own_response.py:route"
+--8<-- "examples/every_response.py:middleware"
 ```
+
+With no `limit` of its own, adding headers is all the middleware does. It can
+also carry a limit for the whole app, which
+[Without FastAPI](starlette.md#a-limit-for-the-whole-app) describes. The
+headers then describe whichever limit the caller is closest to using up.
 
 ## Turning the headers off, or changing them
 
@@ -50,7 +55,9 @@ A handler registered for `starlette.exceptions.HTTPException` receives it too.
 One registered for `fastapi.HTTPException` does not, because that class is a
 narrower one that paceapi, which does not depend on FastAPI, cannot raise.
 
-To give it a response of its own, register a handler for the class:
+To give it a response of its own, register a handler for the class. A 429
+that `PaceMiddleware` sends for its own limit is made outside your handlers and
+does not pass through them.
 
 ```python
 --8<-- "examples/per_user.py:handler"

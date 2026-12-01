@@ -1,12 +1,30 @@
 """Keys: who a request is counted against."""
 
-from collections.abc import Awaitable, Callable
-from typing import cast
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import TYPE_CHECKING, Annotated, cast
 
 import pytest
-from starlette.requests import HTTPConnection
+from fastapi import Cookie, Depends, Header, Query
+from starlette.authentication import BaseUser, SimpleUser, UnauthenticatedUser
+from starlette.requests import HTTPConnection, Request
+from starlette.websockets import WebSocket
 
-from paceapi.keys import ClientIP, RequestHeader, client_ip, combine, first_of
+from paceapi.keys import (
+    ClientIP,
+    Key,
+    RequestHeader,
+    authenticated_user,
+    client_ip,
+    combine,
+    first_of,
+    resolve,
+    takes_connection,
+)
+
+if TYPE_CHECKING:
+    # A name that exists for the type checker and not when the code runs, as an import
+    # kept out of the runtime does.
+    from starlette.requests import HTTPConnection as OnlyForTheChecker
 
 
 def connection(peer: str | None, **headers: str) -> HTTPConnection:
@@ -206,3 +224,293 @@ def test_header_keys_for_the_same_header_are_the_same_key() -> None:
     assert len({RequestHeader("X-Tenant"), RequestHeader("x-tenant")}) == 1
     assert RequestHeader("X-Tenant").name == "x-tenant"
     assert repr(RequestHeader("X-Tenant")) == "RequestHeader(name='x-tenant')"
+
+
+# Keys outside FastAPI
+
+
+@pytest.mark.anyio
+async def test_a_composed_key_resolves_from_the_connection_alone() -> None:
+    tenant = RequestHeader("X-Tenant")
+    named = connection("203.0.113.7", x_tenant="acme")
+    anonymous = connection("203.0.113.7")
+    either = first_of(tenant, client_ip)
+    assert await resolve(either, named) == await tenant(named)
+    assert await resolve(either, anonymous) == "ip:203.0.113.7"
+    both = combine(tenant, client_ip)
+    assert await resolve(both, named) == f"{await tenant(named)}+ip:203.0.113.7"
+    assert await resolve(both, anonymous) is None
+
+
+@pytest.mark.anyio
+async def test_keys_nested_inside_one_another_resolve_too() -> None:
+    key = first_of(RequestHeader("X-Api-Key"), combine(RequestHeader("X-Tenant"), client_ip))
+    assert await resolve(key, connection("203.0.113.7")) is None
+    found = await resolve(key, connection("203.0.113.7", x_tenant="acme"))
+    assert found is not None
+    assert found.endswith("+ip:203.0.113.7")
+
+
+@pytest.mark.anyio
+async def test_a_plain_function_and_an_async_one_both_resolve() -> None:
+    def by_path(conn: HTTPConnection) -> str:
+        return f"path:{conn.scope.get('path', '/')}"
+
+    async def nobody(conn: HTTPConnection) -> str | None:
+        return None
+
+    assert await resolve(by_path, connection("203.0.113.7")) == "path:/"
+    assert await resolve(nobody, connection("203.0.113.7")) is None
+    assert await resolve(first_of(nobody, by_path), connection("203.0.113.7")) == "path:/"
+
+
+def needs_a_user(conn: HTTPConnection, user: str) -> str:
+    return user
+
+
+def has_a_default(conn: HTTPConnection, shard: int = 0) -> str:
+    return str(shard)
+
+
+def typed_as_a_request(request: Request) -> str:
+    return "r"
+
+
+def typed_as_a_socket(socket: WebSocket) -> str:
+    return "w"
+
+
+def typed_as_something_else(user_id: int) -> str:
+    return str(user_id)
+
+
+def has_a_default_of_its_own(conn: HTTPConnection | None = None) -> str:
+    return "d"
+
+
+def typed_as_either(conn: Request | WebSocket) -> str:
+    return "e"
+
+
+def typed_as_a_request_or_nothing(conn: Request | None) -> str:
+    return "o"
+
+
+def typed_with_a_note(conn: Annotated[Request, "the request"]) -> str:
+    return "a"
+
+
+def typed_as_anything(conn: object) -> str:
+    return "x"
+
+
+def takes_whatever_comes(*args: object) -> str:
+    return "v"
+
+
+class Unreadable:
+    """A callable that says nothing sensible about how to call it."""
+
+    __signature__ = "ask someone else"
+
+    def __call__(self, conn: HTTPConnection) -> str:
+        return "?"
+
+
+# Keys written for FastAPI, which fills these parameters in. Called with the connection
+# alone they would see the marker itself, and put every caller in one bucket.
+
+
+async def current_user() -> str:
+    return "ada"
+
+
+def from_a_dependency(user: str = Depends(current_user)) -> str:
+    return user
+
+
+def from_a_header(request: Request, x_tenant: str = Header("public")) -> str:
+    return x_tenant
+
+
+def from_the_query(request: Request, tenant: str = Query("public")) -> str:
+    return tenant
+
+
+def from_a_cookie(request: Request, tenant: str = Cookie("")) -> str:
+    return tenant
+
+
+def from_an_annotated_header(
+    request: Request, x_tenant: Annotated[str, Header()] = "public"
+) -> str:
+    return x_tenant
+
+
+async def from_a_dependency_that_cleans_up(request: Request) -> AsyncIterator[str]:
+    yield "ada"
+
+
+def takes_nothing() -> str:
+    return "n"
+
+
+def by_keyword_only(*, conn: HTTPConnection) -> str:
+    return "k"
+
+
+def typed_as_a_name_only_the_type_checker_sees(conn: "OnlyForTheChecker") -> str:
+    return "?"
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        (client_ip, True),
+        (ClientIP(trusted_proxies=["10.0.0.0/8"]), True),
+        (RequestHeader("X-Api-Key"), True),
+        (first_of(RequestHeader("X-Api-Key"), client_ip), True),
+        (combine(client_ip, first_of(RequestHeader("X-Tenant"), client_ip)), True),
+        (has_a_default, True),
+        (typed_as_a_request, True),
+        (typed_as_a_socket, True),
+        (has_a_default_of_its_own, True),
+        (typed_as_either, True),
+        (typed_as_a_request_or_nothing, True),
+        (typed_with_a_note, True),
+        (typed_as_anything, True),
+        (takes_whatever_comes, True),
+        # An import kept for the type checker is how a linter likes `Request` imported, and
+        # FastAPI could not have injected anything through a name it cannot read either.
+        (typed_as_a_name_only_the_type_checker_sees, True),
+        (needs_a_user, False),
+        (typed_as_something_else, False),
+        (takes_nothing, False),
+        (by_keyword_only, False),
+        (from_a_dependency, False),
+        (from_a_header, False),
+        (from_the_query, False),
+        (from_a_cookie, False),
+        (from_an_annotated_header, False),
+        (from_a_dependency_that_cleans_up, False),
+        (first_of(from_a_header, client_ip), False),
+        (Unreadable(), False),
+        (first_of(needs_a_user, client_ip), False),
+    ],
+)
+def test_whether_a_key_can_be_called_with_the_connection_alone(
+    key: object, *, expected: bool
+) -> None:
+    assert takes_connection(cast("Key", key)) is expected
+
+
+# Starlette's own authentication
+
+
+def signed_in(user: object) -> HTTPConnection:
+    return HTTPConnection(
+        {"type": "http", "client": ("203.0.113.7", 1), "headers": [], "user": user}
+    )
+
+
+class Named(BaseUser):
+    """A user class that says who it is only through `display_name`, as older Starlette's do."""
+
+    @property
+    def is_authenticated(self) -> bool:
+        return True
+
+    @property
+    def display_name(self) -> str:
+        return "Ada"
+
+
+@pytest.mark.anyio
+async def test_a_signed_in_user_is_counted_as_that_user() -> None:
+    assert await authenticated_user(signed_in(SimpleUser("ada"))) == "user:ada"
+
+
+@pytest.mark.anyio
+async def test_a_user_without_an_identity_is_counted_by_display_name() -> None:
+    assert await authenticated_user(signed_in(Named())) == "user:Ada"
+
+
+class Nameless(Named):
+    """A signed-in user with nothing to tell users apart by."""
+
+    @property
+    def display_name(self) -> str:
+        return ""
+
+
+@pytest.mark.anyio
+async def test_a_user_with_no_name_at_all_is_nobody() -> None:
+    # Counting them would put every such user in one bucket.
+    assert await authenticated_user(signed_in(Nameless())) is None
+
+
+class Numbered(Named):
+    """A user with an identity that is not its display name, and not a string either."""
+
+    @property
+    def identity(self) -> str:
+        return cast("str", 42)
+
+
+class Guest(Numbered):
+    """Somebody the app knows of, who has not signed in."""
+
+    @property
+    def is_authenticated(self) -> bool:
+        return False
+
+
+class Unfinished(Numbered):
+    """A user object whose identity has not been filled in."""
+
+    @property
+    def identity(self) -> str:
+        return cast("str", None)
+
+
+class OldFashioned:
+    """A user class that wrote `is_authenticated` as a method, which is always true to `if`."""
+
+    identity = "guest"
+
+    def is_authenticated(self) -> bool:
+        return False
+
+
+@pytest.mark.anyio
+async def test_the_identity_is_what_counts_where_there_is_one() -> None:
+    assert await authenticated_user(signed_in(Numbered())) == "user:42"
+
+
+@pytest.mark.anyio
+async def test_somebody_who_has_not_signed_in_is_nobody_whatever_they_are_called() -> None:
+    assert await authenticated_user(signed_in(Guest())) is None
+    assert await authenticated_user(signed_in(OldFashioned())) is None
+
+
+@pytest.mark.anyio
+async def test_an_identity_of_none_is_no_name() -> None:
+    assert await authenticated_user(signed_in(Unfinished())) is None
+
+
+def test_a_composed_key_says_what_it_is_made_of() -> None:
+    key = first_of(from_a_header, combine(RequestHeader("X-Tenant"), client_ip))
+    assert repr(key) == "first_of(from_a_header, combine(RequestHeader, ClientIP))"
+
+
+@pytest.mark.anyio
+async def test_nobody_signed_in_is_nobody() -> None:
+    assert await authenticated_user(signed_in(UnauthenticatedUser())) is None
+    assert await authenticated_user(connection("203.0.113.7")) is None  # no authentication at all
+
+
+@pytest.mark.anyio
+async def test_signed_in_users_and_everyone_else_by_address() -> None:
+    key = first_of(authenticated_user, client_ip)
+    assert await resolve(key, signed_in(SimpleUser("ada"))) == "user:ada"
+    assert await resolve(key, signed_in(UnauthenticatedUser())) == "ip:203.0.113.7"
