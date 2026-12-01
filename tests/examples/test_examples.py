@@ -163,12 +163,31 @@ def test_several_limits_shares_one_allowance_across_a_router() -> None:
         assert codes(client, "/api/items", 1) == [429]  # its own limits are untouched
 
 
-def test_several_limits_counts_a_heavy_route_for_more() -> None:
+def test_several_limits_lets_routes_take_different_amounts_from_one_allowance() -> None:
     app, _ = build("several_limits")
     with TestClient(app) as client:
-        replies = [client.post("/api/exports") for _ in range(3)]
-    assert [reply.status_code for reply in replies] == [200, 200, 429]
-    assert replies[0].headers["x-ratelimit-remaining"] == "3"
+        # Sixty a minute between the two routes. An export takes ten, a search one.
+        first = client.post("/exports")
+        assert (first.status_code, first.headers["x-ratelimit-remaining"]) == (200, "50")
+        assert codes(client, "/search", 10) == [200] * 10
+        exports = [client.post("/exports").status_code for _ in range(5)]
+        assert exports == [200, 200, 200, 200, 429]  # forty were left: four exports
+        assert codes(client, "/search", 1) == [429]  # and nothing for a search either
+
+
+def test_several_limits_counts_a_batch_for_as_many_as_it_holds() -> None:
+    app, _ = build("several_limits")
+    with TestClient(app) as client:
+
+        def send(size: int) -> tuple[int, str | None]:
+            reply = client.post("/batch", json={"items": ["item"] * size})
+            return reply.status_code, reply.headers.get("x-ratelimit-remaining")
+
+        assert send(40) == (200, "60")
+        assert send(50) == (200, "10")
+        assert send(20)[0] == 429  # does not fit what is left, and counts for nothing
+        assert send(10) == (200, "0")  # so what is left can still be used
+        assert send(51)[0] == 422  # more than a batch may hold: refused before it is counted
 
 
 def test_every_response_carries_the_headers_even_one_the_endpoint_built_itself() -> None:
