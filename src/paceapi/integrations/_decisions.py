@@ -35,6 +35,12 @@ def is_tightest_so_far(connection: HTTPConnection, decision: Decision) -> bool:
     return True
 
 
+def tightest_decision(connection: HTTPConnection) -> Decision | None:
+    """The decision that leaves the least, of all the limits that counted this request."""
+    found: object = getattr(connection.state, "paceapi_decision", None)
+    return found if isinstance(found, Decision) else None
+
+
 def not_limited(rate: Rate) -> Decision:
     """The decision for a request that no limit applied to."""
     return Decision(allowed=True, rate=rate, remaining=rate.limit, reset_after=0.0, retry_after=0.0)

@@ -7,9 +7,10 @@ FastAPI in it, and in a FastAPI app as well.
 from collections.abc import Sequence
 from typing import cast, final
 
+from starlette.datastructures import MutableHeaders
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from paceapi.errors import MissingKeyError
 from paceapi.integrations._checks import (
@@ -18,7 +19,7 @@ from paceapi.integrations._checks import (
     check_missing_key_policy,
     check_scope,
 )
-from paceapi.integrations._decisions import nobody
+from paceapi.integrations._decisions import is_tightest_so_far, nobody, tightest_decision
 from paceapi.keys import ClientIP, Key, client_ip, resolve, takes_connection
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import Limiter, MissingKeyPolicy
@@ -41,6 +42,15 @@ class PaceMiddleware:
     the middleware runs before any route is chosen. A request over it gets a
     429 with a JSON body, `Retry-After`, and the limiter's rate limit headers.
     WebSockets pass straight through.
+
+    The middleware also puts the rate limit headers on every response,
+    including one an endpoint built itself, a streamed one and an error. They
+    describe the limit the caller is closest to, whether it is this one or a
+    limit on the route. With no `limit` that is all the middleware does:
+
+    ```python
+    app.add_middleware(PaceMiddleware, limiter=limiter)
+    ```
 
     Starlette makes its middleware when the app starts, so a mistake in the
     arguments stops the app from starting.
@@ -102,21 +112,44 @@ class PaceMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Handle one ASGI connection."""
-        if scope["type"] != "http" or not self._rates or not self._limiter.enabled:
+        if scope["type"] != "http" or not self._limiter.enabled:
             await self._app(scope, receive, send)
             return
-        decision = await self._count(HTTPConnection(scope))
-        if decision is None or decision.allowed:
-            await self._app(scope, receive, send)
-            return
+        # Limits further in record their decisions on the request's state.
+        # It has to exist before they run, to still be here afterwards.
+        scope.setdefault("state", {})
+        connection = HTTPConnection(scope)
         style = self._limiter.headers
-        headers = {} if style is None else dict(style.headers(decision))
-        denied = RateLimitExceeded(decision, headers=headers)
-        # The app's own error handlers sit inside this middleware and never
-        # see this, so the response is made here. It is the one FastAPI makes
-        # for a limit on a route.
-        response = JSONResponse({"detail": denied.detail}, denied.status_code, denied.headers)
-        await response(scope, receive, send)
+        decision = await self._count(connection) if self._rates else None
+        if decision is not None and not decision.allowed:
+            headers = {} if style is None else dict(style.headers(decision))
+            denied = RateLimitExceeded(decision, headers=headers)
+            # The app's own error handlers sit inside this middleware and
+            # never see this, so the response is made here. It is the one
+            # FastAPI makes for a limit on a route.
+            response = JSONResponse({"detail": denied.detail}, denied.status_code, denied.headers)
+            await response(scope, receive, send)
+            return
+        if decision is not None:
+            is_tightest_so_far(connection, decision)
+        if style is None:
+            await self._app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            # Whatever made the response, and whether or not it is an error,
+            # it starts here. The headers describe the limit the caller is
+            # closest to, and are left alone where a route already set them.
+            if message["type"] == "http.response.start":
+                tightest = tightest_decision(connection)
+                if tightest is not None:
+                    message.setdefault("headers", [])
+                    present = MutableHeaders(scope=message)
+                    for name, value in style.headers(tightest).items():
+                        present.setdefault(name, value)
+            await send(message)
+
+        await self._app(scope, receive, send_with_headers)
 
     async def _count(self, connection: HTTPConnection) -> Decision | None:
         """Count the request, or return `None` if the limit does not apply to it."""
