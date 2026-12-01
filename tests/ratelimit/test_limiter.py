@@ -2,11 +2,12 @@
 
 import logging
 from collections.abc import Sequence
+from typing import cast
 
 import pytest
 
 from paceapi.errors import InvalidRateError
-from paceapi.observe import DecisionEvent, StoreErrorEvent, StoreErrorPolicy
+from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.ratelimit.limiter import Limiter
 from paceapi.rates import MINUTE, Rate
@@ -55,6 +56,31 @@ class BrokenObserver:
     def on_store_error(self, event: StoreErrorEvent) -> None:
         msg = "observer bug"
         raise RuntimeError(msg)
+
+
+class AsyncObserver:
+    """An observer written with async methods, which the limiter cannot call."""
+
+    async def on_decision(self, event: DecisionEvent) -> None: ...
+
+    async def on_store_error(self, event: StoreErrorEvent) -> None: ...
+
+
+class Uptime:
+    """Stands in for the monotonic clock that paces what gets logged."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def uptime(monkeypatch: pytest.MonkeyPatch) -> Uptime:
+    fake = Uptime()
+    monkeypatch.setattr("paceapi.ratelimit._reporting.monotonic", fake)
+    return fake
 
 
 class Recorder:
@@ -246,24 +272,115 @@ async def test_an_observer_that_raises_cannot_undo_the_store_error_policy() -> N
     assert (await limiter.hit("u", "5/minute")).allowed
 
 
-async def test_a_store_outage_is_logged_once_and_so_is_the_recovery(
-    caplog: pytest.LogCaptureFixture,
+async def test_a_store_outage_is_logged_once_however_many_requests_fail(
+    caplog: pytest.LogCaptureFixture, uptime: Uptime
+) -> None:
+    store = RelayStore()
+    store.down = True
+    limiter = Limiter(store, clock=FrozenClock())
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        for _ in range(50):
+            await limiter.hit("u", "5/minute")
+    assert [record.levelname for record in caplog.records] == ["ERROR"]
+    assert caplog.records[0].exc_info is not None
+    assert "allowed" in caplog.records[0].getMessage()
+
+
+async def test_intermittent_store_failures_do_not_flood_the_log(
+    caplog: pytest.LogCaptureFixture, uptime: Uptime
+) -> None:
+    store = RelayStore()
+    limiter = Limiter(store, clock=FrozenClock())
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        for index in range(100):
+            store.down = index % 2 == 0
+            await limiter.hit("u", "1000/minute")
+    assert [record.levelname for record in caplog.records] == ["ERROR"]
+
+
+async def test_an_outage_that_continues_is_logged_again_after_a_while(
+    caplog: pytest.LogCaptureFixture, uptime: Uptime
+) -> None:
+    store = RelayStore()
+    store.down = True
+    limiter = Limiter(store, clock=FrozenClock(), on_store_error="deny")
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        await limiter.hit("u", "5/minute")
+        uptime.now += 30
+        await limiter.hit("u", "5/minute")
+        uptime.now += 31
+        await limiter.hit("u", "5/minute")
+    assert [record.levelname for record in caplog.records] == ["ERROR", "ERROR"]
+    assert "denied" in caplog.records[0].getMessage()
+
+
+async def test_recovery_is_logged_once_the_store_has_stayed_up(
+    caplog: pytest.LogCaptureFixture, uptime: Uptime
 ) -> None:
     store = RelayStore()
     limiter = Limiter(store, clock=FrozenClock())
     with caplog.at_level(logging.INFO, logger="paceapi"):
         store.down = True
-        for _ in range(3):
-            await limiter.hit("u", "5/minute")
+        await limiter.hit("u", "5/minute")
         store.down = False
-        for _ in range(2):
-            await limiter.hit("u", "5/minute")
+        await limiter.hit("u", "5/minute")  # too soon to call it recovered
+        assert [record.levelname for record in caplog.records] == ["ERROR"]
+        uptime.now += 61
+        await limiter.hit("u", "5/minute")
+        await limiter.hit("u", "5/minute")
     assert [record.levelname for record in caplog.records] == ["ERROR", "INFO"]
-    assert caplog.records[0].exc_info is not None
-    assert "allowed" in caplog.records[0].getMessage()
+
+
+async def test_an_observer_that_keeps_raising_is_not_logged_on_every_request(
+    caplog: pytest.LogCaptureFixture, uptime: Uptime
+) -> None:
+    limiter = Limiter(clock=FrozenClock(), observers=[BrokenObserver()])
+    for _ in range(20):
+        await limiter.hit("u", "100/minute")
+    assert [record.levelname for record in caplog.records] == ["ERROR"]
+
+
+async def test_a_very_long_key_is_stored_as_a_short_digest() -> None:
+    store = RelayStore()
+    limiter = Limiter(store, clock=FrozenClock(), algorithm=FixedWindow())
+    long_key = "x" * 1_000_000
+    first = await limiter.hit(long_key, "1/minute")
+    again = await limiter.hit(long_key, "1/minute")
+    other = await limiter.hit(long_key + "y", "1/minute", scope="s" * 1_000_000)
+    assert (first.allowed, again.allowed, other.allowed) == (True, False, True)
+    assert all(len(bucket.key) < 200 for call in store.calls for bucket in call)
+
+
+async def test_a_short_key_that_looks_like_a_digest_is_a_different_bucket() -> None:
+    store = RelayStore()
+    limiter = Limiter(store, clock=FrozenClock(), algorithm=FixedWindow())
+    await limiter.hit("x" * 1000, "1/minute")
+    digest = store.calls[0][0].key.split(":")[2]
+    assert (await limiter.hit(digest, "1/minute")).allowed
+
+
+async def test_a_key_that_is_not_a_string_is_refused_with_a_clear_message() -> None:
+    limiter = Limiter(clock=FrozenClock())
+    # cast: this is the mistake an untyped caller makes when passing a numeric id.
+    with pytest.raises(TypeError, match=r"key must be a string, not int"):
+        await limiter.hit(cast("str", 42), "5/minute")
+
+
+def test_an_unknown_store_error_policy_fails_at_once() -> None:
+    # cast: the value a typo would produce in code the type checker never saw.
+    with pytest.raises(ValueError, match=r"'allow', 'deny' or 'raise'"):
+        Limiter(on_store_error=cast("StoreErrorPolicy", "ignore"))
+
+
+def test_an_async_observer_fails_at_once() -> None:
+    # cast: async methods do not satisfy Observer, which is what this guards at runtime.
+    with pytest.raises(TypeError, match=r"AsyncObserver\.on_decision is async"):
+        Limiter(observers=[cast("Observer", AsyncObserver())])
 
 
 def test_passing_a_class_where_an_instance_is_needed_fails_at_once() -> None:
+    # The ignores below are deliberate: each call passes a class where an
+    # instance belongs, to prove the runtime guard catches what untyped code can do.
     with pytest.raises(TypeError, match=r"TokenBucket\(\)"):
         Limiter(algorithm=TokenBucket)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     with pytest.raises(TypeError, match=r"MemoryStore\(\)"):

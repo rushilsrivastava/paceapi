@@ -64,6 +64,14 @@ def test_windows_are_right_at_epoch_scale() -> None:
     assert decisions[1].retry_after == pytest.approx(0.05, abs=1e-6)
 
 
+def test_a_large_backward_clock_step_does_not_freeze_the_bucket() -> None:
+    # The clock was set back by an hour. State that far ahead is discarded,
+    # so the bucket is not stuck until the clock catches up.
+    decisions = replay(FixedWindow(), RATE, [(7200.0, 3), (3600.0, 1)])
+    assert [d.allowed for d in decisions] == [True, True]
+    assert decisions[1].remaining == 2
+
+
 @given(data=st.data())
 def test_never_admits_more_than_the_limit_in_any_window(data: st.DataObject) -> None:
     rate = data.draw(rates())

@@ -74,6 +74,14 @@ def test_time_moving_backwards_keeps_counting_in_the_window_it_had_reached() -> 
     assert decisions[3].retry_after == pytest.approx(4.0)  # it would fit at 12
 
 
+def test_a_large_backward_clock_step_does_not_freeze_the_bucket() -> None:
+    # The clock was set back by an hour. State that far ahead is discarded,
+    # so the bucket is not stuck until the clock catches up.
+    decisions = replay(SlidingWindow(), RATE, [(7200.0, 10), (3600.0, 1)])
+    assert [d.allowed for d in decisions] == [True, True]
+    assert decisions[1].remaining == 9
+
+
 @given(data=st.data())
 def test_agrees_with_a_reference_that_keeps_every_windows_total(data: st.DataObject) -> None:
     rate = data.draw(rates())

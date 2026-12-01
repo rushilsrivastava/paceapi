@@ -1,18 +1,23 @@
 """The limiter: turns keys and rates into one decision."""
 
-import logging
+import hashlib
+import inspect
 from collections.abc import Callable, Sequence
-from typing import final
+from typing import Final, final
 from urllib.parse import quote
 
 from paceapi.clock import Clock
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
+from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit.algorithms import SlidingWindow
 from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore
 from paceapi.stores.memory import MemoryStore
 
-_logger = logging.getLogger("paceapi")
+_POLICIES: Final[frozenset[str]] = frozenset({"allow", "deny", "raise"})
+
+_LONGEST_PART: Final = 128
+"""Key parts longer than this many characters are stored as a digest instead."""
 
 
 @final
@@ -41,13 +46,17 @@ class Limiter:
             and the store is never touched.
         on_store_error: What to do when the store fails: `"allow"` the
             request, `"deny"` it, or `"raise"` the store's error. With
-            `"allow"` and `"deny"` the failure is logged once on the `paceapi`
-            logger, and again when the store recovers.
-        observers: Told about every decision and every store failure. An
-            observer that raises is logged and otherwise ignored.
+            `"allow"` and `"deny"` the failure is logged on the `paceapi`
+            logger, at most once a minute while it lasts, and once more when
+            the store has recovered.
+        observers: Told about every decision and every store failure. Their
+            methods are called synchronously. An observer that raises is
+            logged, at most once a minute, and otherwise ignored.
 
     Raises:
-        TypeError: If `store` or `algorithm` is a class instead of an instance.
+        TypeError: If `store` or `algorithm` is a class instead of an
+            instance, or an observer's methods are async.
+        ValueError: If `on_store_error` is not one of the three policies.
 
     Attributes:
         enabled: Whether the limiter is limiting. It can be changed at any time.
@@ -64,18 +73,13 @@ class Limiter:
         on_store_error: StoreErrorPolicy = "allow",
         observers: Sequence[Observer] = (),
     ) -> None:
-        # Typed as plain objects, because this guards callers the type checker never saw.
-        given: tuple[tuple[str, object], ...] = (("store", store), ("algorithm", algorithm))
-        for name, value in given:
-            if isinstance(value, type):
-                msg = f"{name} must be an instance, not a class; write {value.__name__}()."
-                raise TypeError(msg)
+        _check_options(store, algorithm, on_store_error, observers)
         self.enabled = enabled
-        self._store_is_down = False
+        self._report = Reporter()
         self._store: LimiterStore = MemoryStore() if store is None else store
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
         self._clock = clock
-        self._prefix = quote(prefix, safe="")
+        self._prefix = _part(prefix)
         self._on_store_error: StoreErrorPolicy = on_store_error
         self._observers = tuple(observers)
 
@@ -102,7 +106,7 @@ class Limiter:
             the longest wait, or else the one with the least remaining.
 
         Raises:
-            TypeError: If no rate is given.
+            TypeError: If no rate is given, or the key or scope is not a string.
             ValueError: If the cost is negative.
             InvalidRateError: If a rate given as text cannot be read.
         """
@@ -112,6 +116,7 @@ class Limiter:
         if cost < 0:
             msg = f"cost must not be negative; got {cost!r}."
             raise ValueError(msg)
+        _check_text(key=key, scope=scope)
         distinct = tuple(dict.fromkeys(as_rate(rate) for rate in rates))
         if not self.enabled:
             return _open(distinct[0])
@@ -125,9 +130,7 @@ class Limiter:
         except Exception as error:  # noqa: BLE001 - any store failure follows the configured policy
             return self._store_failed(error, distinct[0])
 
-        if self._store_is_down:
-            self._store_is_down = False
-            _logger.info("The rate-limit store has recovered.")
+        self._report.store_worked()
         decision = _combine(decisions)
         event = DecisionEvent(key, scope, cost, decision)
         self._tell(lambda observer: observer.on_decision(event))
@@ -137,31 +140,72 @@ class Limiter:
         for observer in self._observers:
             try:
                 send(observer)
-            except Exception:
-                _logger.exception("An observer raised; the request carries on without it.")
+            except Exception as error:  # noqa: BLE001 - an observer must never break a request
+                self._report.observer_failed(error)
 
     def _bucket_key(self, scope: str, key: str, rate: Rate) -> str:
-        # Percent-encoding leaves no ":" inside a part, so parts cannot run together.
-        parts = (self._prefix, quote(scope, safe=""), quote(key, safe=""), str(rate))
-        return ":".join((*parts, self._algorithm.name))
+        return ":".join((self._prefix, _part(scope), _part(key), str(rate), self._algorithm.name))
 
     def _store_failed(self, error: Exception, rate: Rate) -> Decision:
         event = StoreErrorEvent(error, self._on_store_error)
         self._tell(lambda observer: observer.on_store_error(event))
         if self._on_store_error == "raise":
             raise error
-        if not self._store_is_down:
-            # Once per outage, with the traceback: a swallowed error must still be seen.
-            self._store_is_down = True
-            doing = "allowed" if self._on_store_error == "allow" else "denied"
-            _logger.error(
-                "The rate-limit store failed; requests are being %s until it recovers.",
-                doing,
-                exc_info=error,
-            )
         if self._on_store_error == "deny":
+            self._report.store_failed(error, doing="denied")
             return Decision(allowed=False, rate=rate, remaining=0, reset_after=1.0, retry_after=1.0)
+        self._report.store_failed(error, doing="allowed")
         return _open(rate)
+
+
+def _check_options(
+    store: object, algorithm: object, on_store_error: str, observers: Sequence[Observer]
+) -> None:
+    """Refuse configuration that could only fail, or fail silently, at request time.
+
+    The arguments are typed loosely on purpose: this guards callers the type
+    checker never saw.
+    """
+    for name, value in (("store", store), ("algorithm", algorithm)):
+        if isinstance(value, type):
+            msg = f"{name} must be an instance, not a class; write {value.__name__}()."
+            raise TypeError(msg)
+    if on_store_error not in _POLICIES:
+        msg = f"on_store_error must be 'allow', 'deny' or 'raise', not {on_store_error!r}."
+        raise ValueError(msg)
+    for observer in observers:
+        for method in (observer.on_decision, observer.on_store_error):
+            if inspect.iscoroutinefunction(method):
+                owner = type(observer).__name__
+                msg = (
+                    f"{owner}.{method.__name__} is async, but observers are called "
+                    "synchronously and would never run. Make it a plain method."
+                )
+                raise TypeError(msg)
+
+
+def _check_text(**parts: object) -> None:
+    """Make sure the key and scope are strings, and say so plainly if not."""
+    for name, value in parts.items():
+        if not isinstance(value, str):
+            msg = (
+                f"{name} must be a string, not {type(value).__name__}; "
+                "convert it first, for example with str()."
+            )
+            raise TypeError(msg)
+
+
+def _part(text: str) -> str:
+    """Make one part of a storage key.
+
+    Percent-encoding leaves no ":" inside a part, so two parts can never run
+    together. A long part is replaced by a digest, so a caller who controls
+    the key cannot make the store hold arbitrarily large strings. The "#" that
+    marks a digest never appears in an encoded part.
+    """
+    if len(text) > _LONGEST_PART:
+        return "#" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    return quote(text, safe="", errors="surrogatepass")
 
 
 def _open(rate: Rate) -> Decision:

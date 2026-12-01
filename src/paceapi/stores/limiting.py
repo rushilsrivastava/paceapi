@@ -51,7 +51,8 @@ class Algorithm(Protocol):
     - `reset_after` is the time until the returned state is equivalent to no
       state at all. Stores use it as the state's time to live.
     - If `now` is earlier than the state's own time, the step behaves as if
-      no time had passed.
+      no time had passed. State more than one period ahead of `now` is
+      discarded, so a clock that was set back cannot freeze a bucket for long.
     """
 
     @property

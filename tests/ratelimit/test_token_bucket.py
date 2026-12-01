@@ -64,6 +64,14 @@ def test_a_token_that_is_due_is_not_lost_to_rounding() -> None:
     assert [d.allowed for d in decisions] == [True, True, True, True]
 
 
+def test_a_large_backward_clock_step_does_not_freeze_the_bucket() -> None:
+    # The clock was set back by an hour. State that far ahead is discarded,
+    # so the bucket is not stuck until the clock catches up.
+    decisions = replay(TokenBucket(), RATE, [(7200.0, 10), (3600.0, 1)])
+    assert [d.allowed for d in decisions] == [True, True]
+    assert decisions[1].remaining == 9
+
+
 @given(data=st.data())
 def test_never_admits_more_than_the_burst_plus_the_refill_over_any_stretch(
     data: st.DataObject,

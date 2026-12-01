@@ -48,7 +48,7 @@ class FixedWindow:
     ) -> tuple[State, Decision]:
         """Apply a cost. See [`Algorithm.step`][paceapi.stores.limiting.Algorithm.step]."""
         window, used = float(math.floor(now / rate.period)), 0.0
-        if state is not None and state[0] >= window:
+        if state is not None and window <= state[0] <= window + 1:
             window, used = state
         window_end = (window + 1) * rate.period - now
 
@@ -89,7 +89,7 @@ class TokenBucket:
         """Apply a cost. See [`Algorithm.step`][paceapi.stores.limiting.Algorithm.step]."""
         refill = rate.limit / rate.period
         tokens, updated = float(rate.limit), now
-        if state is not None:
+        if state is not None and state[1] - now <= rate.period:
             tokens, updated = state
             tokens = min(float(rate.limit), tokens + max(0.0, now - updated) * refill)
             updated = max(now, updated)
@@ -173,7 +173,7 @@ class SlidingWindow:
 
 def _roll(state: State | None, natural: float) -> tuple[float, float, float]:
     """Bring a sliding-window state forward to the window the clock is in."""
-    if state is None:
+    if state is None or state[0] > natural + 1:
         return natural, 0.0, 0.0
     window, current, previous = state
     if window >= natural:
