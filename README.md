@@ -6,8 +6,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/LICENSE)
 [![Typed: strict](https://img.shields.io/badge/typed-strict-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/pyproject.toml)
 
-> **Status: pre-alpha.** Nothing is published yet. The first release will be
-> `0.1.0a1`, and the API may change without notice until `1.0`.
+> **Status: pre-alpha.** Version `0.0.1` only reserves the name on PyPI and has
+> no features. The first usable release will be `0.1.0a1`, and the API may
+> change without notice until `1.0`.
 
 ## What it will do
 
