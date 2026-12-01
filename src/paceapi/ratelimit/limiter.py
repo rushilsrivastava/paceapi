@@ -9,7 +9,8 @@ from urllib.parse import quote
 
 from paceapi.clock import Clock
 from paceapi.keys import Key
-from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
+from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
+from paceapi.ratelimit._guard import Guard, open_decision
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit.algorithms import SlidingWindow
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
@@ -67,6 +68,9 @@ class Limiter:
             `"allow"` and `"deny"` the failure is logged on the `paceapi`
             logger, at most once a minute while it lasts, and once more when
             the store has recovered.
+        store_timeout: The longest one call to the store may take, in
+            seconds. A call that takes longer is given up on and counts as
+            a failure. `None` waits for as long as the store takes.
         observers: Told about every decision and every store failure. Their
             methods are called synchronously. An observer that raises is
             logged, at most once a minute, and otherwise ignored.
@@ -94,17 +98,23 @@ class Limiter:
         on_store_error: StoreErrorPolicy = "allow",
         observers: Sequence[Observer] = (),
         headers: HeaderStyle | None = X_RATE_LIMIT,
+        store_timeout: float | None = 1.0,
     ) -> None:
         _check_options(store, algorithm, on_store_error, observers)
         self.enabled: bool = enabled
         self.headers: Final[HeaderStyle | None] = headers
         self._report = Reporter()
-        self._store: LimiterStore = MemoryStore() if store is None else store
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
         self._clock = clock
         self._prefix = _part(prefix)
-        self._on_store_error: StoreErrorPolicy = on_store_error
         self._observers = tuple(observers)
+        self._guard = Guard(
+            MemoryStore() if store is None else store,
+            timeout=store_timeout,
+            on_error=on_store_error,
+            report=self._report,
+            tell=lambda event: self._tell(lambda observer: observer.on_store_error(event)),
+        )
 
     async def hit(
         self, key: str, *rates: RateLike, cost: int = 1, scope: str = "", force: bool = False
@@ -142,19 +152,16 @@ class Limiter:
         _check_text(key=key, scope=scope)
         distinct = tuple(dict.fromkeys(as_rate(rate) for rate in rates))
         if not self.enabled:
-            return _open(distinct[0])
+            return open_decision(distinct[0])
 
         buckets = [
             Bucket(self._bucket_key(scope, key, rate), self._algorithm, rate) for rate in distinct
         ]
         now = None if self._clock is None else self._clock.now()
-        try:
-            decisions = await self._store.apply(buckets, cost=cost, force=force, now=now)
-        except Exception as error:  # noqa: BLE001 - any store failure follows the configured policy
-            return self._store_failed(error, distinct[0])
-
-        self._report.store_worked()
-        decision = _combine(decisions)
+        counted = await self._guard.apply(buckets, cost=cost, force=force, now=now)
+        if isinstance(counted, Decision):  # the store failed, and this is the policy's answer
+            return counted
+        decision = _combine(counted)
         event = DecisionEvent(key, scope, cost, decision)
         self._tell(lambda observer: observer.on_decision(event))
         return decision
@@ -249,17 +256,6 @@ class Limiter:
         caller = f"{{{_part(scope)}:{_part(key)}}}"
         return f"{self._prefix}:{caller}:{rate}:{self._algorithm.name}"
 
-    def _store_failed(self, error: Exception, rate: Rate) -> Decision:
-        event = StoreErrorEvent(error, self._on_store_error)
-        self._tell(lambda observer: observer.on_store_error(event))
-        if self._on_store_error == "raise":
-            raise error
-        if self._on_store_error == "deny":
-            self._report.store_failed(error, doing="denied")
-            return Decision(allowed=False, rate=rate, remaining=0, reset_after=1.0, retry_after=1.0)
-        self._report.store_failed(error, doing="allowed")
-        return _open(rate)
-
 
 def _check_options(
     store: object, algorithm: object, on_store_error: str, observers: Sequence[Observer]
@@ -310,11 +306,6 @@ def _part(text: str) -> str:
     if len(encoded) > _LONGEST_PART:
         return "#" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
     return encoded
-
-
-def _open(rate: Rate) -> Decision:
-    """The decision that lets a request through without having counted it."""
-    return Decision(allowed=True, rate=rate, remaining=rate.limit, reset_after=0.0, retry_after=0.0)
 
 
 def _combine(decisions: Sequence[Decision]) -> Decision:
