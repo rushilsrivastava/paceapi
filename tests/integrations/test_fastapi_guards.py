@@ -10,8 +10,9 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
+from starlette.types import ASGIApp, Receive, Scope, Send
 
-from paceapi import FixedWindow, Limiter, MissingKeyError, client_ip, header
+from paceapi import ClientIP, FixedWindow, Limiter, MissingKeyError, RequestHeader, client_ip
 from paceapi.ratelimit.limiter import RateLimitDependency
 from paceapi.testing import FrozenClock
 
@@ -46,9 +47,9 @@ def test_a_cost_of_the_wrong_kind_fails_when_the_limit_is_defined(cost: object) 
         Limiter().limit("5/minute", cost=cast("int", cost))
 
 
-def test_a_name_of_the_wrong_kind_fails_when_the_limit_is_defined() -> None:
-    with pytest.raises(TypeError, match="name"):
-        Limiter().limit("5/minute", name=cast("str", 5))
+def test_a_scope_of_the_wrong_kind_fails_when_the_limit_is_defined() -> None:
+    with pytest.raises(TypeError, match="scope must be text"):
+        Limiter().limit("5/minute", scope=cast("str", 5))
 
 
 def test_a_key_that_cannot_be_called_fails_when_the_limit_is_defined() -> None:
@@ -100,7 +101,7 @@ def test_a_blank_key_is_treated_as_no_key_and_never_as_a_shared_bucket(blank: st
 
 def test_a_disabled_limiter_does_not_ask_who_is_calling() -> None:
     limiter = new_limiter()
-    app = app_with(limiter.limit("1/minute", key=header("X-API-Key")))
+    app = app_with(limiter.limit("1/minute", key=RequestHeader("X-API-Key")))
     with TestClient(app) as client, limiter.disabled():
         replies = [client.get("/items") for _ in range(3)]  # no header, so no key
     assert [reply.status_code for reply in replies] == [200, 200, 200]
@@ -117,7 +118,10 @@ def test_a_missing_address_is_explained_in_its_own_words() -> None:
     app.dependency_overrides[client_ip] = over_a_unix_socket
     with (
         TestClient(app) as client,
-        pytest.raises(MissingKeyError, match=r"no address.*Unix socket.*header\('X-Real-IP'\)"),
+        pytest.raises(
+            MissingKeyError,
+            match=r"no address.*Unix socket.*ClientIP\(trust_unix_socket=True\)",
+        ),
     ):
         client.get("/items")
 
@@ -161,3 +165,42 @@ def test_a_fastapi_missing_one_of_its_own_dependencies_says_which(
     monkeypatch.delitem(sys.modules, "paceapi.integrations.fastapi", raising=False)
     with pytest.raises(ModuleNotFoundError, match="pydantic"):
         Limiter().limit("1/minute")
+
+
+def test_a_header_key_can_be_overridden_by_one_that_is_equal_to_it() -> None:
+    # The app made its own RequestHeader; the test does not need to get hold of it.
+    app = app_with(new_limiter().limit("2/minute", key=RequestHeader("X-Tenant")))
+
+    async def acme() -> str:
+        return "tenant:acme"
+
+    app.dependency_overrides[RequestHeader("x-tenant")] = acme
+    with TestClient(app) as client:
+        replies = [client.get("/items") for _ in range(3)]  # no header sent
+    assert [reply.status_code for reply in replies] == [200, 200, 429]
+
+
+def over_a_unix_socket(app: ASGIApp) -> ASGIApp:
+    """Serve an app the way a server does over a socket file: with no address for the peer."""
+
+    async def served(scope: Scope, receive: Receive, send: Send) -> None:
+        await app({**scope, "client": None}, receive, send)
+
+    return served
+
+
+def test_a_proxy_on_a_unix_socket_can_be_trusted_to_say_who_is_calling() -> None:
+    policy = new_limiter().limit("1/minute", key=ClientIP(trust_unix_socket=True))
+    with TestClient(over_a_unix_socket(app_with(policy))) as client:
+        one, other = {"x-forwarded-for": "198.51.100.9"}, {"x-forwarded-for": "198.51.100.10"}
+        codes = [client.get("/items", headers=who).status_code for who in (one, one, other)]
+    assert codes == [200, 429, 200]
+
+
+def test_the_default_key_over_a_unix_socket_says_what_to_do() -> None:
+    app = over_a_unix_socket(app_with(new_limiter().limit("1/minute")))
+    with (
+        TestClient(app) as client,
+        pytest.raises(MissingKeyError, match=r"Unix socket.*ClientIP\(trust_unix_socket=True\)"),
+    ):
+        client.get("/items", headers={"x-forwarded-for": "198.51.100.9"})

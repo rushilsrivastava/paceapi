@@ -21,12 +21,12 @@ from paceapi import (
     MemoryStore,
     Rate,
     RateLimitExceeded,
+    RequestHeader,
     SlidingWindow,
     TokenBucket,
     client_ip,
     combine,
     first_of,
-    header,
 )
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit
@@ -161,6 +161,10 @@ def _as_key(key: Key) -> Key:
     return key
 
 
+def _as_connection_key(key: ConnectionKey) -> ConnectionKey:
+    return key
+
+
 async def _user_key() -> str | None:
     return "user:1"
 
@@ -182,11 +186,15 @@ async def test_keys_have_the_documented_types() -> None:
     connection = HTTPConnection({"type": "http", "headers": [], "client": ("203.0.113.7", 1)})
     assert_type(client_ip, ClientIP)
     assert_type(await client_ip(connection), str | None)
-    proxied = ClientIP(trusted_proxies=["10.0.0.0/8"], ipv6_prefix=56)
+    proxied = ClientIP(trusted_proxies=["10.0.0.0/8"], ipv6_prefix=56, trust_unix_socket=True)
     assert_type(await proxied(connection), str | None)
-    assert_type(header("X-API-Key"), ConnectionKey)
-    assert_type(await header("X-API-Key")(connection), str | None)
-    for key in (client_ip, header("X-API-Key"), _user_key):
+    tenant = RequestHeader("X-Tenant")
+    assert_type(tenant, RequestHeader)
+    assert_type(tenant.name, str)
+    assert_type(await tenant(connection), str | None)
+    assert _as_connection_key(tenant) is tenant
+    assert _as_connection_key(client_ip) is client_ip
+    for key in (client_ip, tenant, _user_key):
         assert _as_key(key) is key
     assert callable(_as_key(first_of(_user_key, client_ip)))
     assert callable(_as_key(combine(_user_key, client_ip)))
@@ -197,7 +205,7 @@ def test_limits_have_the_documented_types() -> None:
     assert_type(limiter.limit("1/minute"), RateLimitDependency)
     assert_type(limiter.limit("1/second", Rate(5, MINUTE), key=_user_key), RateLimitDependency)
     assert_type(limiter.limit(_plan_rate, key=client_ip, cost=_batch_size), RateLimitDependency)
-    assert_type(limiter.limit(_plan_rates, name="plan", cost=2), RateLimitDependency)
+    assert_type(limiter.limit(_plan_rates, scope="plan", cost=2), RateLimitDependency)
     assert_type(limiter.limit("1/minute", on_missing_key="skip"), RateLimitDependency)
     assert_type(limiter.headers, HeaderStyle | None)
     assert_type(Limiter(headers=None).headers, HeaderStyle | None)
@@ -230,7 +238,7 @@ def test_header_styles_have_the_documented_types() -> None:
 
 def test_the_fastapi_integration_has_the_documented_types() -> None:
     limiter = Limiter()
-    built = rate_limit(limiter, ["5/minute"], key=None, cost=1, name=None, on_missing_key="error")
+    built = rate_limit(limiter, ["5/minute"], key=None, cost=1, scope=None, on_missing_key="error")
     assert_type(built, RateLimitDependency)
     assert list(keys_signature([client_ip, _user_key]).parameters) == ["key0", "key1"]
 
@@ -253,3 +261,5 @@ if TYPE_CHECKING:
     Limiter().limit(5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit("1/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit("1/minute", on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter().limit("1/minute", name="shared")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    ClientIP(["10.0.0.0/8"])  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]

@@ -14,6 +14,7 @@ import hashlib
 import inspect
 import ipaddress
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import dataclass
 from typing import Final, final
 
 from starlette.requests import HTTPConnection
@@ -45,30 +46,48 @@ class ClientIP:
     The header is ignored unless the connection itself comes from a trusted
     proxy, because anyone can send it.
 
+    A proxy that reaches the app through a Unix socket has no address to
+    name. Say `trust_unix_socket=True` for that.
+
     Args:
         trusted_proxies: The addresses or CIDR ranges of your own proxies.
         ipv6_prefix: IPv6 callers are grouped by a prefix of this many bits,
             since one subscriber controls a whole /64. Use 128 for exact
             addresses.
+        trust_unix_socket: Treat a connection that has no address for the
+            other end, as one over a Unix socket has not, as coming from a
+            trusted proxy. Only a process on the same machine can open such
+            a connection.
 
     Raises:
         ValueError: If a trusted proxy is not an address or range, or the
             prefix is not between 1 and 128.
     """
 
-    def __init__(self, *, trusted_proxies: Iterable[str] = (), ipv6_prefix: int = 64) -> None:
+    def __init__(
+        self,
+        *,
+        trusted_proxies: Iterable[str] = (),
+        ipv6_prefix: int = 64,
+        trust_unix_socket: bool = False,
+    ) -> None:
         if not 1 <= ipv6_prefix <= 128:  # noqa: PLR2004 - the number of bits in an IPv6 address
             msg = f"ipv6_prefix must be between 1 and 128, not {ipv6_prefix!r}."
             raise ValueError(msg)
         networks = [_network(entry) for entry in trusted_proxies]
         self._trusted = tuple(networks)
         self._ipv6_prefix = ipv6_prefix
+        self._trust_unix_socket = trust_unix_socket
 
     async def __call__(self, connection: HTTPConnection) -> str | None:
-        """Return `"ip:<address>"` for the caller, or `None` if there is no peer."""
+        """Return `"ip:<address>"` for the caller, or `None` if it cannot be told."""
         client = connection.client
         if client is None:
-            return None
+            # No address for the other end: in practice, a Unix socket. It can
+            # only be believed about who the caller is if it was said to be
+            # a proxy.
+            forwarded = self._forwarded(connection) if self._trust_unix_socket else None
+            return None if forwarded is None else f"ip:{self._label(forwarded)}"
         peer = _address(client.host)
         if peer is None:  # a name, as a test client or a Unix socket may give
             return f"ip:{client.host}"
@@ -101,32 +120,45 @@ client_ip: Final = ClientIP()
 """The caller's address as seen by the server, trusting no proxy."""
 
 
-def header(name: str) -> ConnectionKey:
+@final
+@dataclass(frozen=True, slots=True)
+class RequestHeader:
     """Name the caller by the value of a request header.
 
     Use this only for a header whose value the caller cannot choose, such as
-    one your own proxy sets. If any value is accepted, each new one is a new
+    one your own gateway sets. If any value is accepted, each new one is a new
     caller with a fresh allowance. For credentials, key on what your
     authentication found instead.
 
     The key holds a digest of the value exactly as it was sent, never the
-    value itself, so it does not end up in the store or in logs.
+    value itself, so it does not end up in the store or in logs. It gives
+    `"<name>:<digest>"`, or `None` when the header is missing or blank.
 
-    Args:
-        name: The header's name, in any case.
+    Two of these for the same header are equal, so a test can override one
+    without holding the object the app made.
 
-    Returns:
-        A key that gives `"<name>:<digest>"`, or `None` when the header is
-        missing or blank.
+    Attributes:
+        name: The header's name, in lower case.
 
     Raises:
         ValueError: If `name` is empty.
     """
-    cleaned = name.strip().lower()
-    if not cleaned:
-        msg = "header() needs the name of a header, such as 'X-Real-IP'."
-        raise ValueError(msg)
-    return _Header(cleaned)
+
+    name: str
+
+    def __post_init__(self) -> None:
+        cleaned = self.name.strip().lower()
+        if not cleaned:
+            msg = "RequestHeader needs the name of a header, such as 'X-Tenant'."
+            raise ValueError(msg)
+        object.__setattr__(self, "name", cleaned)
+
+    async def __call__(self, connection: HTTPConnection) -> str | None:
+        """Return `"<name>:<digest>"`, or `None` if the header is missing or blank."""
+        value = connection.headers.get(self.name, "").strip()
+        if not value:
+            return None
+        return f"{self.name}:{hashlib.sha256(value.encode()).hexdigest()[:32]}"
 
 
 def first_of(*keys: Key) -> Key:
@@ -205,18 +237,6 @@ class _Composed:
 
     async def __call__(self, **found: str | None) -> str | None:
         return self._choose([found[f"key{index}"] for index in range(len(self._keys))])
-
-
-@final
-class _Header:
-    def __init__(self, name: str) -> None:
-        self._name = name
-
-    async def __call__(self, connection: HTTPConnection) -> str | None:
-        value = connection.headers.get(self._name, "").strip()
-        if not value:
-            return None
-        return f"{self._name}:{hashlib.sha256(value.encode()).hexdigest()[:32]}"
 
 
 def _network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:

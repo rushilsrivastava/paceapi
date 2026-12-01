@@ -27,7 +27,7 @@ route, on an `APIRouter`, on `include_router()` or on `FastAPI()` itself.
 --8<-- "examples/several_limits.py:router"
 ```
 
-## Each route counts on its own, unless you name the limit
+## Each route counts on its own, unless you give the limit a scope
 
 A limit keeps a separate count for each route it is attached to. The route is
 identified by its method and its path as you declared it, with the prefix of
@@ -36,8 +36,8 @@ while `GET /items` and `POST /items` do not, and neither do `/users/` and
 `/orders/` when two routers both declare `/`.
 
 This means `"10/minute"` on a router gives every route ten a minute each. Give
-the limit a `name` when the routes should draw on one allowance, as the router
-above does. A name also lets you pick the routes yourself:
+the limit a `scope` when the routes should draw on one allowance, as the router
+above does. A scope also lets you pick the routes yourself:
 
 ```python
 --8<-- "examples/tenant_quota.py:quota"
@@ -54,7 +54,7 @@ away has still been counted by the earlier one. Put rates that must stand or
 fall together in one `limit()`.
 
 Two limits with the same rate that meet on one route are the same count, and
-the request is added to it twice. Give one of them a `name`, or drop one.
+the request is added to it twice. Give one of them a `scope`, or drop one.
 
 The response headers describe the limit the caller is closest to using up.
 

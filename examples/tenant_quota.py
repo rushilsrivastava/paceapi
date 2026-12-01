@@ -18,9 +18,9 @@ def create_app(limiter: Limiter) -> FastAPI:
     app = FastAPI()
 
     # --8<-- [start:quota]
-    # Without a name, each route would keep its own count. The name makes
+    # Without a scope, each route would keep its own count. The scope makes
     # every route this is attached to draw on one allowance per tenant.
-    quota = limiter.limit("4/minute", key=tenant_key, name="tenant-quota")
+    quota = limiter.limit("4/minute", key=tenant_key, scope="tenant-quota")
 
     @app.get("/invoices", dependencies=[Depends(quota)])
     async def invoices() -> dict[str, list[str]]:

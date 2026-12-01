@@ -164,7 +164,7 @@ class Limiter:
         *rates: RateLike | RateSource,
         key: Key | None = None,
         cost: int | CostSource = 1,
-        name: str | None = None,
+        scope: str | None = None,
         on_missing_key: MissingKeyPolicy = "error",
     ) -> RateLimitDependency:
         """Make a rate limit to attach to FastAPI routes with `Depends`.
@@ -189,8 +189,9 @@ class Limiter:
                 Defaults to [`client_ip`][paceapi.keys.client_ip].
             cost: How much each request counts for, or a dependency that
                 returns it.
-            name: By default each route keeps its own bucket. Give a name to
-                share one bucket across every route the limit is attached to.
+            scope: By default each route is a scope of its own and keeps
+                its own bucket. Give a scope to share one bucket across every
+                route the limit is attached to.
             on_missing_key: What to do when the key returns `None` or
                 an empty string.
                 `"error"` fails the request with
@@ -208,14 +209,16 @@ class Limiter:
                 kind, a rate dependency is mixed with other rates, or a
                 dependency takes a parameter that has no type.
             ValueError: If the cost is negative or could never fit the
-                rates, the name is empty, or `on_missing_key` is not a
+                rates, the scope is empty, or `on_missing_key` is not a
                 known policy.
             InvalidRateError: If a rate given as text cannot be read.
             ImportError: If FastAPI is not installed.
         """
         from paceapi.integrations.fastapi import rate_limit  # noqa: PLC0415 - only this needs FastAPI
 
-        return rate_limit(self, rates, key=key, cost=cost, name=name, on_missing_key=on_missing_key)
+        return rate_limit(
+            self, rates, key=key, cost=cost, scope=scope, on_missing_key=on_missing_key
+        )
 
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:

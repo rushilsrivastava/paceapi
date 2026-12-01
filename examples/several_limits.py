@@ -9,9 +9,9 @@ def create_app(limiter: Limiter) -> FastAPI:
     app = FastAPI()
 
     # --8<-- [start:router]
-    # A limit on a router covers every route on it. The name makes those routes
+    # A limit on a router covers every route on it. The scope makes those routes
     # draw on one allowance; without it each route would get an allowance of its own.
-    everything = limiter.limit("10/minute", name="api")
+    everything = limiter.limit("10/minute", scope="api")
     api = APIRouter(prefix="/api", dependencies=[Depends(everything)])
 
     @api.get("/status")

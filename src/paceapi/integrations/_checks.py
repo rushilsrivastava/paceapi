@@ -10,7 +10,7 @@ _MISSING_KEY_POLICIES: Final[frozenset[object]] = frozenset({"error", "skip"})
 
 
 def check_limit(
-    rates: Sequence[object], *, key: object, cost: object, name: object, on_missing_key: object
+    rates: Sequence[object], *, key: object, cost: object, scope: object, on_missing_key: object
 ) -> None:
     """Refuse the arguments of a limit that could only fail on a request.
 
@@ -21,7 +21,7 @@ def check_limit(
         rates: What was passed as the rates.
         key: What was passed as the key.
         cost: What was passed as the cost.
-        name: What was passed as the name.
+        scope: What was passed as the scope.
         on_missing_key: What was passed as the policy for a missing key.
 
     Raises:
@@ -50,7 +50,7 @@ def check_limit(
         msg = f"key must be a callable that names the caller, such as client_ip; got {key!r}."
         raise TypeError(msg)
     _check_cost(cost)
-    _check_name(name)
+    _check_scope(scope)
     if on_missing_key not in _MISSING_KEY_POLICIES:
         msg = f"on_missing_key must be 'error' or 'skip', not {on_missing_key!r}."
         raise ValueError(msg)
@@ -74,14 +74,14 @@ def _check_cost(cost: object) -> None:
         raise ValueError(msg)
 
 
-def _check_name(name: object) -> None:
-    if name is None:
+def _check_scope(scope: object) -> None:
+    if scope is None:
         return
-    if not isinstance(name, str):
-        msg = f"name must be text that names the shared bucket; got {name!r}."
+    if not isinstance(scope, str):
+        msg = f"scope must be text that names what the routes share; got {scope!r}."
         raise TypeError(msg)
-    if not name.strip():
-        msg = "name must not be empty; leave it out to keep a bucket per route."
+    if not scope.strip():
+        msg = "scope must not be empty; leave it out to keep a bucket per route."
         raise ValueError(msg)
 
 
