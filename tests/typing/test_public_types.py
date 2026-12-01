@@ -39,7 +39,13 @@ from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_re
 from paceapi.integrations.starlette import PaceMiddleware, limited
 from paceapi.keys import ConnectionKey, Key, resolve, takes_connection
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
-from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle, XRateLimitHeaders
+from paceapi.ratelimit.headers import (
+    IETF_RATE_LIMIT,
+    X_RATE_LIMIT,
+    HeaderStyle,
+    IETFRateLimitHeaders,
+    XRateLimitHeaders,
+)
 from paceapi.ratelimit.limiter import MeterDependency, RateLimitDependency
 from paceapi.rates import as_rate
 from paceapi.stores.limiting import (
@@ -291,6 +297,9 @@ def test_header_styles_have_the_documented_types() -> None:
     )
     assert_type(X_RATE_LIMIT, XRateLimitHeaders)
     assert_type(X_RATE_LIMIT.headers(decision), Mapping[str, str])
+    assert_type(IETF_RATE_LIMIT, IETFRateLimitHeaders)
+    assert_type(IETF_RATE_LIMIT.headers(decision), Mapping[str, str])
+    assert_type(Limiter(headers=IETFRateLimitHeaders()).headers, HeaderStyle | None)
     style = _as_style(RemainingOnly())
     assert style.headers(decision) == {"RateLimit-Remaining": "4"}
     assert_type(Limiter(headers=style).headers, HeaderStyle | None)

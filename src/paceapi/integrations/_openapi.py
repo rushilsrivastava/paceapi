@@ -16,6 +16,8 @@ _KNOWN: Final[Mapping[str, str]] = {
     "X-RateLimit-Limit": "How many requests the rate allows in one period.",
     "X-RateLimit-Remaining": "How many requests are left right now.",
     "X-RateLimit-Reset": "Whole seconds until the full allowance is back.",
+    "RateLimit-Policy": "The rate that applies: its quota, and its window in seconds.",
+    "RateLimit": "How much of the quota is available, and for how many seconds.",
 }
 _OTHER: Final = "Where the caller stands against the rate limit."
 
