@@ -30,6 +30,7 @@ from paceapi import (
     first_of,
 )
 from paceapi.clock import Clock
+from paceapi.errors import StoreUnavailableError
 from paceapi.integrations.fastapi import keys_signature, rate_limit
 from paceapi.keys import ConnectionKey, Key
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
@@ -162,6 +163,12 @@ def test_a_limiter_takes_the_documented_options_for_a_store_in_trouble() -> None
     )
     assert_type(limiter, Limiter)
     assert_type(Limiter(store_timeout=None, store_cooldown=2).enabled, bool)
+
+
+def test_the_error_for_a_store_left_alone_is_one_of_paceapis() -> None:
+    error = StoreUnavailableError("left alone")
+    assert_type(error, StoreUnavailableError)
+    assert isinstance(error, paceapi.PaceError)
 
 
 def test_the_redis_store_has_the_documented_types() -> None:

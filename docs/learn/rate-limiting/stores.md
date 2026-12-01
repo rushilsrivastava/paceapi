@@ -46,7 +46,8 @@ Nothing else about your limits changes.
 - **A burst waits its turn.** redis-py's connection pool raises when it runs
   out of connections, and a limiter that treated that as a failure would let
   the burst through. The store never has more than half of the client's pool
-  in use at once, and the rest of a burst queues.
+  in use at once, and the rest of a burst queues for up to a tenth of a
+  second. A request that is still waiting then is answered as over the limit.
 - **Valkey works too.** The store is tested against Redis 7, Redis 8 and
   Valkey 8.
 
@@ -88,9 +89,9 @@ For limits that must hold, give Redis room to spare or an instance of its own.
 
 ### When Redis cannot be reached
 
-A slow or unreachable Redis costs your API one short wait and no more, and
-limits can carry on from memory in the meantime.
-[Failure modes](failure-modes.md) explains how.
+A slow or unreachable Redis does not hold up every request, and limits can
+carry on from memory in the meantime. [Failure modes](failure-modes.md)
+explains how.
 
 ### An algorithm of your own
 

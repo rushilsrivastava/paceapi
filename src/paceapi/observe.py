@@ -14,8 +14,8 @@ type StoreErrorPolicy = Literal["allow", "deny", "raise"]
 away, or raise the store's error."""
 
 type StoreErrorOutcome = Literal["allow", "deny", "raise", "fallback"]
-"""What a limiter did about a store's failure: one of the policies, or counted
-the request in its fallback store."""
+"""What happened to the request whose store failed: one of the policies, or it
+was counted in the fallback store instead."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,8 +41,8 @@ class StoreErrorEvent:
 
     Attributes:
         error: What the store raised.
-        outcome: What the limiter did about it. `"fallback"` means the
-            request was counted in the limiter's fallback store.
+        outcome: What happened to the request. `"fallback"` means it was
+            counted in the limiter's fallback store.
     """
 
     error: Exception

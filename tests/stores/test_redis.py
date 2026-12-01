@@ -1,6 +1,7 @@
 """The Redis store, against real servers."""
 
 import asyncio
+import types
 from typing import cast
 
 import pytest
@@ -217,16 +218,18 @@ async def test_a_key_that_never_stops_changing_is_treated_as_over_the_limit(
 async def test_callers_in_one_process_take_turns_at_a_key_instead_of_racing(
     redis_client: Redis, prefix: str
 ) -> None:
-    # Racing costs every loser another read and write. A hundred callers who queue
-    # cost two round trips each, with a little room for the scripts being loaded.
+    # Racing costs every loser another read and write. Callers who queue cost two round
+    # trips each, with a little room for the scripts being loaded. On a slow machine some
+    # may not get their turn in time; those are turned away without a round trip at all.
     counting = Counting(redis_client)
     store = Prefixed(RedisStore(counting.as_client()), prefix)
     bucket = Bucket("hot", Plain(FW), Rate(1_000, 3600.0))
     results = await asyncio.gather(
-        *(store.apply([bucket], cost=1, force=False, now=0.0) for _ in range(100))
+        *(store.apply([bucket], cost=1, force=False, now=0.0) for _ in range(50))
     )
-    assert sum(decisions[0].allowed for decisions in results) == 100
-    assert counting.round_trips <= 2 * 100 + 4
+    served = sum(decisions[0].allowed for decisions in results)
+    assert served >= 10
+    assert counting.round_trips <= 2 * served + 4
 
 
 async def test_a_value_the_client_cannot_read_back_exactly_does_not_trap_the_store(
@@ -365,3 +368,44 @@ async def test_a_client_that_decodes_replies_works_the_same(
         await decoding.aclose()
     assert [decision.allowed for decision in taken] == [True, True, False]
     assert [decision.remaining for decision in taken] == [1, 0, 0]
+
+
+class Slow:
+    """A client whose server takes its time, with room for one call at a time."""
+
+    def __init__(self, client: Redis, delay: float) -> None:
+        self._client = client
+        self._delay = delay
+        self.connection_pool = types.SimpleNamespace(max_connections=2)
+
+    async def evalsha(self, sha: str, numkeys: int, *keys_and_args: str | bytes) -> object:
+        await asyncio.sleep(self._delay)
+        return cast("object", await self._client.evalsha(sha, numkeys, *keys_and_args))
+
+    async def eval(self, script: str, numkeys: int, *keys_and_args: str | bytes) -> object:
+        return cast("object", await self._client.eval(script, numkeys, *keys_and_args))
+
+
+@pytest.mark.parametrize("algorithm", [FW, Plain(FW)], ids=["in Redis", "in Python"])
+async def test_a_call_that_cannot_get_its_turn_in_time_is_answered_as_over_the_limit(
+    algorithm: Algorithm, redis_client: Redis, prefix: str
+) -> None:
+    # Each call takes 60 ms and one runs at a time, so most of twelve cannot start within
+    # the tenth of a second a call will wait. They are turned away. They are not errors,
+    # which a limiter would let through, and they are not left waiting.
+    store = Prefixed(RedisStore(cast("Redis", Slow(redis_client, 0.06))), prefix)
+    bucket = Bucket("hot", algorithm, Rate(1_000, 3600.0))
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    results = await asyncio.gather(
+        *(store.apply([bucket], cost=1, force=False, now=0.0) for _ in range(12))
+    )
+    took = loop.time() - started
+    allowed = sum(decisions[0].allowed for decisions in results)
+    turned_away = [decisions[0] for decisions in results if not decisions[0].allowed]
+    assert 1 <= allowed <= 3
+    assert len(turned_away) == 12 - allowed
+    assert all(decision.retry_after > 0 for decision in turned_away)
+    assert took < 1
+    (peek,) = await store.apply([bucket], cost=0, force=False, now=0.0)
+    assert peek.remaining == 1_000 - allowed  # only the ones that got a turn were counted

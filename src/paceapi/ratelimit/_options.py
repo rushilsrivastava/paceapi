@@ -1,12 +1,17 @@
-"""Checks on a limiter's options, made when it is created."""
+"""Checks on what a limiter is given: its options when it is made, and each call's arguments."""
 
 import inspect
+import math
 from collections.abc import Sequence
 from typing import Final
 
 from paceapi.observe import Observer
 
 _POLICIES: Final[frozenset[str]] = frozenset({"allow", "deny", "raise"})
+
+_LARGEST_COST: Final = 2**53
+"""Costs above this are counted as this. It is where whole numbers stop being
+exact in the arithmetic of the algorithms, and far beyond any real rate."""
 
 
 def check_options(
@@ -37,3 +42,47 @@ def check_options(
                     "synchronously and would never run. Make it a plain method."
                 )
                 raise TypeError(msg)
+
+
+def seconds(name: str, value: object) -> float | None:
+    """Check a length of time given as an option: a positive number, or `None` for none.
+
+    The value is typed loosely on purpose: this guards callers the type
+    checker never saw.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        msg = f"{name} must be a number of seconds or None, not {value!r}."
+        raise TypeError(msg)
+    if not (value > 0 and math.isfinite(value)):
+        msg = f"{name} must be more than zero and finite, or None to turn it off; got {value!r}."
+        raise ValueError(msg)
+    return float(value)
+
+
+def whole_cost(cost: object) -> int:
+    """Check a cost, and bring one that no rate could allow down to a size that counts.
+
+    This happens before any store is asked. A cost often comes from the
+    request, and a store that chokes on it would look like a store that is
+    down, which lets requests through.
+    """
+    if not isinstance(cost, int):
+        msg = f"cost must be a whole number, not {cost!r}."
+        raise TypeError(msg)
+    if cost < 0:
+        msg = f"cost must not be negative; got {cost!r}."
+        raise ValueError(msg)
+    return min(cost, _LARGEST_COST)
+
+
+def check_text(**parts: object) -> None:
+    """Make sure the key and scope are strings, and say so plainly if not."""
+    for name, value in parts.items():
+        if not isinstance(value, str):
+            msg = (
+                f"{name} must be a string, not {type(value).__name__}; "
+                "convert it first, for example with str()."
+            )
+            raise TypeError(msg)

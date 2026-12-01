@@ -8,10 +8,11 @@ from types import ModuleType
 import httpx
 import pytest
 from fastapi import FastAPI
-from redis.asyncio import Redis, RedisCluster
+from redis.asyncio import Redis, RedisCluster, from_url
 
 from paceapi import Limiter
 from paceapi.stores.redis import RedisStore
+from tests.stores.servers import SERVERS, address
 
 pytestmark = pytest.mark.anyio
 
@@ -72,7 +73,11 @@ async def test_the_fallback_example_keeps_limiting_when_redis_is_not_there() -> 
 
 async def test_the_fallback_example_does_not_wait_long_for_a_redis_that_hangs() -> None:
     # A server that takes the connection and then says nothing, as an overloaded one does.
+    connections = 0
+
     async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal connections
+        connections += 1
         await reader.read()
         writer.close()
 
@@ -83,12 +88,27 @@ async def test_the_fallback_example_does_not_wait_long_for_a_redis_that_hangs() 
         app = redis_fallback.create_app(redis_fallback.limiter_for(f"redis://127.0.0.1:{port}"))
         async with served(app) as client:
             started = loop.time()
-            first = await client.get("/search")
-            waited = loop.time() - started
-            started = loop.time()
-            codes = [(await client.get("/search")).status_code for _ in range(5)]
-            rest = loop.time() - started
-    assert first.status_code == 200
-    assert 0.2 < waited < 1.5  # the quarter of a second the example allows, and some slack
-    assert codes == [200, 200, 200, 200, 429]
-    assert rest < 0.2  # the store is being left alone, so nobody else waits at all
+            codes = [(await client.get("/search")).status_code for _ in range(6)]
+            took = loop.time() - started
+    assert codes == [200, 200, 200, 200, 200, 429]  # the fallback counted all six
+    # The first request waited for Redis and so did the second, which was finding out
+    # whether it was really down. The other four never went near it.
+    assert connections == 2
+    assert 0.4 < took < 5
+
+
+async def test_a_burst_is_held_to_the_limit_and_opens_nothing(
+    redis_client: Redis, request: pytest.FixtureRequest, prefix: str
+) -> None:
+    # More requests at once than the store can count before the limiter's own timeout.
+    # None may be let through for having waited, and nothing may be held against the store.
+    server = request.node.callspec.params["redis_client"]
+    small = from_url(address(server, SERVERS[server]), max_connections=4)
+    try:
+        limiter = Limiter(RedisStore(small), prefix=prefix, store_timeout=0.25)
+        burst = await asyncio.gather(*(limiter.hit("flood", "10/hour") for _ in range(3000)))
+        after = [await limiter.hit("bystander", "2/hour") for _ in range(4)]
+    finally:
+        await small.aclose()
+    assert sum(decision.allowed for decision in burst) == 10
+    assert [decision.allowed for decision in after] == [True, True, False, False]

@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from typing import Final, cast, final
 
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
+from paceapi.rates import Rate
 from paceapi.stores import _redis_scripts as scripts
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, State, evaluate
 
@@ -59,6 +60,14 @@ _MOST_AT_ONCE: Final = 64
 _ATTEMPTS: Final = 32
 """How often a write that keeps losing races is tried before the call gives up."""
 
+_LONGEST_WAIT: Final = 0.1
+"""How long a call waits for its turn, in seconds, before it is turned away."""
+
+
+class _Busy(Exception):  # noqa: N818 - a signal inside this module, never raised to a caller
+    """A call could not get its turn in time."""
+
+
 _OWN_CLOCK_GRACE: Final = 60_000
 """Extra milliseconds a key is kept when the caller brings its own clock.
 
@@ -104,8 +113,10 @@ class RedisStore:
     processes is in the end answered as over the limit, never let through.
 
     The store has at most half of the client's connection pool in use at
-    once, and no more than 64 calls. A burst waits its turn, where the pool
-    on its own would raise once it ran out.
+    once, and no more than 64 calls, where the pool on its own would raise
+    once it ran out. A call waits up to a tenth of a second for its turn.
+    After that it is answered as over the limit, because a burst too large
+    to count is not something to let through.
 
     Args:
         client: A redis-py asyncio client, standalone or cluster, that your
@@ -135,20 +146,27 @@ class RedisStore:
         keys = [bucket.key for bucket in buckets]
         grace = 0 if now is None else _OWN_CLOCK_GRACE
         twins = [_TWINS.get(type(bucket.algorithm)) for bucket in buckets]
-        if None not in twins:
-            at = "" if now is None else f"{now:.17g}"
-            args = [f"{cost:d}", "1" if force else "0", at, str(grace)]
-            return await self._run_in_redis(buckets, keys, twins, args)
-        # Callers in this process take turns at a key. Racing each other
-        # would cost every loser another read and write for nothing.
-        turn = self._turns.get(keys[0])
-        if turn is None:
-            turn = self._turns[keys[0]] = asyncio.Lock()
-        async with turn:
-            return await self._run_here(buckets, keys, cost=cost, force=force, now=now, grace=grace)
+        try:
+            if None not in twins:
+                at = "" if now is None else f"{now:.17g}"
+                args = [f"{cost:d}", "1" if force else "0", at, str(grace)]
+                return await self._run_in_redis(buckets, keys, twins, args)
+            # Callers in this process take turns at a key. Racing each other
+            # would cost every loser another read and write for nothing.
+            turn = self._turns.get(keys[0])
+            if turn is None:
+                turn = self._turns[keys[0]] = asyncio.Lock()
+            async with _Turn(turn):
+                return await self._run_here(
+                    buckets, keys, cost=cost, force=force, now=now, grace=grace
+                )
+        except _Busy:
+            # Nothing was counted, so the cost cannot be said to fit, and
+            # letting it through would make a flood a way around a limit.
+            return [_too_busy(bucket.rate) for bucket in buckets]
 
     async def _run(self, script: _Script, keys: Sequence[str], args: Sequence[str]) -> object:
-        async with self._room:
+        async with _Turn(self._room):
             return await script.run(self._client, keys, args)
 
     async def _run_in_redis(
@@ -183,7 +201,6 @@ class RedisStore:
         grace: int,
     ) -> list[Decision]:
         """Read, decide in this process, and write only if nothing changed in between."""
-        decisions: list[Decision] = []
         for attempt in range(_ATTEMPTS):
             seconds, micros, stored, digests = cast(
                 "tuple[object, object, list[object], list[object]]",
@@ -202,21 +219,30 @@ class RedisStore:
             # Another process changed a key first. Wait a moment, a little
             # longer each time and never the same as the others, then look again.
             await asyncio.sleep(random.uniform(0, 0.001 * (attempt + 1)))  # noqa: S311 - jitter
-        # The keys never stood still. Nothing was counted, so the cost cannot
-        # be said to fit, and letting it through would make contention a way
-        # around a limit.
-        return [_too_busy(decision) for decision in decisions]
+        raise _Busy  # the keys never stood still
 
 
-def _too_busy(decision: Decision) -> Decision:
-    """The decision for a cost that could not be counted because its key kept changing."""
-    return Decision(
-        allowed=False,
-        rate=decision.rate,
-        remaining=0,
-        reset_after=decision.reset_after,
-        retry_after=max(1.0, decision.retry_after),
-    )
+@final
+class _Turn:
+    """Waits for a lock or a place among the calls in flight, but not for long."""
+
+    def __init__(self, gate: asyncio.Lock | asyncio.Semaphore) -> None:
+        self._gate = gate
+
+    async def __aenter__(self) -> None:
+        try:
+            async with asyncio.timeout(_LONGEST_WAIT):
+                await self._gate.acquire()
+        except TimeoutError:
+            raise _Busy from None
+
+    async def __aexit__(self, *_: object) -> None:
+        self._gate.release()
+
+
+def _too_busy(rate: Rate) -> Decision:
+    """The decision for a cost that could not be counted because the store was too busy."""
+    return Decision(allowed=False, rate=rate, remaining=0, reset_after=1.0, retry_after=1.0)
 
 
 def _most_at_once(client: object) -> int:

@@ -108,6 +108,9 @@ class LimiterStore(Protocol):
       A `reset_after` of zero stores nothing and removes whatever was stored
       under that key.
     - `now=None` means the store's own clock.
+    - `apply` may be cancelled at any `await`, as a limiter does when a call
+      takes longer than its timeout. A cancelled call must leave the store
+      usable, and may or may not have been counted.
     - A negative `cost` raises `ValueError`. Nothing hands quota back.
 
     Callers pass each bucket key at most once per call.

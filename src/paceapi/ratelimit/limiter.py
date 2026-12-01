@@ -10,7 +10,7 @@ from paceapi.clock import Clock
 from paceapi.keys import Key
 from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
 from paceapi.ratelimit._guard import Guard, open_decision
-from paceapi.ratelimit._options import check_options
+from paceapi.ratelimit._options import check_options, check_text, whole_cost
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit.algorithms import SlidingWindow
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
@@ -69,10 +69,10 @@ class Limiter:
         store_timeout: The longest one call to the store may take, in
             seconds. A call that takes longer is given up on and counts as
             a failure. `None` waits for as long as the store takes.
-        store_cooldown: How long a store that has just failed is left
-            alone, in seconds. Requests in that time do not wait on a store
-            that is down, and then one request at a time finds out whether
-            it is back. `None` tries the store on every request.
+        store_cooldown: How long a store that has failed twice running is
+            left alone, in seconds. Requests in that time do not wait on a
+            store that is down, and then one request at a time finds out
+            whether it is back. `None` tries the store on every request.
         fallback: A second store to count in while the first is failing,
             such as a `MemoryStore()` behind a Redis store. Limits then hold
             for each process until the first store is back. If it fails
@@ -152,17 +152,16 @@ class Limiter:
             the longest wait, or else the one with the least remaining.
 
         Raises:
-            TypeError: If no rate is given, or the key or scope is not a string.
+            TypeError: If no rate is given, the key or scope is not a
+                string, or the cost is not a whole number.
             ValueError: If the cost is negative.
             InvalidRateError: If a rate given as text cannot be read.
         """
         if not rates:
             msg = "hit() needs at least one rate, such as '100/minute'."
             raise TypeError(msg)
-        if cost < 0:
-            msg = f"cost must not be negative; got {cost!r}."
-            raise ValueError(msg)
-        _check_text(key=key, scope=scope)
+        cost = whole_cost(cost)
+        check_text(key=key, scope=scope)
         distinct = tuple(dict.fromkeys(as_rate(rate) for rate in rates))
         if not self.enabled:
             return open_decision(distinct[0])
@@ -268,17 +267,6 @@ class Limiter:
         # they hold no braces of their own.
         caller = f"{{{_part(scope)}:{_part(key)}}}"
         return f"{self._prefix}:{caller}:{rate}:{self._algorithm.name}"
-
-
-def _check_text(**parts: object) -> None:
-    """Make sure the key and scope are strings, and say so plainly if not."""
-    for name, value in parts.items():
-        if not isinstance(value, str):
-            msg = (
-                f"{name} must be a string, not {type(value).__name__}; "
-                "convert it first, for example with str()."
-            )
-            raise TypeError(msg)
 
 
 def _part(text: str) -> str:
