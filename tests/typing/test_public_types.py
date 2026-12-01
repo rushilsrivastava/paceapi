@@ -4,8 +4,10 @@ Each `assert_type` fails type-checking if the API's types drift. The functions
 also run under pytest, so every example here is real, working code.
 """
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Literal, assert_type
 
+import pytest
 from starlette.requests import HTTPConnection
 
 import paceapi
@@ -27,9 +29,10 @@ from paceapi import (
     header,
 )
 from paceapi.clock import Clock
+from paceapi.integrations.fastapi import keys_signature, rate_limit
 from paceapi.keys import ConnectionKey, Key
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
-from paceapi.ratelimit.headers import HeaderStyle
+from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle, XRateLimitHeaders
 from paceapi.ratelimit.limiter import RateLimitDependency
 from paceapi.rates import as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, LimiterStore, State, evaluate
@@ -174,13 +177,15 @@ def _batch_size() -> int:
     return 3
 
 
-def test_keys_have_the_documented_types() -> None:
+@pytest.mark.anyio
+async def test_keys_have_the_documented_types() -> None:
     connection = HTTPConnection({"type": "http", "headers": [], "client": ("203.0.113.7", 1)})
     assert_type(client_ip, ClientIP)
-    assert_type(client_ip(connection), str | None)
-    assert_type(ClientIP(trusted_proxies=["10.0.0.0/8"], ipv6_prefix=56)(connection), str | None)
+    assert_type(await client_ip(connection), str | None)
+    proxied = ClientIP(trusted_proxies=["10.0.0.0/8"], ipv6_prefix=56)
+    assert_type(await proxied(connection), str | None)
     assert_type(header("X-API-Key"), ConnectionKey)
-    assert_type(header("X-API-Key")(connection), str | None)
+    assert_type(await header("X-API-Key")(connection), str | None)
     for key in (client_ip, header("X-API-Key"), _user_key):
         assert _as_key(key) is key
     assert callable(_as_key(first_of(_user_key, client_ip)))
@@ -199,6 +204,35 @@ def test_limits_have_the_documented_types() -> None:
     assert_type(limiter.enabled, bool)
     with limiter.disabled() as nothing:
         assert_type(nothing, None)
+
+
+class RemainingOnly:
+    """A header style as a third party might write one."""
+
+    def headers(self, decision: Decision) -> Mapping[str, str]:
+        return {"RateLimit-Remaining": str(decision.remaining)}
+
+
+def _as_style(style: HeaderStyle) -> HeaderStyle:
+    return style
+
+
+def test_header_styles_have_the_documented_types() -> None:
+    decision = Decision(
+        allowed=True, rate=Rate(5, MINUTE), remaining=4, reset_after=60.0, retry_after=0.0
+    )
+    assert_type(X_RATE_LIMIT, XRateLimitHeaders)
+    assert_type(X_RATE_LIMIT.headers(decision), Mapping[str, str])
+    style = _as_style(RemainingOnly())
+    assert style.headers(decision) == {"RateLimit-Remaining": "4"}
+    assert_type(Limiter(headers=style).headers, HeaderStyle | None)
+
+
+def test_the_fastapi_integration_has_the_documented_types() -> None:
+    limiter = Limiter()
+    built = rate_limit(limiter, ["5/minute"], key=None, cost=1, name=None, on_missing_key="error")
+    assert_type(built, RateLimitDependency)
+    assert list(keys_signature([client_ip, _user_key]).parameters) == ["key0", "key1"]
 
 
 def test_the_429_error_has_the_documented_types() -> None:

@@ -22,18 +22,18 @@ CUSTOMERS = {
 
 
 # --8<-- [start:sources]
-def customer(x_api_key: Annotated[str | None, Header()] = None) -> Customer:
+async def customer(x_api_key: Annotated[str | None, Header()] = None) -> Customer:
     found = CUSTOMERS.get(x_api_key or "")
     if found is None:
         raise HTTPException(401, "Unknown API key")
     return found
 
 
-def customer_key(who: Annotated[Customer, Depends(customer)]) -> str:
+async def customer_key(who: Annotated[Customer, Depends(customer)]) -> str:
     return f"customer:{who.id}"
 
 
-def plan_rate(who: Annotated[Customer, Depends(customer)]) -> Rate:
+async def plan_rate(who: Annotated[Customer, Depends(customer)]) -> Rate:
     return Rate(20, MINUTE) if who.plan == "pro" else Rate(2, MINUTE)
 
 

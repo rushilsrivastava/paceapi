@@ -4,6 +4,10 @@ A key is a callable that returns a string naming the caller, or `None` when
 it cannot tell who that is. What a limit does with `None` is the limit's
 decision: by default it fails the request loudly, so that a key which names
 nobody cannot switch a limit off unnoticed.
+
+The keys in this module are `async`. FastAPI runs a dependency written with a
+plain `def` on a worker thread, which is far more than reading an address
+needs, so write your own keys with `async def` too unless they block.
 """
 
 import hashlib
@@ -21,8 +25,11 @@ In a FastAPI route a key is resolved as a dependency, so it may be `async`
 and may declare dependencies of its own, such as the current user.
 """
 
-type ConnectionKey = Callable[[HTTPConnection], str | None]
-"""A key that needs nothing but the connection: its address or its headers."""
+type ConnectionKey = Callable[[HTTPConnection], Awaitable[str | None]]
+"""A key that needs nothing but the connection: its address or its headers.
+
+Await it to use it in a key of your own: `await client_ip(request)`.
+"""
 
 type _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -57,7 +64,7 @@ class ClientIP:
         self._trusted = tuple(networks)
         self._ipv6_prefix = ipv6_prefix
 
-    def __call__(self, connection: HTTPConnection) -> str | None:
+    async def __call__(self, connection: HTTPConnection) -> str | None:
         """Return `"ip:<address>"` for the caller, or `None` if there is no peer."""
         client = connection.client
         if client is None:
@@ -95,12 +102,15 @@ client_ip: Final = ClientIP()
 
 
 def header(name: str) -> ConnectionKey:
-    """Name the caller by the value of a request header, such as an API key.
+    """Name the caller by the value of a request header.
 
-    The key holds a digest of the value, never the value itself, so
-    credentials do not end up in the store or in logs. Use this only for
-    values a caller cannot invent freely; otherwise each new value gets a
-    fresh allowance.
+    Use this only for a header whose value the caller cannot choose, such as
+    one your own proxy sets. If any value is accepted, each new one is a new
+    caller with a fresh allowance. For credentials, key on what your
+    authentication found instead.
+
+    The key holds a digest of the value exactly as it was sent, never the
+    value itself, so it does not end up in the store or in logs.
 
     Args:
         name: The header's name, in any case.
@@ -114,7 +124,7 @@ def header(name: str) -> ConnectionKey:
     """
     cleaned = name.strip().lower()
     if not cleaned:
-        msg = "header() needs the name of a header, such as 'X-API-Key'."
+        msg = "header() needs the name of a header, such as 'X-Real-IP'."
         raise ValueError(msg)
     return _Header(cleaned)
 
@@ -151,7 +161,8 @@ def combine(*keys: Key) -> Key:
 
     Returns:
         A key that joins the values with `+`, or gives `None` if any of
-        them is `None`.
+        them is `None`. A `+` inside a value is written `%2B`, so two
+        different combinations never make the same key.
 
     Raises:
         TypeError: If fewer than two keys are given.
@@ -165,7 +176,10 @@ def _first(found: Sequence[str | None]) -> str | None:
 
 def _joined(found: Sequence[str | None]) -> str | None:
     values = [value for value in found if value is not None]
-    return "+".join(values) if len(values) == len(found) else None
+    if len(values) != len(found):
+        return None
+    # Escaping the separator keeps ("a+b", "c") and ("a", "b+c") apart.
+    return "+".join(value.replace("%", "%25").replace("+", "%2B") for value in values)
 
 
 @final
@@ -189,7 +203,7 @@ class _Composed:
 
         return keys_signature(self._keys)
 
-    def __call__(self, **found: str | None) -> str | None:
+    async def __call__(self, **found: str | None) -> str | None:
         return self._choose([found[f"key{index}"] for index in range(len(self._keys))])
 
 
@@ -198,7 +212,7 @@ class _Header:
     def __init__(self, name: str) -> None:
         self._name = name
 
-    def __call__(self, connection: HTTPConnection) -> str | None:
+    async def __call__(self, connection: HTTPConnection) -> str | None:
         value = connection.headers.get(self._name, "").strip()
         if not value:
             return None
@@ -212,7 +226,11 @@ def _network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
         msg = f"trusted_proxies must hold addresses or CIDR ranges; could not read {entry!r}."
         raise ValueError(msg) from None
     mapped = network.network_address.ipv4_mapped if network.version == 6 else None  # noqa: PLR2004
-    return network if mapped is None else ipaddress.ip_network(mapped)
+    if mapped is None:
+        return network
+    # Peers are compared as IPv4, so an IPv4-mapped range is kept as the IPv4
+    # range it stands for. The mapping takes up the first 96 bits.
+    return ipaddress.ip_network((mapped, network.prefixlen - 96), strict=False)
 
 
 def _address(text: str) -> _Address | None:

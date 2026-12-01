@@ -14,14 +14,16 @@ class User:
 
 
 # --8<-- [start:keys]
-def optional_user(authorization: Annotated[str | None, Header()] = None) -> User | None:
+async def optional_user(
+    authorization: Annotated[str | None, Header()] = None,
+) -> User | None:
     # A stand-in for your real authentication. It returns None for a caller who is
     # not signed in, where a route that requires sign-in would answer 401.
     token = (authorization or "").removeprefix("Bearer user-")
     return User(int(token)) if token.isdigit() else None
 
 
-def user_key(user: Annotated[User | None, Depends(optional_user)]) -> str | None:
+async def user_key(user: Annotated[User | None, Depends(optional_user)]) -> str | None:
     return None if user is None else f"user:{user.id}"
 
 
@@ -29,7 +31,7 @@ def user_key(user: Annotated[User | None, Depends(optional_user)]) -> str | None
 caller = first_of(user_key, client_ip)
 
 
-def caller_rate(user: Annotated[User | None, Depends(optional_user)]) -> str:
+async def caller_rate(user: Annotated[User | None, Depends(optional_user)]) -> str:
     return "2/minute" if user is None else "10/minute"
 
 

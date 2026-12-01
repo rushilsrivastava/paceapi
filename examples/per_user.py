@@ -15,7 +15,7 @@ class User:
 
 
 # --8<-- [start:auth]
-def current_user(authorization: Annotated[str | None, Header()] = None) -> User:
+async def current_user(authorization: Annotated[str | None, Header()] = None) -> User:
     # A stand-in for your real authentication: a token of the form "Bearer user-<id>".
     token = (authorization or "").removeprefix("Bearer user-")
     if not token.isdigit():
@@ -23,7 +23,7 @@ def current_user(authorization: Annotated[str | None, Header()] = None) -> User:
     return User(int(token))
 
 
-def user_key(user: Annotated[User, Depends(current_user)]) -> str:
+async def user_key(user: Annotated[User, Depends(current_user)]) -> str:
     return f"user:{user.id}"
 
 

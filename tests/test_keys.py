@@ -1,9 +1,12 @@
 """Keys: who a request is counted against."""
 
+from collections.abc import Awaitable, Callable
+from typing import cast
+
 import pytest
 from starlette.requests import HTTPConnection
 
-from paceapi.keys import ClientIP, client_ip, header
+from paceapi.keys import ClientIP, client_ip, combine, first_of, header
 
 
 def connection(peer: str | None, **headers: str) -> HTTPConnection:
@@ -50,18 +53,42 @@ PROXIED = ClientIP(trusted_proxies=["10.0.0.0/8"])
             "ip:198.51.100.9",
         ),
         (client_ip, "testclient", None, "ip:testclient"),  # a peer that is a name, not an address
+        # A whole range of proxies written in the IPv4-mapped form.
+        (
+            ClientIP(trusted_proxies=["::ffff:10.0.0.0/104"]),
+            "10.0.0.5",
+            "198.51.100.9",
+            "ip:198.51.100.9",
+        ),
+        (
+            ClientIP(trusted_proxies=["::ffff:10.0.0.0/104"]),
+            "11.0.0.5",
+            "198.51.100.9",
+            "ip:11.0.0.5",
+        ),
+        # Proxies that speak IPv6.
+        (
+            ClientIP(trusted_proxies=["fd00::/8"]),
+            "fd12:3456::1",
+            "2001:db8:1:2:3:4:5:6, fd12:3456::2",
+            "ip:2001:db8:1:2::/64",
+        ),
+        (ClientIP(trusted_proxies=["fd00::/8"]), "2001:db8::1", "6.6.6.6", "ip:2001:db8::/64"),
     ],
 )
-def test_client_ip(key: ClientIP, peer: str, forwarded: str | None, expected: str) -> None:
+@pytest.mark.anyio
+async def test_client_ip(key: ClientIP, peer: str, forwarded: str | None, expected: str) -> None:
     headers = {} if forwarded is None else {"x_forwarded_for": forwarded}
-    assert key(connection(peer, **headers)) == expected
+    assert await key(connection(peer, **headers)) == expected
 
 
-def test_client_ip_is_none_without_a_peer() -> None:
-    assert client_ip(connection(None)) is None
+@pytest.mark.anyio
+async def test_client_ip_is_none_without_a_peer() -> None:
+    assert await client_ip(connection(None)) is None
 
 
-def test_several_forwarding_headers_are_read_in_order() -> None:
+@pytest.mark.anyio
+async def test_several_forwarding_headers_are_read_in_order() -> None:
     scope = {
         "type": "http",
         "client": ("10.0.0.5", 1),
@@ -70,7 +97,7 @@ def test_several_forwarding_headers_are_read_in_order() -> None:
             (b"x-forwarded-for", b"198.51.100.9, 10.0.0.7"),
         ],
     }
-    assert PROXIED(HTTPConnection(scope)) == "ip:198.51.100.9"
+    assert await PROXIED(HTTPConnection(scope)) == "ip:198.51.100.9"
 
 
 def test_client_ip_rejects_a_proxy_it_cannot_read() -> None:
@@ -84,22 +111,52 @@ def test_client_ip_rejects_an_impossible_prefix(prefix: int) -> None:
         ClientIP(ipv6_prefix=prefix)
 
 
-def test_header_key_identifies_the_value_without_storing_it() -> None:
+@pytest.mark.anyio
+async def test_header_key_identifies_the_value_without_storing_it() -> None:
     key = header("X-API-Key")
-    first = key(connection("203.0.113.7", x_api_key="secret-one"))
+    first = await key(connection("203.0.113.7", x_api_key="secret-one"))
     assert first is not None
     assert first.startswith("x-api-key:")
     assert "secret-one" not in first
     assert len(first) == len("x-api-key:") + 32
-    assert key(connection("203.0.113.7", x_api_key="secret-one")) == first
-    assert key(connection("203.0.113.7", x_api_key="secret-two")) != first
+    assert await key(connection("203.0.113.7", x_api_key="secret-one")) == first
+    assert await key(connection("203.0.113.7", x_api_key="secret-two")) != first
 
 
+@pytest.mark.anyio
 @pytest.mark.parametrize("headers", [{}, {"x_api_key": "   "}])
-def test_header_key_is_none_when_the_header_is_missing_or_blank(headers: dict[str, str]) -> None:
-    assert header("x-api-key")(connection("203.0.113.7", **headers)) is None
+async def test_header_key_is_none_when_the_header_is_missing_or_blank(
+    headers: dict[str, str],
+) -> None:
+    assert await header("x-api-key")(connection("203.0.113.7", **headers)) is None
 
 
 def test_header_needs_a_name() -> None:
     with pytest.raises(ValueError, match="name of a header"):
         header(" ")
+
+
+async def someone() -> str | None:
+    raise NotImplementedError
+
+
+def composed(key: object) -> Callable[..., Awaitable[str | None]]:
+    """A composed key as FastAPI calls it: with what each of its keys resolved to."""
+    return cast("Callable[..., Awaitable[str | None]]", key)
+
+
+@pytest.mark.anyio
+async def test_combined_keys_cannot_be_mistaken_for_one_another() -> None:
+    # Joined naively, ("x+y", "z") and ("x", "y+z") would be the same bucket.
+    both = composed(combine(someone, someone))
+    assert await both(key0="user:1", key1="ip:203.0.113.7") == "user:1+ip:203.0.113.7"
+    assert await both(key0="x+y", key1="z") != await both(key0="x", key1="y+z")
+    assert await both(key0="x%2By", key1="z") != await both(key0="x+y", key1="z")
+    assert await both(key0="user:1", key1=None) is None
+
+
+@pytest.mark.anyio
+async def test_the_first_key_with_an_answer_is_used_as_it_is() -> None:
+    either = composed(first_of(someone, someone))
+    assert await either(key0=None, key1="a+b") == "a+b"
+    assert await either(key0=None, key1=None) is None

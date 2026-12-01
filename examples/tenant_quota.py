@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from paceapi import Limiter
 
 
-def tenant_key(x_tenant: Annotated[str | None, Header()] = None) -> str:
+async def tenant_key(x_tenant: Annotated[str | None, Header()] = None) -> str:
     # A stand-in for however you work out which tenant a request belongs to.
     if not x_tenant:
         raise HTTPException(400, "Which tenant?")
