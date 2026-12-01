@@ -1,7 +1,6 @@
 """The limiter: turns keys and rates into one decision."""
 
 import hashlib
-import inspect
 from collections.abc import Awaitable, Callable, Generator, Sequence
 from contextlib import contextmanager
 from typing import Final, Literal, final
@@ -11,6 +10,7 @@ from paceapi.clock import Clock
 from paceapi.keys import Key
 from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
 from paceapi.ratelimit._guard import Guard, open_decision
+from paceapi.ratelimit._options import check_options
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit.algorithms import SlidingWindow
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
@@ -32,8 +32,6 @@ type CostSource = Callable[..., int] | Callable[..., Awaitable[int]]
 
 type MissingKeyPolicy = Literal["error", "skip"]
 """What a limit does when its key returns `None`: fail loudly, or not apply."""
-
-_POLICIES: Final[frozenset[str]] = frozenset({"allow", "deny", "raise"})
 
 _LONGEST_PART: Final = 128
 """Key parts longer than this many characters are stored as a digest instead."""
@@ -63,7 +61,7 @@ class Limiter:
             keys apart from anything else in the same store.
         enabled: Whether to limit at all. When false every call is allowed
             and the store is never touched.
-        on_store_error: What to do when the store fails: `"allow"` the
+        on_store_error: What to do when no store can count: `"allow"` the
             request, `"deny"` it, or `"raise"` the store's error. With
             `"allow"` and `"deny"` the failure is logged on the `paceapi`
             logger, at most once a minute while it lasts, and once more when
@@ -72,10 +70,13 @@ class Limiter:
             seconds. A call that takes longer is given up on and counts as
             a failure. `None` waits for as long as the store takes.
         store_cooldown: How long a store that has just failed is left
-            alone, in seconds. Requests in that time follow
-            `on_store_error` without waiting on a store that is down, and
-            then one request at a time finds out whether it is back. `None`
-            tries the store on every request.
+            alone, in seconds. Requests in that time do not wait on a store
+            that is down, and then one request at a time finds out whether
+            it is back. `None` tries the store on every request.
+        fallback: A second store to count in while the first is failing,
+            such as a `MemoryStore()` behind a Redis store. Limits then hold
+            for each process until the first store is back. If it fails
+            too, `on_store_error` decides.
         observers: Told about every decision and every store failure. Their
             methods are called synchronously. An observer that raises is
             logged, at most once a minute, and otherwise ignored.
@@ -83,9 +84,11 @@ class Limiter:
             headers. `None` sends none, apart from `Retry-After` on a denial.
 
     Raises:
-        TypeError: If `store` or `algorithm` is a class instead of an
-            instance, or an observer's methods are async.
-        ValueError: If `on_store_error` is not one of the three policies.
+        TypeError: If `store`, `fallback` or `algorithm` is a class instead
+            of an instance, an observer's methods are async, or a timeout
+            is not a number.
+        ValueError: If `on_store_error` is not one of the three policies,
+            or a timeout is not more than zero.
 
     Attributes:
         enabled: Whether the limiter is limiting. It can be changed at any time.
@@ -105,8 +108,9 @@ class Limiter:
         headers: HeaderStyle | None = X_RATE_LIMIT,
         store_timeout: float | None = 1.0,
         store_cooldown: float | None = 1.0,
+        fallback: LimiterStore | None = None,
     ) -> None:
-        _check_options(store, algorithm, on_store_error, observers)
+        check_options(store, fallback, algorithm, on_store_error, observers)
         self.enabled: bool = enabled
         self.headers: Final[HeaderStyle | None] = headers
         self._report = Reporter()
@@ -116,6 +120,7 @@ class Limiter:
         self._observers = tuple(observers)
         self._guard = Guard(
             MemoryStore() if store is None else store,
+            fallback=fallback,
             timeout=store_timeout,
             cooldown=store_cooldown,
             clock=clock,
@@ -263,32 +268,6 @@ class Limiter:
         # they hold no braces of their own.
         caller = f"{{{_part(scope)}:{_part(key)}}}"
         return f"{self._prefix}:{caller}:{rate}:{self._algorithm.name}"
-
-
-def _check_options(
-    store: object, algorithm: object, on_store_error: str, observers: Sequence[Observer]
-) -> None:
-    """Refuse configuration that could only fail, or fail silently, at request time.
-
-    The arguments are typed loosely on purpose: this guards callers the type
-    checker never saw.
-    """
-    for name, value in (("store", store), ("algorithm", algorithm)):
-        if isinstance(value, type):
-            msg = f"{name} must be an instance, not a class; write {value.__name__}()."
-            raise TypeError(msg)
-    if on_store_error not in _POLICIES:
-        msg = f"on_store_error must be 'allow', 'deny' or 'raise', not {on_store_error!r}."
-        raise ValueError(msg)
-    for observer in observers:
-        for method in (observer.on_decision, observer.on_store_error):
-            if inspect.iscoroutinefunction(method):
-                owner = type(observer).__name__
-                msg = (
-                    f"{owner}.{method.__name__} is async, but observers are called "
-                    "synchronously and would never run. Make it a plain method."
-                )
-                raise TypeError(msg)
 
 
 def _check_text(**parts: object) -> None:

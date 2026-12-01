@@ -218,3 +218,90 @@ def test_a_failed_store_is_left_alone_for_one_second_unless_told_otherwise() -> 
     assert inspect.signature(Limiter).parameters["store_cooldown"].default == 1.0
     with pytest.raises(ValueError, match="store_cooldown"):
         Limiter(store_cooldown=0)
+
+
+def with_fallback(
+    fallback: object, **options: object
+) -> tuple[Limiter, Switchable, FrozenClock, Seen]:
+    """A limiter whose store has just gone down and which has somewhere else to count."""
+    store, clock, seen = Switchable(), FrozenClock(), Seen()
+    store.down = True
+    limiter = Limiter(
+        store,
+        clock=clock,
+        observers=[seen],
+        store_cooldown=5.0,
+        store_timeout=cast("float | None", options.get("store_timeout", 1.0)),
+        on_store_error=cast("StoreErrorPolicy", options.get("on_store_error", "allow")),
+        fallback=cast("MemoryStore", fallback),
+    )
+    return limiter, store, clock, seen
+
+
+async def test_a_fallback_store_keeps_limiting_while_the_first_is_down() -> None:
+    limiter, store, _, seen = with_fallback(MemoryStore())
+    taken = [await limiter.hit("user:1", "2/minute") for _ in range(3)]
+    assert [decision.allowed for decision in taken] == [True, True, False]
+    assert store.calls == 1  # the pause: the first store is not asked again yet
+    assert [(type(event.error), event.outcome) for event in seen.errors] == [
+        (RuntimeError, "fallback")
+    ]
+    assert len(seen.decisions) == 3  # counted for real, so observers hear of each
+
+
+async def test_the_first_store_takes_over_again_when_it_is_back() -> None:
+    fallback = MemoryStore()
+    limiter, store, clock, _ = with_fallback(fallback)
+    assert [(await limiter.hit("user:1", "2/minute")).allowed for _ in range(3)] == [
+        True,
+        True,
+        False,
+    ]
+    store.down = False
+    clock.advance(5)
+    again = [await limiter.hit("user:1", "2/minute") for _ in range(3)]
+    assert [decision.allowed for decision in again] == [True, True, False]  # its own fresh count
+    assert store.calls == 4
+    assert len(fallback) == 1  # what the fallback counted is left to expire by itself
+
+
+@pytest.mark.parametrize(("policy", "allowed"), [("allow", True), ("deny", False)])
+async def test_a_fallback_that_fails_too_leaves_it_to_the_policy(
+    policy: StoreErrorPolicy, *, allowed: bool
+) -> None:
+    second = Switchable()
+    second.down = True
+    limiter, store, _, seen = with_fallback(second, on_store_error=policy)
+    taken = [await limiter.hit("user:1", "2/minute") for _ in range(3)]
+    assert [decision.allowed for decision in taken] == [allowed] * 3
+    assert (store.calls, second.calls) == (1, 1)  # each is left alone after failing
+    assert [event.outcome for event in seen.errors] == ["fallback", policy]
+
+
+async def test_with_raise_the_fallbacks_error_is_raised_and_names_the_first() -> None:
+    second = Switchable()
+    second.down = True
+    limiter, _, _, _ = with_fallback(second, on_store_error="raise")
+    with pytest.raises(RuntimeError, match="store is down") as caught:
+        await limiter.hit("user:1", "2/minute")
+    assert isinstance(caught.value.__cause__, RuntimeError)
+    assert caught.value.__cause__ is not caught.value
+
+
+async def test_a_fallback_that_hangs_is_given_up_on_as_well() -> None:
+    limiter, _, _, seen = with_fallback(HungStore(), store_timeout=0.02)
+    decision = await asyncio.wait_for(limiter.hit("user:1", "2/minute"), timeout=5)
+    assert decision.allowed
+    assert [type(event.error) for event in seen.errors] == [RuntimeError, TimeoutError]
+
+
+async def test_a_fallback_is_not_touched_while_the_first_store_works() -> None:
+    fallback = MemoryStore()
+    limiter = Limiter(fallback=fallback)
+    assert (await limiter.hit("user:1", "2/minute")).allowed
+    assert len(fallback) == 0
+
+
+def test_a_fallback_must_be_a_store_and_not_a_class() -> None:
+    with pytest.raises(TypeError, match=r"fallback must be an instance.*MemoryStore\(\)"):
+        Limiter(fallback=cast("MemoryStore", MemoryStore))

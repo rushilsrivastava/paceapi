@@ -94,7 +94,7 @@ def test_events_have_the_documented_types() -> None:
     assert_type(happened.decision, Decision)
     failed = StoreErrorEvent(RuntimeError("down"), "allow")
     assert_type(failed.error, Exception)
-    assert_type(failed.outcome, Literal["allow", "deny", "raise"])
+    assert_type(failed.outcome, Literal["allow", "deny", "raise", "fallback"])
 
 
 def _name_of(algorithm: Algorithm) -> str:
@@ -150,6 +150,18 @@ class Counter:
 def test_third_party_parts_satisfy_the_protocols() -> None:
     assert _name_of(NamedAlgorithm("custom")) == "custom"
     assert isinstance(_as_observer(Counter()), Counter)
+
+
+def test_a_limiter_takes_the_documented_options_for_a_store_in_trouble() -> None:
+    limiter = Limiter(
+        MemoryStore(),
+        fallback=MemoryStore(),
+        store_timeout=0.25,
+        store_cooldown=None,
+        on_store_error="deny",
+    )
+    assert_type(limiter, Limiter)
+    assert_type(Limiter(store_timeout=None, store_cooldown=2).enabled, bool)
 
 
 def test_the_redis_store_has_the_documented_types() -> None:
@@ -275,6 +287,9 @@ if TYPE_CHECKING:
     RedisStore("redis://localhost:6379")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter(on_store_error="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter(headers="none")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter(fallback="memory")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter(store_timeout="1")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter(on_store_error="fallback")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit(5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit("1/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit("1/minute", on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
