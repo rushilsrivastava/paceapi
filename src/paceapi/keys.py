@@ -1,0 +1,155 @@
+"""Keys: who a request is counted against.
+
+A key is a callable that returns a string naming the caller, or `None` when
+it has nothing to say. A limit whose key returns `None` does not apply to
+that request.
+"""
+
+import hashlib
+import ipaddress
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Final, final
+
+from starlette.requests import HTTPConnection
+
+type Key = Callable[..., str | None] | Callable[..., Awaitable[str | None]]
+"""Something that names the caller of a request, or returns `None`.
+
+In a FastAPI route a key is resolved as a dependency, so it may be `async`
+and may declare dependencies of its own, such as the current user.
+"""
+
+type ConnectionKey = Callable[[HTTPConnection], str | None]
+"""A key that needs nothing but the connection: its address or its headers."""
+
+type _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+@final
+class ClientIP:
+    """Name the caller by network address.
+
+    By default this is the address of whoever connected. That is only the real
+    caller when nothing sits in between. Behind a load balancer or reverse
+    proxy, name the proxies in `trusted_proxies`; the caller is then read from
+    `X-Forwarded-For`, taking the last address that is not one of the proxies.
+    The header is ignored unless the connection itself comes from a trusted
+    proxy, because anyone can send it.
+
+    Args:
+        trusted_proxies: The addresses or CIDR ranges of your own proxies.
+        ipv6_prefix: IPv6 callers are grouped by a prefix of this many bits,
+            since one subscriber controls a whole /64. Use 128 for exact
+            addresses.
+
+    Raises:
+        ValueError: If a trusted proxy is not an address or range, or the
+            prefix is not between 1 and 128.
+    """
+
+    def __init__(self, *, trusted_proxies: Iterable[str] = (), ipv6_prefix: int = 64) -> None:
+        if not 1 <= ipv6_prefix <= 128:  # noqa: PLR2004 - the number of bits in an IPv6 address
+            msg = f"ipv6_prefix must be between 1 and 128, not {ipv6_prefix!r}."
+            raise ValueError(msg)
+        networks = [_network(entry) for entry in trusted_proxies]
+        self._trusted = tuple(networks)
+        self._ipv6_prefix = ipv6_prefix
+
+    def __call__(self, connection: HTTPConnection) -> str | None:
+        """Return `"ip:<address>"` for the caller, or `None` if there is no peer."""
+        client = connection.client
+        if client is None:
+            return None
+        peer = _address(client.host)
+        if peer is None:  # a name, as a test client or a Unix socket may give
+            return f"ip:{client.host}"
+        if self._is_trusted(peer):
+            peer = self._forwarded(connection) or peer
+        return f"ip:{self._label(peer)}"
+
+    def _forwarded(self, connection: HTTPConnection) -> _Address | None:
+        """The last forwarded address that is not one of the trusted proxies."""
+        values = connection.headers.getlist("x-forwarded-for")
+        entries = [entry for value in values for entry in value.split(",")]
+        for entry in reversed(entries):
+            address = _address(entry)
+            if address is None:
+                return None
+            if not self._is_trusted(address):
+                return address
+        return None
+
+    def _is_trusted(self, address: _Address) -> bool:
+        return any(address in network for network in self._trusted)
+
+    def _label(self, address: _Address) -> str:
+        if isinstance(address, ipaddress.IPv6Address) and self._ipv6_prefix < address.max_prefixlen:
+            return str(ipaddress.ip_network((address, self._ipv6_prefix), strict=False))
+        return str(address)
+
+
+client_ip: Final = ClientIP()
+"""The caller's address as seen by the server, trusting no proxy."""
+
+
+def header(name: str) -> ConnectionKey:
+    """Name the caller by the value of a request header, such as an API key.
+
+    The key holds a digest of the value, never the value itself, so
+    credentials do not end up in the store or in logs. Use this only for
+    values a caller cannot invent freely; otherwise each new value gets a
+    fresh allowance.
+
+    Args:
+        name: The header's name, in any case.
+
+    Returns:
+        A key that gives `"<name>:<digest>"`, or `None` when the header is
+        missing or blank.
+
+    Raises:
+        ValueError: If `name` is empty.
+    """
+    cleaned = name.strip().lower()
+    if not cleaned:
+        msg = "header() needs the name of a header, such as 'X-API-Key'."
+        raise ValueError(msg)
+    return _Header(cleaned)
+
+
+@final
+class _Header:
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def __call__(self, connection: HTTPConnection) -> str | None:
+        value = connection.headers.get(self._name, "").strip()
+        if not value:
+            return None
+        return f"{self._name}:{hashlib.sha256(value.encode()).hexdigest()[:32]}"
+
+
+def _network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
+    try:
+        network = ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        msg = f"trusted_proxies must hold addresses or CIDR ranges; could not read {entry!r}."
+        raise ValueError(msg) from None
+    mapped = network.network_address.ipv4_mapped if network.version == 6 else None  # noqa: PLR2004
+    return network if mapped is None else ipaddress.ip_network(mapped)
+
+
+def _address(text: str) -> _Address | None:
+    """Read an address, with or without a port or brackets. `None` if it is not one."""
+    candidate = text.strip()
+    if candidate.startswith("["):
+        candidate = candidate[1:].partition("]")[0]
+    elif candidate.count(":") == 1:
+        candidate = candidate.partition(":")[0]
+    try:
+        address = ipaddress.ip_address(candidate)
+    except ValueError:
+        return None
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
