@@ -1,30 +1,26 @@
-"""Starlette integration: a limit for the whole app, as ASGI middleware.
+"""Starlette integration: a limit for the whole app as middleware, or for one endpoint.
 
 This module needs nothing but Starlette, so it works in an app with no
 FastAPI in it, and in a FastAPI app as well.
 """
 
-from collections.abc import Sequence
+import functools
+import inspect
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import cast, final
 
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.requests import HTTPConnection
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from paceapi.errors import MissingKeyError
-from paceapi.integrations._checks import (
-    check_cost,
-    check_fits,
-    check_missing_key_policy,
-    check_scope,
-)
-from paceapi.integrations._decisions import is_tightest_so_far, nobody, tightest_decision
-from paceapi.keys import ClientIP, Key, client_ip, resolve, takes_connection
-from paceapi.ratelimit.exceeded import RateLimitExceeded
+from paceapi.integrations._checks import check_scope
+from paceapi.integrations._decisions import is_tightest_so_far, tightest_decision
+from paceapi.integrations._limit import ConnectionLimit
+from paceapi.keys import Key, client_ip
 from paceapi.ratelimit.limiter import Limiter, MissingKeyPolicy
-from paceapi.rates import Rate, RateLike, as_rate
-from paceapi.stores.limiting import Decision
+from paceapi.rates import Rate, RateLike
 
 
 @final
@@ -93,37 +89,24 @@ class PaceMiddleware:
         on_missing_key: MissingKeyPolicy = "error",
     ) -> None:
         self._app = app
-        self._limiter = _a_limiter(limiter)
-        self._rates = _rates(limit)
-        self._key = _connection_key(key)
-        if callable(cost):
-            msg = (
-                "cost must be a whole number here. A cost that depends on the request is "
-                "resolved by FastAPI, so use it with Limiter.limit() on a route."
-            )
-            raise TypeError(msg)
-        check_cost(cost)
-        check_missing_key_policy(on_missing_key)
-        if self._rates:
-            check_fits(cost, self._rates)
-        self._cost = cost
+        self._limit = ConnectionLimit(
+            limiter, _several(limit), key=key, cost=cost, on_missing_key=on_missing_key
+        )
         self._scope = _bucket_name(scope)
-        self._skip_missing_key = on_missing_key == "skip"
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Handle one ASGI connection."""
-        if scope["type"] != "http" or not self._limiter.enabled:
+        limiter = self._limit.limiter
+        if scope["type"] != "http" or not limiter.enabled:
             await self._app(scope, receive, send)
             return
         # Limits further in record their decisions on the request's state.
         # It has to exist before they run, to still be here afterwards.
         scope.setdefault("state", {})
         connection = HTTPConnection(scope)
-        style = self._limiter.headers
-        decision = await self._count(connection) if self._rates else None
+        decision = await self._limit.count(connection, self._scope)
         if decision is not None and not decision.allowed:
-            headers = {} if style is None else dict(style.headers(decision))
-            denied = RateLimitExceeded(decision, headers=headers)
+            denied = self._limit.denied(decision)
             # The app's own error handlers sit inside this middleware and
             # never see this, so the response is made here. It is the one
             # FastAPI makes for a limit on a route.
@@ -132,6 +115,7 @@ class PaceMiddleware:
             return
         if decision is not None:
             is_tightest_so_far(connection, decision)
+        style = limiter.headers
         if style is None:
             await self._app(scope, receive, send)
             return
@@ -151,27 +135,108 @@ class PaceMiddleware:
 
         await self._app(scope, receive, send_with_headers)
 
-    async def _count(self, connection: HTTPConnection) -> Decision | None:
-        """Count the request, or return `None` if the limit does not apply to it."""
-        identity = await resolve(self._key, connection)
-        # A blank key names nobody, just as `None` does.
-        if identity is None or not identity.strip():
-            if self._skip_missing_key:
-                return None
-            by_address = isinstance(self._key, ClientIP)
-            raise MissingKeyError(nobody(self._scope, by_address=by_address))
-        return await self._limiter.hit(identity, *self._rates, cost=self._cost, scope=self._scope)
+
+def limited[**P](
+    limiter: Limiter,
+    *rates: RateLike,
+    key: Key = client_ip,
+    cost: int = 1,
+    scope: str | None = None,
+    on_missing_key: MissingKeyPolicy = "error",
+) -> Callable[[Callable[P, Response | Awaitable[Response]]], Callable[P, Awaitable[Response]]]:
+    """Limit one Starlette endpoint.
+
+    ```python
+    @limited(limiter, "10/second")
+    async def search(request: Request) -> Response: ...
+    ```
+
+    It works on a function that takes the request, `async` or not, and on a
+    method of an `HTTPEndpoint` class. A request over the limit raises
+    [`RateLimitExceeded`][paceapi.ratelimit.exceeded.RateLimitExceeded], which
+    Starlette sends as a 429 and which your app can handle its own way. The
+    others carry the limiter's rate limit headers.
+
+    In a FastAPI app, use [`Limiter.limit`][paceapi.ratelimit.limiter.Limiter.limit]
+    instead.
+
+    Args:
+        limiter: The limiter that counts.
+        *rates: The rates to enforce, as [`Rate`][paceapi.rates.Rate] objects
+            or text such as `"100/minute"`. At least one.
+        key: Who each request is counted against. It is called with the
+            request and nothing else. Defaults to
+            [`client_ip`][paceapi.keys.client_ip].
+        cost: How much each request counts for.
+        scope: By default each endpoint keeps a bucket of its own, named
+            after the function. Give a scope to share one bucket between
+            endpoints.
+        on_missing_key: What to do when the key returns `None` or an empty
+            string: `"error"` fails the request with
+            [`MissingKeyError`][paceapi.errors.MissingKeyError], and `"skip"`
+            means the limit does not apply to it.
+
+    Returns:
+        A decorator. The endpoint it returns is always `async`; one that was
+        not is still run on a worker thread.
+
+    Raises:
+        TypeError: If no rate is given, an argument is of the wrong kind, or
+            the key needs more than the request.
+        ValueError: If the cost is negative or could never fit the rates,
+            the scope is empty, or `on_missing_key` is not a known policy.
+        InvalidRateError: If a rate given as text cannot be read.
+    """
+    if not rates:
+        msg = "limited() needs at least one rate, such as '100/minute'."
+        raise TypeError(msg)
+    limit = ConnectionLimit(limiter, rates, key=key, cost=cost, on_missing_key=on_missing_key)
+    check_scope(scope)
+
+    def decorate(
+        endpoint: Callable[P, Response | Awaitable[Response]],
+    ) -> Callable[P, Awaitable[Response]]:
+        name = str(getattr(endpoint, "__qualname__", "endpoint"))
+        bucket = f"{endpoint.__module__}.{name}" if scope is None else scope
+        is_async = inspect.iscoroutinefunction(endpoint)
+
+        @functools.wraps(endpoint)
+        async def limited_endpoint(*args: P.args, **kwargs: P.kwargs) -> Response:
+            connection = _connection_among(name, args, kwargs)
+            decision = await limit.count(connection, bucket)
+            if decision is not None and not decision.allowed:
+                raise limit.denied(decision)
+            if is_async:
+                response = await cast("Callable[P, Awaitable[Response]]", endpoint)(*args, **kwargs)
+            else:
+                # As Starlette would have run it, had it not been wrapped.
+                blocking = cast("Callable[P, Response]", endpoint)
+                response = await run_in_threadpool(blocking, *args, **kwargs)
+            if decision is not None:
+                limit.describe(connection, decision, response.headers)
+            return response
+
+        return limited_endpoint
+
+    return decorate
+
+
+def _connection_among(
+    name: str, args: Sequence[object], kwargs: Mapping[str, object]
+) -> HTTPConnection:
+    """Find the request an endpoint was called with."""
+    for value in (*args, *kwargs.values()):
+        if isinstance(value, HTTPConnection):
+            return cast("HTTPConnection", value)
+    msg = (
+        f"{name} was called without a request, so there is nobody to count. "
+        "@limited is for Starlette endpoints, which are called with the request."
+    )
+    raise TypeError(msg)
 
 
 # The arguments below are typed loosely on purpose: these guard callers the
 # type checker never saw.
-
-
-def _a_limiter(limiter: object) -> Limiter:
-    if not isinstance(limiter, Limiter):
-        msg = f"limiter must be a Limiter; got {limiter!r}."
-        raise TypeError(msg)
-    return limiter
 
 
 def _bucket_name(scope: object) -> str:
@@ -182,29 +247,13 @@ def _bucket_name(scope: object) -> str:
     return scope
 
 
-def _rates(limit: object) -> tuple[Rate, ...]:
-    """Read the `limit` argument: nothing, one rate, or several."""
+def _several(limit: object) -> Sequence[object]:
+    """Read the middleware's `limit`: nothing, one rate, or several."""
     if limit is None:
         return ()
-    several = [limit] if isinstance(limit, (Rate, str)) else limit
-    if not isinstance(several, Sequence) or not several:
+    if isinstance(limit, (Rate, str)):
+        return (limit,)
+    if not isinstance(limit, Sequence) or not limit:
         msg = f"limit must be a rate, such as '100/minute', or a list of them; got {limit!r}."
         raise TypeError(msg)
-    return tuple(dict.fromkeys(as_rate(rate) for rate in cast("Sequence[RateLike]", several)))
-
-
-def _connection_key(candidate: object) -> Key:
-    """Refuse a key that could not be called with the connection alone."""
-    if not callable(candidate):
-        msg = f"key must be a callable that names the caller, such as client_ip; got {candidate!r}."
-        raise TypeError(msg)
-    key = cast("Key", candidate)
-    if not takes_connection(key):
-        name = getattr(key, "__name__", repr(key))
-        msg = (
-            f"The key {name} needs more than the connection, and here a key is called with "
-            "the connection alone. A key that takes other parameters is resolved by "
-            "FastAPI, so use it with Limiter.limit() on a route."
-        )
-        raise TypeError(msg)
-    return key
+    return cast("Sequence[object]", limit)
