@@ -5,7 +5,7 @@ description = "Rate limiting, caching and traffic management for Starlette and F
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Rushil Srivastava" }]
+authors = [{ name = "Rushil Srivastava", email = "pypi@rushil.sh" }]
 requires-python = ">=3.12"
 keywords = ["asgi", "cache", "caching", "fastapi", "rate-limit", "rate-limiting", "redis", "starlette", "throttling"]
 classifiers = [
