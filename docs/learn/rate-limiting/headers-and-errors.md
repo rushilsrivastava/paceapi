@@ -1,0 +1,58 @@
+# Headers and errors
+
+## The headers on a response
+
+| Header | What it says |
+|---|---|
+| `X-RateLimit-Limit` | How many requests the rate allows in one period |
+| `X-RateLimit-Remaining` | How many are left right now |
+| `X-RateLimit-Reset` | Whole seconds from now until the full allowance is back |
+| `Retry-After` | Only on a 429: whole seconds to wait before trying again |
+
+`X-RateLimit-Reset` is a number of seconds, not a time of day, so it means the
+same thing whether or not the caller's clock agrees with the server's.
+
+When several limits apply to one request, the headers describe the one the
+caller is closest to using up.
+
+## Responses the endpoint builds itself
+
+The headers are added to the response FastAPI builds from what your endpoint
+returns. When an endpoint returns a `Response` object of its own, FastAPI sends
+it exactly as it is, and the headers are not on it. The same is true of an
+error response. The limit still applies in both cases.
+
+To put the headers on such a response, ask for the limit as a parameter. It
+resolves to the [`Decision`][paceapi.stores.limiting.Decision], which
+[`X_RATE_LIMIT`][paceapi.ratelimit.headers.X_RATE_LIMIT] turns into the
+default headers:
+
+```python
+--8<-- "examples/own_response.py:route"
+```
+
+## Turning the headers off, or changing them
+
+`Limiter(headers=None)` sends none of the `X-RateLimit-*` headers. A 429 still
+carries `Retry-After`.
+
+To send other names or formats, write a class with a `headers(decision)` method
+and pass an instance of it as `headers`. See
+[`HeaderStyle`][paceapi.ratelimit.headers.HeaderStyle].
+
+## The 429 response
+
+A request over the limit raises
+[`RateLimitExceeded`][paceapi.ratelimit.exceeded.RateLimitExceeded]. It is an
+`HTTPException`, so FastAPI already knows how to send it, and a handler you
+have registered for `HTTPException` will receive it too.
+
+To give it a response of its own, register a handler for the class:
+
+```python
+--8<-- "examples/per_user.py:handler"
+```
+
+`error.decision` holds the details of the decision, and `error.headers` holds
+the headers the default response would have carried. Pass them on:
+well-behaved clients wait for as long as `Retry-After` says.

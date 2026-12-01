@@ -1,8 +1,9 @@
 """Keys: who a request is counted against.
 
 A key is a callable that returns a string naming the caller, or `None` when
-it has nothing to say. A limit whose key returns `None` does not apply to
-that request.
+it cannot tell who that is. What a limit does with `None` is the limit's
+decision: by default it fails the request loudly, so that a key which names
+nobody cannot switch a limit off unnoticed.
 """
 
 import hashlib

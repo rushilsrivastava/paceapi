@@ -99,6 +99,10 @@ convention = "google"
 
 [tool.ruff.format]
 docstring-code-format = true
+# The Python blocks in the docs hold only snippet includes, which happen to
+# parse as Python: the formatter rewrites `--8<-- "file"` into something the
+# docs build no longer recognises.
+exclude = ["docs/**/*.md"]
 
 [tool.pyright]
 include = ["src", "tests", "examples"]

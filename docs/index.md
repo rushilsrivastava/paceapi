@@ -1,24 +1,49 @@
 # paceapi
 
 Rate limiting, caching and traffic management for Starlette and FastAPI.
+Async-native, strictly typed, and built on one dependency: Starlette.
 
-!!! warning "Pre-alpha"
+!!! warning "Alpha"
 
-    Version `0.0.1` only reserves the name on PyPI and has no features. The
-    first usable release will be `0.1.0a1`, and the API may change without
-    notice until `1.0`.
+    Rate limiting for FastAPI is ready to try. Caching and traffic management
+    are planned. The API may change without notice until `1.0`.
 
-## What it will do
+## A limit in ten lines
 
-The rate limiter's core is in the repository. The rest is planned, and nothing
-here is in a usable release yet.
+```python
+--8<-- "examples/quickstart.py"
+```
 
-- **Rate limiting** keyed on who the caller is, including the authenticated
-  user resolved by your own FastAPI dependencies.
+Each caller gets five searches a minute. Every response carries headers that
+say how many are left, and the sixth request is answered with a 429 that says
+how long to wait.
+
+[First steps](learn/rate-limiting/first-steps.md) walks through it.
+
+## What works today
+
+- **Limits where FastAPI takes dependencies:** on a route, a router or the
+  whole app.
+- **Keys that know who is calling:** the caller's address, a header, or any
+  dependency of your own, such as the signed-in user. See
+  [Keys](learn/rate-limiting/keys.md) and
+  [Limiting by user](learn/rate-limiting/by-user.md).
+- **A rate for each plan**, several rates at once, one allowance shared across
+  routes, and requests that count for more than one. See
+  [Several limits](learn/rate-limiting/several-limits.md).
+- **Three algorithms:** sliding window, fixed window and token bucket. See
+  [Algorithms](concepts/algorithms.md).
+- **Tests without sleeping.** See
+  [Testing your app](learn/rate-limiting/testing.md).
+
+## What is planned
+
+- A Redis store, so every process shares one count. Today the counts are kept
+  in memory, in each process.
+- A Starlette middleware and decorator, WebSocket limits and OpenTelemetry.
 - **Caching** for functions and HTTP responses, organised by namespace so
   related entries are invalidated together.
-- **Traffic management**: concurrency limits, deadlines and load shedding.
-- **Observability** through plain hooks, with optional OpenTelemetry.
+- **Traffic management:** concurrency limits, deadlines and load shedding.
 
 ## Design goals
 
