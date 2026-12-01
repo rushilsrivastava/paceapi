@@ -9,7 +9,7 @@ import math
 from collections.abc import Sequence
 from typing import Final, cast, final
 
-from paceapi.ratelimit.algorithms import FixedWindow, TokenBucket
+from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, State, evaluate
 
 try:
@@ -163,6 +163,46 @@ _STEP: Final = _Script(
         return {tokens, updated}, fits, remaining, reset_after, retry_after
     end
 
+    step['sliding-window'] = function(state, limit, period)
+        local natural = math.floor(now / period)
+        local window, current, previous = natural, 0, 0
+        if state and state[1] <= natural + 1 then
+            if state[1] >= natural then
+                window, current, previous = state[1], state[2], state[3]
+            elseif state[1] == natural - 1 then
+                previous = state[2]
+            end
+        end
+        local position = (now - window * period) / period
+        local elapsed = math.min(1, math.max(0, position))
+        local weighted = previous * (1 - elapsed) + current
+        local fits = weighted + cost <= limit + 1e-9
+        local retry_after = 0
+        if not fits then
+            local room = limit - current - cost
+            if cost > limit then
+                retry_after = period
+            elseif room >= 0 then
+                retry_after = ((1 - room / previous) - position) * period
+            else
+                local needed = math.max(0, 1 - (limit - cost) / current)
+                retry_after = (1 - position + needed) * period
+            end
+        end
+        if fits or force then
+            current = current + cost
+            weighted = weighted + cost
+        end
+        local reset_after = 0
+        if current > 0 then
+            reset_after = (2 - position) * period
+        elseif previous > 0 then
+            reset_after = (1 - position) * period
+        end
+        local remaining = math.max(0, math.floor(limit - weighted + 1e-9))
+        return {window, current, previous}, fits, remaining, reset_after, retry_after
+    end
+
     local reply, outcomes, every_cost_fits = {}, {}, true
     for i, key in ipairs(KEYS) do
         local name = ARGV[3 * i + 2]
@@ -215,6 +255,7 @@ the value is what decides, so the key only has to outlive it comfortably.
 
 _TWINS: Final[dict[type[Algorithm], str]] = {
     FixedWindow: "fixed-window",
+    SlidingWindow: "sliding-window",
     TokenBucket: "token-bucket",
 }
 """The algorithms the script above can run, and what it calls them.

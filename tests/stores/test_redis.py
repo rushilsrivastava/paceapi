@@ -6,7 +6,7 @@ import pytest
 from redis.asyncio import Redis, RedisCluster
 from redis.exceptions import RedisClusterException
 
-from paceapi.ratelimit.algorithms import FixedWindow, TokenBucket
+from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.rates import Rate
 from paceapi.stores.limiting import Algorithm, Bucket, LimiterStore
 from paceapi.stores.redis import RedisStore
@@ -162,7 +162,9 @@ async def test_a_write_that_lost_a_race_is_tried_again_until_it_fits(
 
 
 @pytest.mark.parametrize(
-    "algorithm", [FixedWindow(), TokenBucket()], ids=lambda algorithm: algorithm.name
+    "algorithm",
+    [FixedWindow(), SlidingWindow(), TokenBucket()],
+    ids=lambda algorithm: algorithm.name,
 )
 async def test_a_built_in_algorithm_costs_one_round_trip_however_many_rates(
     algorithm: Algorithm, redis_client: Redis, prefix: str
