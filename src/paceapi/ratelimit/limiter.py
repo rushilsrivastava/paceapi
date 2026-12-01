@@ -24,7 +24,7 @@ class Limiter:
 
     ```python
     limiter = Limiter()
-    decision = await limiter.check("user:42", "100/minute")
+    decision = await limiter.hit("user:42", "100/minute")
     if not decision.allowed:
         ...  # turn the request away for decision.retry_after seconds
     ```
@@ -37,7 +37,7 @@ class Limiter:
         clock: Where the time comes from. By default the store uses its own.
         prefix: The first part of every storage key, to keep this limiter's
             keys apart from anything else in the same store.
-        enabled: Whether to limit at all. When false every check is allowed
+        enabled: Whether to limit at all. When false every call is allowed
             and the store is never touched.
         on_store_error: What to do when the store fails: `"allow"` the
             request, `"deny"` it, or `"raise"` the store's error. With
@@ -79,7 +79,7 @@ class Limiter:
         self._on_store_error: StoreErrorPolicy = on_store_error
         self._observers = tuple(observers)
 
-    async def check(
+    async def hit(
         self, key: str, *rates: RateLike, cost: int = 1, scope: str = "", force: bool = False
     ) -> Decision:
         """Count a cost against one or more rates and say whether it fits.
@@ -107,7 +107,7 @@ class Limiter:
             InvalidRateError: If a rate given as text cannot be read.
         """
         if not rates:
-            msg = "check() needs at least one rate, such as '100/minute'."
+            msg = "hit() needs at least one rate, such as '100/minute'."
             raise TypeError(msg)
         if cost < 0:
             msg = f"cost must not be negative; got {cost!r}."

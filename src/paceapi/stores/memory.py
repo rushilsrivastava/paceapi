@@ -20,7 +20,7 @@ class MemoryStore:
     Memory is bounded. Once `max_entries` keys are held, the key written
     longest ago is dropped to make room, so a flood of distinct keys cannot
     grow the store without limit. Keep `max_entries` well above the number of
-    rates used in one check, or a check can drop its own buckets.
+    rates used in one call, or a call can drop its own buckets.
 
     Args:
         max_entries: The most keys to hold at once. At least 1.

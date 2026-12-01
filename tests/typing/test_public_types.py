@@ -40,8 +40,8 @@ def test_an_algorithm_may_choose_its_name_per_instance() -> None:
     assert _name_of(NamedAlgorithm("custom")) == "custom"
 
 
-async def check_returns_a_decision(limiter: Limiter) -> None:
-    assert_type(await limiter.check("k", "1/second", Rate(5, MINUTE)), Decision)
+async def hit_returns_a_decision(limiter: Limiter) -> None:
+    assert_type(await limiter.hit("k", "1/second", Rate(5, MINUTE)), Decision)
 
 
 if TYPE_CHECKING:
