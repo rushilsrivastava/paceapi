@@ -54,6 +54,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     assert names == [
         "anonymous_or_user",
         "every_response",
+        "fastapi_users",
         "logging_observer",
         "login_attempts",
         "openapi_429",
@@ -201,6 +202,26 @@ def test_openapi_429_documents_the_limited_routes_and_sends_the_drafts_headers()
     # The example's own limiter sends the draft's headers as well.
     with TestClient(module.app) as client:
         assert "ratelimit-policy" in client.get("/reports/2024").headers
+
+
+def test_fastapi_users_limits_each_signed_in_user_by_their_id() -> None:
+    app, _ = build("fastapi_users")
+    ada, grace = {"Authorization": "Bearer ada-token"}, {"Authorization": "Bearer grace-token"}
+    with TestClient(app) as client:
+        # Nobody signed in: the library's own 401, and nothing is counted against anyone.
+        assert codes(client, "/me", 5) == [401] * 5
+        assert codes(client, "/me", 4, ada) == [200, 200, 200, 429]
+        assert codes(client, "/me", 3, grace) == [200, 200, 200]  # from the same address
+        assert "Try again in 60 seconds" in client.get("/me", headers=grace).json()["detail"]
+
+
+def test_fastapi_users_counts_a_caller_who_is_not_signed_in_by_address() -> None:
+    app, _ = build("fastapi_users")
+    ada = {"Authorization": "Bearer ada-token"}
+    with TestClient(app) as client:
+        assert codes(client, "/articles", 4) == [200, 200, 200, 429]
+        # Signing in is a way out of the crowd at that address, into an allowance of one's own.
+        assert codes(client, "/articles", 4, ada) == [200, 200, 200, 429]
 
 
 def test_the_logging_observer_logs_requests_turned_away_and_not_who_sent_them(
