@@ -53,6 +53,7 @@ release = [
 ]
 test = [
     "coverage>=7.18.0",
+    "hypothesis>=6.170.27",
     "pytest>=9.2.0",
 ]
 types = [
@@ -75,12 +76,16 @@ ignore = [
     "COM812", # trailing commas are the formatter's job
     "ISC001", # implicit string concatenation is the formatter's job
     "CPY001", # no per-file copyright headers; LICENSE covers the project
+    "D105",   # magic methods are documented by the protocol they implement
+    "D107",   # constructors are documented in the class docstring
 ]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
-    "D",      # test names say what they check
-    "S101",   # tests assert
+    "ARG",     # test doubles must keep the parameter names of what they stand in for
+    "D",       # test names say what they check
+    "PLR2004", # tests compare against literal expected values
+    "S101",    # tests assert
 ]
 
 [tool.ruff.lint.pydocstyle]
@@ -93,6 +98,10 @@ docstring-code-format = true
 include = ["src", "tests"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
+# Only `# pyright: ignore[...]` silences pyright, and an ignore that silences
+# nothing is an error. Together these let tests/typing prove that a call is rejected.
+enableTypeIgnoreComments = false
+reportUnnecessaryTypeIgnoreComment = "error"
 
 [tool.mypy]
 files = ["src", "tests"]
@@ -121,7 +130,11 @@ source = ["src/paceapi", "*/src/paceapi", "*\\src\\paceapi", "*/site-packages/pa
 fail_under = 100
 show_missing = true
 skip_covered = true
-exclude_also = ["if TYPE_CHECKING:", "@overload"]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "@overload",
+    "^\\s*\\.\\.\\.$", # protocol method bodies
+]
 
 [tool.typos.files]
 extend-exclude = ["uv.lock"]

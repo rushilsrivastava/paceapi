@@ -11,7 +11,23 @@ def test_version_matches_installed_metadata() -> None:
 
 
 def test_public_api_is_exactly_what_all_declares() -> None:
-    assert paceapi.__all__ == ["__version__"]
+    assert set(paceapi.__all__) == {
+        "DAY",
+        "HOUR",
+        "MINUTE",
+        "SECOND",
+        "Decision",
+        "FixedWindow",
+        "InvalidRateError",
+        "Limiter",
+        "MemoryStore",
+        "PaceError",
+        "Rate",
+        "SlidingWindow",
+        "TokenBucket",
+        "__version__",
+    }
+    assert all(hasattr(paceapi, name) for name in paceapi.__all__)
 
 
 def test_py_typed_marker_ships_with_the_package() -> None:

@@ -12,7 +12,8 @@
 
 ## What it will do
 
-None of this is implemented yet. This is the plan for the first releases.
+The rate limiter's core is in the repository. The rest is planned, and nothing
+here is in a usable release yet.
 
 - **Rate limiting** keyed on who the caller is, including the authenticated
   user resolved by your own FastAPI dependencies.

@@ -1,0 +1,221 @@
+"""The limiter: turns keys and rates into one decision."""
+
+import hashlib
+import inspect
+from collections.abc import Callable, Sequence
+from typing import Final, final
+from urllib.parse import quote
+
+from paceapi.clock import Clock
+from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
+from paceapi.ratelimit._reporting import Reporter
+from paceapi.ratelimit.algorithms import SlidingWindow
+from paceapi.rates import Rate, RateLike, as_rate
+from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore
+from paceapi.stores.memory import MemoryStore
+
+_POLICIES: Final[frozenset[str]] = frozenset({"allow", "deny", "raise"})
+
+_LONGEST_PART: Final = 128
+"""Key parts longer than this many characters are stored as a digest instead."""
+
+
+@final
+class Limiter:
+    """Decide whether something may happen, given how often it already has.
+
+    A limiter counts costs against rates. Each combination of scope, key and
+    rate is its own bucket:
+
+    ```python
+    limiter = Limiter()
+    decision = await limiter.hit("user:42", "100/minute")
+    if not decision.allowed:
+        ...  # turn the request away for decision.retry_after seconds
+    ```
+
+    Args:
+        store: Where counts are kept. Defaults to a new
+            [`MemoryStore`][paceapi.stores.memory.MemoryStore].
+        algorithm: How counts turn into decisions. Defaults to
+            [`SlidingWindow`][paceapi.ratelimit.algorithms.SlidingWindow].
+        clock: Where the time comes from. By default the store uses its own.
+        prefix: The first part of every storage key, to keep this limiter's
+            keys apart from anything else in the same store.
+        enabled: Whether to limit at all. When false every call is allowed
+            and the store is never touched.
+        on_store_error: What to do when the store fails: `"allow"` the
+            request, `"deny"` it, or `"raise"` the store's error. With
+            `"allow"` and `"deny"` the failure is logged on the `paceapi`
+            logger, at most once a minute while it lasts, and once more when
+            the store has recovered.
+        observers: Told about every decision and every store failure. Their
+            methods are called synchronously. An observer that raises is
+            logged, at most once a minute, and otherwise ignored.
+
+    Raises:
+        TypeError: If `store` or `algorithm` is a class instead of an
+            instance, or an observer's methods are async.
+        ValueError: If `on_store_error` is not one of the three policies.
+
+    Attributes:
+        enabled: Whether the limiter is limiting. It can be changed at any time.
+    """
+
+    def __init__(  # noqa: PLR0913 - each option is independent and keyword-only
+        self,
+        store: LimiterStore | None = None,
+        *,
+        algorithm: Algorithm | None = None,
+        clock: Clock | None = None,
+        prefix: str = "pace",
+        enabled: bool = True,
+        on_store_error: StoreErrorPolicy = "allow",
+        observers: Sequence[Observer] = (),
+    ) -> None:
+        _check_options(store, algorithm, on_store_error, observers)
+        self.enabled = enabled
+        self._report = Reporter()
+        self._store: LimiterStore = MemoryStore() if store is None else store
+        self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
+        self._clock = clock
+        self._prefix = _part(prefix)
+        self._on_store_error: StoreErrorPolicy = on_store_error
+        self._observers = tuple(observers)
+
+    async def hit(
+        self, key: str, *rates: RateLike, cost: int = 1, scope: str = "", force: bool = False
+    ) -> Decision:
+        """Count a cost against one or more rates and say whether it fits.
+
+        The cost has to fit every rate. If it does not fit one of them it is
+        counted against none.
+
+        Args:
+            key: Who is being limited, such as a user id or an IP address.
+            *rates: The rates to enforce, as [`Rate`][paceapi.rates.Rate]
+                objects or text such as `"100/minute"`. At least one.
+            cost: How much this counts for. Zero looks without counting.
+            scope: What is being limited, such as a route. Each scope keeps
+                its own counts for the same key.
+            force: Count the cost even if it does not fit. Use it for costs
+                that are only known after the work is done.
+
+        Returns:
+            The decision. With several rates it is the one that denied with
+            the longest wait, or else the one with the least remaining.
+
+        Raises:
+            TypeError: If no rate is given, or the key or scope is not a string.
+            ValueError: If the cost is negative.
+            InvalidRateError: If a rate given as text cannot be read.
+        """
+        if not rates:
+            msg = "hit() needs at least one rate, such as '100/minute'."
+            raise TypeError(msg)
+        if cost < 0:
+            msg = f"cost must not be negative; got {cost!r}."
+            raise ValueError(msg)
+        _check_text(key=key, scope=scope)
+        distinct = tuple(dict.fromkeys(as_rate(rate) for rate in rates))
+        if not self.enabled:
+            return _open(distinct[0])
+
+        buckets = [
+            Bucket(self._bucket_key(scope, key, rate), self._algorithm, rate) for rate in distinct
+        ]
+        now = None if self._clock is None else self._clock.now()
+        try:
+            decisions = await self._store.apply(buckets, cost=cost, force=force, now=now)
+        except Exception as error:  # noqa: BLE001 - any store failure follows the configured policy
+            return self._store_failed(error, distinct[0])
+
+        self._report.store_worked()
+        decision = _combine(decisions)
+        event = DecisionEvent(key, scope, cost, decision)
+        self._tell(lambda observer: observer.on_decision(event))
+        return decision
+
+    def _tell(self, send: Callable[[Observer], None]) -> None:
+        for observer in self._observers:
+            try:
+                send(observer)
+            except Exception as error:  # noqa: BLE001 - an observer must never break a request
+                self._report.observer_failed(error)
+
+    def _bucket_key(self, scope: str, key: str, rate: Rate) -> str:
+        return ":".join((self._prefix, _part(scope), _part(key), str(rate), self._algorithm.name))
+
+    def _store_failed(self, error: Exception, rate: Rate) -> Decision:
+        event = StoreErrorEvent(error, self._on_store_error)
+        self._tell(lambda observer: observer.on_store_error(event))
+        if self._on_store_error == "raise":
+            raise error
+        if self._on_store_error == "deny":
+            self._report.store_failed(error, doing="denied")
+            return Decision(allowed=False, rate=rate, remaining=0, reset_after=1.0, retry_after=1.0)
+        self._report.store_failed(error, doing="allowed")
+        return _open(rate)
+
+
+def _check_options(
+    store: object, algorithm: object, on_store_error: str, observers: Sequence[Observer]
+) -> None:
+    """Refuse configuration that could only fail, or fail silently, at request time.
+
+    The arguments are typed loosely on purpose: this guards callers the type
+    checker never saw.
+    """
+    for name, value in (("store", store), ("algorithm", algorithm)):
+        if isinstance(value, type):
+            msg = f"{name} must be an instance, not a class; write {value.__name__}()."
+            raise TypeError(msg)
+    if on_store_error not in _POLICIES:
+        msg = f"on_store_error must be 'allow', 'deny' or 'raise', not {on_store_error!r}."
+        raise ValueError(msg)
+    for observer in observers:
+        for method in (observer.on_decision, observer.on_store_error):
+            if inspect.iscoroutinefunction(method):
+                owner = type(observer).__name__
+                msg = (
+                    f"{owner}.{method.__name__} is async, but observers are called "
+                    "synchronously and would never run. Make it a plain method."
+                )
+                raise TypeError(msg)
+
+
+def _check_text(**parts: object) -> None:
+    """Make sure the key and scope are strings, and say so plainly if not."""
+    for name, value in parts.items():
+        if not isinstance(value, str):
+            msg = (
+                f"{name} must be a string, not {type(value).__name__}; "
+                "convert it first, for example with str()."
+            )
+            raise TypeError(msg)
+
+
+def _part(text: str) -> str:
+    """Make one part of a storage key.
+
+    Percent-encoding leaves no ":" inside a part, so two parts can never run
+    together. A long part is replaced by a digest, so a caller who controls
+    the key cannot make the store hold arbitrarily large strings. The "#" that
+    marks a digest never appears in an encoded part.
+    """
+    if len(text) > _LONGEST_PART:
+        return "#" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    return quote(text, safe="", errors="surrogatepass")
+
+
+def _open(rate: Rate) -> Decision:
+    """The decision that lets a request through without having counted it."""
+    return Decision(allowed=True, rate=rate, remaining=rate.limit, reset_after=0.0, retry_after=0.0)
+
+
+def _combine(decisions: Sequence[Decision]) -> Decision:
+    """Reduce one decision per rate to the one the caller should act on."""
+    denied = [decision for decision in decisions if not decision.allowed]
+    if denied:
+        return max(denied, key=lambda decision: decision.retry_after)
+    return min(decisions, key=lambda decision: decision.remaining)

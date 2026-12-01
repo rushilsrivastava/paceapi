@@ -1,0 +1,111 @@
+"""Rates: how much is allowed, over how long."""
+
+import math
+import re
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Final, final
+
+from paceapi.errors import InvalidRateError
+
+SECOND: Final[float] = 1.0
+"""One second. Periods are measured in seconds."""
+
+MINUTE: Final[float] = 60.0
+"""One minute, in seconds."""
+
+HOUR: Final[float] = 3600.0
+"""One hour, in seconds."""
+
+DAY: Final[float] = 86400.0
+"""One day, in seconds."""
+
+_UNITS: Final = {"second": SECOND, "minute": MINUTE, "hour": HOUR, "day": DAY}
+# Each run of optional whitespace belongs to exactly one piece of the pattern.
+# Two such runs side by side would make a failed match try every way of
+# splitting the spaces between them, which takes time in the square of the length.
+_PATTERN: Final = re.compile(
+    r"\s*(?P<limit>\d+)(?:\s*/\s*|\s+per\s+)"
+    r"(?:(?P<count>\d+(?:\.\d+)?)\s*)?(?P<unit>second|minute|hour|day)s?\s*",
+    re.IGNORECASE,
+)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Rate:
+    """At most `limit` units of cost every `period` seconds.
+
+    Write the period with the unit constants, for example `Rate(100, MINUTE)`
+    or `Rate(10, 30 * SECOND)`.
+
+    Attributes:
+        limit: How much is allowed in one period. A whole number, at least 1.
+        period: The length of the period in seconds. Positive and finite.
+
+    Raises:
+        InvalidRateError: If the limit or the period is out of range.
+    """
+
+    limit: int
+    period: float
+
+    def __post_init__(self) -> None:
+        if type(self.limit) is not int or self.limit < 1:
+            msg = f"A rate's limit must be a whole number of at least 1, not {self.limit!r}."
+            raise InvalidRateError(msg)
+        try:
+            usable = math.isfinite(self.period) and self.period > 0
+        except TypeError:  # not a number at all, such as the word "minute"
+            usable = False
+        if not usable:
+            msg = (
+                f"A rate's period must be a positive number of seconds, not {self.period!r}. "
+                "Use the unit constants, as in Rate(5, MINUTE), or text such as '5/minute'."
+            )
+            raise InvalidRateError(msg)
+
+    def __str__(self) -> str:
+        period = int(self.period) if float(self.period).is_integer() else self.period
+        return f"{self.limit}/{period}s"
+
+    @classmethod
+    def parse(cls, text: str) -> "Rate":
+        """Read a rate from text.
+
+        The accepted forms are `"100/minute"`, `"100 per minute"` and, with a
+        count before the unit, `"10/30 seconds"`. The units are `second`,
+        `minute`, `hour` and `day`, with or without a trailing `s`, in
+        any case.
+
+        Args:
+            text: The rate as text.
+
+        Returns:
+            The rate the text describes.
+
+        Raises:
+            InvalidRateError: If the text is not in one of the accepted forms.
+        """
+        return _parse(text)
+
+
+type RateLike = Rate | str
+"""A [`Rate`][paceapi.rates.Rate], or text that [`Rate.parse`][paceapi.rates.Rate.parse] accepts."""
+
+
+def as_rate(value: RateLike) -> Rate:
+    """Return `value` as a [`Rate`][paceapi.rates.Rate], parsing it when it is text."""
+    return value if isinstance(value, Rate) else _parse(value)
+
+
+@lru_cache(maxsize=1024)
+def _parse(text: str) -> Rate:
+    match = _PATTERN.fullmatch(text)
+    if match is not None:
+        limit = int(match["limit"])
+        period = float(match["count"] or 1) * _UNITS[match["unit"].lower()]
+        if limit >= 1 and period > 0:
+            return Rate(limit, period)
+    msg = f"Invalid rate {text!r}. Expected something like '100/minute' or '10/30 seconds'."
+    raise InvalidRateError(msg)

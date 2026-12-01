@@ -179,7 +179,7 @@ jobs:
         with:
           enable-cache: true
       - name: Install
-        run: uv sync --locked --no-default-groups --group release --no-install-project
+        run: uv sync --locked --no-default-groups --group release --group types --no-install-project
       - name: Build
         run: uv build
       - name: Check metadata and README rendering
@@ -197,6 +197,17 @@ jobs:
           uv venv .smoke
           uv pip install --python .smoke dist/*.whl
           .smoke/bin/python -c "import paceapi; print(paceapi.__version__)"
+      - name: Check the public API of the built wheel is completely typed
+        # Run from an empty directory: in the checkout, pyright would find the
+        # package in src/ and never look at the wheel that was just built.
+        run: |
+          uv pip install dist/*.whl
+          venv="$GITHUB_WORKSPACE/.venv"
+          mkdir "$RUNNER_TEMP/typed"
+          cd "$RUNNER_TEMP/typed"
+          VIRTUAL_ENV="$venv" PATH="$venv/bin:$PATH" \
+            pyright --verifytypes paceapi --ignoreexternal | tee result.txt
+          grep -q 'Module directory: ".*site-packages/paceapi"' result.txt
       - name: Upload distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

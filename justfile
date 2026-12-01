@@ -54,3 +54,4 @@ build:
     rm -rf dist
     uv build
     uv run twine check --strict dist/*
+    uv run pyright --verifytypes paceapi --ignoreexternal
