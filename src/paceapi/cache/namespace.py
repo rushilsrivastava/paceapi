@@ -1,7 +1,7 @@
 """A namespace of a cache, or one entity within it: where values are got, set and invalidated."""
 
 from collections.abc import Awaitable, Callable
-from typing import final
+from typing import final, overload
 
 from paceapi.cache._backend import About, Backend
 from paceapi.cache._checks import entity_text, named
@@ -51,21 +51,41 @@ class Namespace:
             raise TypeError(msg)
         return Namespace(self._backend, self._name, entity_text(entity), self._how)
 
-    async def get(self, resource: str, default: object = None) -> object:
+    @overload
+    async def get(self, resource: str, default: object = None) -> object: ...
+    @overload
+    async def get[T](self, resource: str, *, type: type[T]) -> T | None: ...
+    @overload
+    async def get[T, D](self, resource: str, default: D, *, type: type[T]) -> T | D: ...
+    async def get(
+        self, resource: str, default: object = None, *, type: type[object] | None = None
+    ) -> object:
         """Get a value, or `default` if there is none.
 
         Args:
             resource: The value's name within this namespace or entity.
             default: What to return when nothing is cached under that name.
+            type: The type the value was set with, which it comes back as.
+                A value set with another type, or with none, is not found.
 
         Returns:
             The value, as a copy of its own: changing it changes nothing in
             the cache.
+
+        Raises:
+            TypeError: If the serializer cannot keep values of that type.
         """
-        found, value, _ = await self._look(self._place(resource), self._how.codec(None))
+        found, value, _ = await self._look(self._place(resource), self._how.codec(type))
         return value if found else default
 
-    async def set(self, resource: str, value: object, *, ttl: float | None = None) -> None:
+    async def set(
+        self,
+        resource: str,
+        value: object,
+        *,
+        ttl: float | None = None,
+        type: type[object] | None = None,
+    ) -> None:
         """Keep a value, replacing what was under that name.
 
         A value that `get_or_set` is making for the same name at that moment
@@ -74,20 +94,25 @@ class Namespace:
         Args:
             resource: The value's name within this namespace or entity.
             value: The value: something the namespace's serializer can
-                write, which for JSON is text, numbers, true and false,
-                `None`, and lists and dictionaries of those.
+                write. For JSON with no type, that is text, numbers, true
+                and false, `None`, and lists and dictionaries of those.
             ttl: How many seconds to keep it. Defaults to the namespace's,
                 and then to the cache's.
+            type: The type to keep the value as, such as `Profile` or
+                `list[Profile]`. It is then got with the same type, and
+                comes back as it: with none, a dictionary's whole-number
+                keys come back as text and a tuple as a list.
 
         Raises:
             TypeError: If no time to live was given anywhere, it is not a
-                number, or the serializer cannot write the value.
+                number, or the serializer cannot write the value or it is
+                not of the type given.
             ValueError: If the time to live is not more than zero and finite.
             Exception: Whatever the store raised, if it could not keep the
                 value. What was there before may then still be served.
         """
         where, keep = self._place(resource), self._keep("set", ttl)
-        data = self._how.codec(None).pack(value)
+        data = self._how.codec(type).pack(value)
         # A value being loaded for this place right now was read before this
         # one was known. Renewing the token first leaves that one stale.
         await self._backend.replace(self._token(resource), where.about, "set")
@@ -106,8 +131,26 @@ class Namespace:
         await self._backend.replace(self._token(resource), where.about, "delete")
         await self._backend.remove(where)
 
+    @overload
     async def get_or_set(
         self, resource: str, make: Callable[[], Awaitable[object]], *, ttl: float | None = None
+    ) -> object: ...
+    @overload
+    async def get_or_set[T](
+        self,
+        resource: str,
+        make: Callable[[], Awaitable[T]],
+        *,
+        ttl: float | None = None,
+        type: type[T],
+    ) -> T: ...
+    async def get_or_set(
+        self,
+        resource: str,
+        make: Callable[[], Awaitable[object]],
+        *,
+        ttl: float | None = None,
+        type: type[object] | None = None,
     ) -> object:
         """Get a value, making and keeping it first if there is none.
 
@@ -117,20 +160,23 @@ class Namespace:
                 It is called only when nothing is cached. If it raises,
                 nothing is kept and the error is the caller's.
             ttl: How many seconds to keep a value that had to be made.
+            type: The type `make` returns, which the value is kept and
+                comes back as.
 
         Returns:
             The value as the cache keeps it, whether it was found or made:
-            with JSON, a tuple that was made comes back as a list both
-            times. A store that fails changes nothing here: the value is
-            made and returned.
+            a copy of the declared type, or with JSON and no type, a list
+            where a tuple was made. A store that fails changes nothing
+            here: the value is made and returned.
 
         Raises:
             TypeError: If no time to live was given anywhere, it is not a
-                number, or the serializer cannot write what `make` returned.
+                number, or the serializer cannot write what `make`
+                returned or it is not of the type given.
             ValueError: If the time to live is not more than zero and finite.
         """
         where, keep = self._place(resource), self._keep("get_or_set", ttl)
-        codec = self._how.codec(None)
+        codec = self._how.codec(type)
         found, value, seen = await self._look(where, codec)
         if found:
             return value

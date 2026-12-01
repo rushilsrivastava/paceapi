@@ -5,6 +5,7 @@ also run under pytest, so every example here is real, working code.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, assert_type
 
 import pytest
@@ -575,3 +576,35 @@ def test_serializers_have_the_documented_types() -> None:
     cache = Cache(serializer=_as_serializer(_Reversing()))
     assert_type(cache, Cache)
     assert_type(cache.namespace("blob", serializer=PickleSerializer(), schema=2), Namespace)
+
+
+@dataclass
+class _Profile:
+    name: str
+
+
+@pytest.mark.anyio
+async def test_typed_cache_values_have_the_documented_types() -> None:
+    users = Cache(ttl=60).namespace("user")
+    ada = _Profile("Ada")
+    assert_type(await users.set("profile", ada, type=_Profile), None)
+    assert_type(await users.get("profile", type=_Profile), _Profile | None)
+    assert_type(await users.get("profile", 0, type=_Profile), _Profile | int)
+    assert_type(await users.get("profile", default=0, type=_Profile), _Profile | int)
+    assert_type(await users.get("profiles", type=list[_Profile]), list[_Profile] | None)
+    assert_type(await users.get("profile"), object)
+
+    async def make() -> _Profile:
+        return ada
+
+    async def make_many() -> list[_Profile]:
+        return [ada]
+
+    assert_type(await users.get_or_set("profile", make, type=_Profile), _Profile)
+    assert_type(await users.get_or_set("profiles", make_many, type=list[_Profile]), list[_Profile])
+
+    async def make_text() -> str:
+        return "Ada"
+
+    # With no type declared, what comes back is whatever the serializer read.
+    assert_type(await users.get_or_set("name", make_text, ttl=10), object)

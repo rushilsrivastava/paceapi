@@ -2,7 +2,13 @@
 
 import json
 import pickle
-from typing import Protocol, final
+from typing import TYPE_CHECKING, Protocol, final
+
+if TYPE_CHECKING:
+    from paceapi.cache._pydantic import Typed
+
+_REMEMBERED = 256
+"""How many declared types a JSON serializer remembers how to write."""
 
 
 class Serializer(Protocol):
@@ -70,26 +76,50 @@ class Serializer(Protocol):
 class JSONSerializer:
     """Keeps values as JSON. It is what a cache uses unless it is given another.
 
-    JSON keeps text, numbers, true and false, `None`, and lists and
-    dictionaries of those. A tuple comes back as a list, and a dictionary's
-    keys come back as text.
+    A value declared with a type is written and read back through
+    [Pydantic](https://docs.pydantic.dev), and comes back as that type: a
+    model as the model, a dataclass as the dataclass, a `dict[int, str]`
+    with its keys as numbers. Its fingerprint is taken from the type's JSON
+    schema, so a model that gains, loses or changes a field no longer reads
+    what the old one kept. Pydantic is imported when a type is first
+    declared; FastAPI installs it, and so does
+    `pip install "paceapi[pydantic]"`.
+
+    A value declared with no type is plain JSON: text, numbers, true and
+    false, `None`, and lists and dictionaries of those. A tuple comes back
+    as a list, and a dictionary's keys come back as text.
     """
+
+    def __init__(self) -> None:
+        self._typed: dict[type[object], Typed] = {}
 
     @property
     def name(self) -> str:
         """The name kept with every value this wrote: `"json"`."""
         return "json"
 
-    def fingerprint(self, kind: type[object] | None) -> str:  # noqa: ARG002 - not typed yet
-        """Say how values of a type are written."""
-        return "-"
+    def fingerprint(self, kind: type[object] | None) -> str:
+        """Say how values of a type are written.
 
-    def dumps(self, value: object, kind: type[object] | None) -> bytes:  # noqa: ARG002 - as above
+        Returns:
+            Sixteen characters taken from the type's JSON schema, or `"-"`
+            for no type.
+
+        Raises:
+            TypeError: If Pydantic has no schema for the type.
+            ImportError: If a type is declared and Pydantic 2 is not installed.
+        """
+        return "-" if kind is None else self._for(kind).fingerprint
+
+    def dumps(self, value: object, kind: type[object] | None) -> bytes:
         """Write a value as JSON.
 
         Raises:
-            TypeError: If JSON cannot write it.
+            TypeError: If JSON cannot write it, or it is not of the
+                declared type.
         """
+        if kind is not None:
+            return self._for(kind).dump(value)
         try:
             return json.dumps(value, allow_nan=False, separators=(",", ":")).encode()
         except (TypeError, ValueError) as error:
@@ -97,17 +127,32 @@ class JSONSerializer:
             # itself, which may be something that must not reach a log.
             msg = (
                 f"This value cannot be kept as JSON ({error}). Keep text, numbers, true and "
-                "false, None, and lists and dictionaries of those."
+                "false, None, and lists and dictionaries of those, or pass type= for a value "
+                "with a type of its own, such as a Pydantic model or a dataclass."
             )
             raise TypeError(msg) from error
 
-    def loads(self, data: bytes, kind: type[object] | None) -> object:  # noqa: ARG002 - as above
-        """Read a value back from JSON.
+    def loads(self, data: bytes, kind: type[object] | None) -> object:
+        """Read a value back from JSON, as the declared type if there is one.
 
         Raises:
-            ValueError: If the bytes are not JSON.
+            ValueError: If the bytes are not JSON, or not a value of that type.
         """
-        return json.loads(data)
+        return json.loads(data) if kind is None else self._for(kind).load(data)
+
+    def _for(self, kind: type[object]) -> "Typed":
+        """What writes and reads one declared type, remembered from one call to the next."""
+        from paceapi.cache._pydantic import Typed  # noqa: PLC0415 - Pydantic is optional
+
+        try:
+            known = self._typed.get(kind)
+        except TypeError:  # a type that cannot be a dictionary's key is worked out each time
+            return Typed(kind)
+        if known is None:
+            known = self._typed[kind] = Typed(kind)
+            if len(self._typed) > _REMEMBERED:
+                del self._typed[next(iter(self._typed))]
+        return known
 
 
 @final

@@ -41,6 +41,10 @@ redis = ["redis>=8.0.0"]
 # this itself. CI proves this floor in its lowest-direct jobs. Older versions
 # may work, and are not tested.
 otel = ["opentelemetry-api>=1.20.0"]
+# What gives a cached value back as the type it was declared with. FastAPI
+# installs it. 2.7 is the first release that can refuse to write a value that
+# is not of its declared type. CI proves this floor in its lowest-direct jobs.
+pydantic = ["pydantic>=2.7.0"]
 
 [dependency-groups]
 dev = [
@@ -75,6 +79,12 @@ test = [
     "opentelemetry-api>=1.20.0",
     # Only the tests read what was counted, which takes the SDK.
     "opentelemetry-sdk>=1.20.0",
+    # The extra's floor where that release has wheels, and on each later Python
+    # the first release that was built for it.
+    "pydantic>=2.7.0; python_version < '3.13'",
+    "pydantic>=2.9.0; python_version == '3.13'",
+    "pydantic>=2.12.0; python_version == '3.14'",
+    "pydantic>=2.14.0; python_version >= '3.15'",
     "pytest>=9.2.0",
     "redis>=8.0.0",
 ]
@@ -103,6 +113,9 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"src/paceapi/cache/namespace.py" = [
+    "A002",    # `type=` is what a declared type is called, as in msgspec and Pydantic
+]
 "examples/**" = [
     "D",       # the examples explain themselves in comments, as the docs show them
     "INP001",  # standalone scripts, not a package

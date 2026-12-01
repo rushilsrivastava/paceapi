@@ -3,7 +3,9 @@ revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15'",
-    "python_full_version < '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version < '3.13'",
 ]
 
 [[package]]
@@ -1296,6 +1298,9 @@ dependencies = [
 otel = [
     { name = "opentelemetry-api" },
 ]
+pydantic = [
+    { name = "pydantic" },
+]
 redis = [
     { name = "redis" },
 ]
@@ -1311,6 +1316,7 @@ dev = [
     { name = "mypy" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
+    { name = "pydantic" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "redis" },
@@ -1341,6 +1347,7 @@ test = [
     { name = "hypothesis" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
+    { name = "pydantic" },
     { name = "pytest" },
     { name = "redis" },
 ]
@@ -1353,10 +1360,11 @@ types = [
 [package.metadata]
 requires-dist = [
     { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.20.0" },
+    { name = "pydantic", marker = "extra == 'pydantic'", specifier = ">=2.7.0" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=8.0.0" },
     { name = "starlette", specifier = ">=0.44.0" },
 ]
-provides-extras = ["redis", "otel"]
+provides-extras = ["redis", "otel", "pydantic"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1369,6 +1377,10 @@ dev = [
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "opentelemetry-api", specifier = ">=1.20.0" },
     { name = "opentelemetry-sdk", specifier = ">=1.20.0" },
+    { name = "pydantic", marker = "python_full_version < '3.13'", specifier = ">=2.7.0" },
+    { name = "pydantic", marker = "python_full_version == '3.13.*'", specifier = ">=2.9.0" },
+    { name = "pydantic", marker = "python_full_version == '3.14.*'", specifier = ">=2.12.0" },
+    { name = "pydantic", marker = "python_full_version >= '3.15'", specifier = ">=2.14.0" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "redis", specifier = ">=8.0.0" },
@@ -1397,6 +1409,10 @@ test = [
     { name = "hypothesis", specifier = ">=6.170.27" },
     { name = "opentelemetry-api", specifier = ">=1.20.0" },
     { name = "opentelemetry-sdk", specifier = ">=1.20.0" },
+    { name = "pydantic", marker = "python_full_version < '3.13'", specifier = ">=2.7.0" },
+    { name = "pydantic", marker = "python_full_version == '3.13.*'", specifier = ">=2.9.0" },
+    { name = "pydantic", marker = "python_full_version == '3.14.*'", specifier = ">=2.12.0" },
+    { name = "pydantic", marker = "python_full_version >= '3.15'", specifier = ">=2.14.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "redis", specifier = ">=8.0.0" },
 ]

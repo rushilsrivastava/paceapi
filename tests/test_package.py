@@ -2,6 +2,8 @@
 
 import importlib.metadata
 import importlib.resources
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -66,6 +68,40 @@ def test_the_otel_extra_and_the_tests_agree_on_the_oldest_opentelemetry() -> Non
     assert extra == [api]
     # The API and the SDK are released together, and the tests need a matching pair.
     assert sdk == api.replace("opentelemetry-api", "opentelemetry-sdk")
+
+
+def test_the_pydantic_extra_and_the_tests_agree_on_the_oldest_pydantic() -> None:
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    extra = project["project"]["optional-dependencies"]["pydantic"]
+    tested = [line for line in project["dependency-groups"]["test"] if line.startswith("pydantic")]
+    floors, pythons = zip(*(line.split("; ") for line in tested), strict=True)
+    # The oldest Python is tested with the floor the extra promises. Each later one
+    # starts at the first release that has wheels for it, which cannot be older.
+    assert [floors[0]] == extra
+    assert list(floors) == sorted(floors, key=lambda floor: int(floor.split(".")[1]))
+    assert pythons == (
+        "python_version < '3.13'",
+        "python_version == '3.13'",
+        "python_version == '3.14'",
+        "python_version >= '3.15'",
+    )
+
+
+def test_a_cache_without_declared_types_never_imports_pydantic() -> None:
+    script = (
+        "import asyncio, sys\n"
+        "from paceapi import Cache\n"
+        "async def main():\n"
+        "    things = Cache(ttl=60).namespace('thing')\n"
+        "    await things.set('it', [1, 2])\n"
+        "    assert await things.get('it') == [1, 2]\n"
+        "asyncio.run(main())\n"
+        "print(sorted(name for name in sys.modules if name.startswith('pydantic')))\n"
+    )
+    done = subprocess.run(  # noqa: S603 - our own interpreter, running these few lines
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True
+    )
+    assert done.stdout.strip() == "[]"
 
 
 def test_the_built_wheel_is_type_checked_with_every_extra_installed() -> None:
