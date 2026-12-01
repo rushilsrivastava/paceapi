@@ -1,5 +1,7 @@
 """Which bucket a request counts against: one per route, however the route is reached."""
 
+from typing import TYPE_CHECKING, cast
+
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -9,6 +11,11 @@ from starlette.responses import Response
 from paceapi import FixedWindow, Limiter
 from paceapi.observe import DecisionEvent, StoreErrorEvent
 from paceapi.testing import FrozenClock
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from paceapi import Decision
 
 
 class Scopes:
@@ -165,6 +172,6 @@ async def test_the_scope_is_built_from_what_the_router_recorded(
     limiter, seen = watched()
     scope: dict[str, object] = {"type": "http", "method": "GET", "path": "/requested", **extra}
     scope["headers"] = []
-    policy = limiter.limit("5/minute")
+    policy = cast("Callable[..., Awaitable[Decision]]", limiter.limit("5/minute"))
     await policy(connection=HTTPConnection(scope), response=Response(), identity="ip:1")
     assert seen.seen == [expected]

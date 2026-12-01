@@ -1,6 +1,6 @@
 """The limiter: turns keys and rates into one decision."""
 
-from collections.abc import Awaitable, Callable, Generator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Generator, Sequence
 from contextlib import contextmanager
 from typing import Final, Literal, final
 
@@ -18,7 +18,9 @@ from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore
 from paceapi.stores.memory import MemoryStore
 
-type RateLimitDependency = Callable[..., Awaitable[Decision]]
+type RateLimitDependency = (
+    Callable[..., Awaitable[Decision]] | Callable[..., AsyncIterator[Decision]]
+)
 """What `Limiter.limit()` returns: something to wrap in FastAPI's `Depends`."""
 
 type RateSource = (
@@ -32,6 +34,9 @@ type CostSource = Callable[..., int] | Callable[..., Awaitable[int]]
 
 type MissingKeyPolicy = Literal["error", "skip"]
 """What a limit does when its key returns `None`: fail loudly, or not apply."""
+
+type CountPolicy = Literal["all", "failures"]
+"""Which requests a limit counts: every one, or only those that end in an error."""
 
 type MeterDependency = Callable[..., Awaitable[Meter]]
 """What `Limiter.meter()` returns: something to wrap in FastAPI's `Depends`."""
@@ -181,13 +186,15 @@ class Limiter:
         self._tell(lambda observer: observer.on_decision(event))
         return decision
 
-    def limit(
+    def limit(  # noqa: PLR0913 - each option is independent and keyword-only
         self,
         *rates: RateLike | RateSource,
         key: Key | None = None,
         cost: int | CostSource = 1,
         scope: str | None = None,
         on_missing_key: MissingKeyPolicy = "error",
+        count: CountPolicy = "all",
+        failures: Collection[int] | None = None,
     ) -> RateLimitDependency:
         """Make a rate limit to attach to FastAPI routes with `Depends`.
 
@@ -211,35 +218,43 @@ class Limiter:
                 Defaults to [`client_ip`][paceapi.keys.client_ip].
             cost: How much each request counts for, or a dependency that
                 returns it.
-            scope: By default each route is a scope of its own and keeps
-                its own bucket. Give a scope to share one bucket across every
-                route the limit is attached to.
-            on_missing_key: What to do when the key returns `None` or
-                an empty string.
-                `"error"` fails the request with
+            scope: By default each route keeps a bucket of its own. Give a
+                scope to share one across every route the limit is on.
+            on_missing_key: What to do when the key returns `None` or an
+                empty string. `"error"` fails the request with
                 [`MissingKeyError`][paceapi.errors.MissingKeyError], so a key
-                that silently names nobody cannot switch a limit off.
+                that names nobody cannot switch a limit off unnoticed.
                 `"skip"` means the limit does not apply to that request.
+            count: `"failures"` counts a request only if it ends in an
+                error, as a login throttle wants. A caller with no failures
+                left is turned away before the endpoint runs.
+            failures: The statuses that are failures, such as `{401, 403}`.
+                By default any status of 400 or above.
 
         Returns:
-            A dependency. It resolves to the
-            [`Decision`][paceapi.stores.limiting.Decision], if an endpoint
-            wants to read it.
+            A dependency that resolves to the
+            [`Decision`][paceapi.stores.limiting.Decision].
 
         Raises:
             TypeError: If no rate is given, an argument is of the wrong
                 kind, a rate dependency is mixed with other rates, or a
                 dependency takes a parameter that has no type.
             ValueError: If the cost is negative or could never fit the
-                rates, the scope is empty, or `on_missing_key` is not a
-                known policy.
+                rates, the scope is empty, or an option is not a known one.
             InvalidRateError: If a rate given as text cannot be read.
             ImportError: If FastAPI is not installed.
         """
         from paceapi.integrations.fastapi import rate_limit  # noqa: PLC0415 - only this needs FastAPI
 
         return rate_limit(
-            self, rates, key=key, cost=cost, scope=scope, on_missing_key=on_missing_key
+            self,
+            rates,
+            key=key,
+            cost=cost,
+            scope=scope,
+            on_missing_key=on_missing_key,
+            count=count,
+            failures=failures,
         )
 
     def meter(

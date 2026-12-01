@@ -311,6 +311,15 @@ def test_the_429_error_has_the_documented_types() -> None:
     assert_type(error.status_code, int)
 
 
+def test_a_limit_can_be_told_to_count_only_failures() -> None:
+    limiter = Limiter()
+    assert_type(limiter.limit("5/minute", count="failures"), RateLimitDependency)
+    assert_type(
+        limiter.limit("5/minute", count="failures", failures={401, 403}), RateLimitDependency
+    )
+    assert_type(limiter.limit("5/minute", count="all", failures=None), RateLimitDependency)
+
+
 async def a_meter_counts_and_answers_with_decisions(limiter: Limiter) -> None:
     budget = limiter.meter(
         "100/day", "5/second", key=client_ip, scope="chat", on_missing_key="skip"
@@ -396,6 +405,8 @@ if TYPE_CHECKING:
     Limiter().limit("1/minute", name="shared")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     ClientIP(["10.0.0.0/8"])  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     Limiter().meter("1/day", cost=2)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    Limiter().limit("1/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter().limit("1/minute", count="failures", failures=401)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     paceapi.Meter(Limiter(), "user:1", 100)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     PaceMiddleware(_an_app, limit="5/minute")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     PaceMiddleware(_an_app, limiter=Limiter(), limit=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

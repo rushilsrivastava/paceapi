@@ -1,12 +1,14 @@
 """Checks made when a limit is defined, so that a mistake never waits for a request."""
 
 import inspect
-from collections.abc import Callable, Sequence
-from typing import Final
+from collections.abc import Callable, Collection, Sequence
+from typing import Final, cast
 
 from paceapi.rates import Rate
 
 _MISSING_KEY_POLICIES: Final[frozenset[object]] = frozenset({"error", "skip"})
+_FIRST_ERROR: Final = 400
+_LAST_STATUS: Final = 599
 
 
 def check_limit(
@@ -66,6 +68,46 @@ def check_missing_key_policy(on_missing_key: object) -> None:
     if on_missing_key not in _MISSING_KEY_POLICIES:
         msg = f"on_missing_key must be 'error' or 'skip', not {on_missing_key!r}."
         raise ValueError(msg)
+
+
+def failure_statuses(count: object, failures: object) -> frozenset[int] | None:
+    """Read the two options that say which requests a limit counts.
+
+    Returns:
+        `None` if every request counts. Otherwise the statuses that make a
+        response a failure, where the empty set stands for any status of
+        400 or above.
+
+    Raises:
+        TypeError: If a status is not a whole number.
+        ValueError: If `count` is not a known choice, `failures` is given
+            without `count="failures"`, or a status is not an error status.
+    """
+    if count not in {"all", "failures"}:
+        msg = f"count must be 'all' or 'failures', not {count!r}."
+        raise ValueError(msg)
+    if failures is None:
+        return None if count == "all" else frozenset()
+    if count == "all":
+        msg = "failures only means something with count='failures'."
+        raise ValueError(msg)
+    statuses = frozenset(cast("Collection[object]", failures))
+    if not statuses:
+        msg = "failures needs at least one status, such as {401, 403}; leave it out for any error."
+        raise ValueError(msg)
+    for status in statuses:
+        if type(status) is not int:
+            msg = f"failures must hold statuses as whole numbers; got {status!r}."
+            raise TypeError(msg)
+        if not _FIRST_ERROR <= status <= _LAST_STATUS:
+            msg = f"failures must hold error statuses, 400 to 599; got {status}."
+            raise ValueError(msg)
+    return cast("frozenset[int]", statuses)
+
+
+def is_failure(status: int, statuses: frozenset[int]) -> bool:
+    """Whether a response status counts as a failure, given what `failure_statuses` read."""
+    return status in statuses if statuses else status >= _FIRST_ERROR
 
 
 def check_fits(cost: int, rates: Sequence[Rate]) -> None:

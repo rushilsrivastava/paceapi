@@ -53,7 +53,8 @@ async def test_looking_at_a_limit_in_redis_counts_nothing(redis_client: Redis, p
         await limiter.hit("user:1", "2/hour")
     out = await look(limiter, "user:1", ["2/hour"], scope="")
     assert (out.decision.allowed, out.decision.remaining, out.paid) == (False, 0, 0)
-    assert 0 < out.decision.retry_after <= 3600
+    # The sliding window can ask for up to two periods: this one has to end and then fade.
+    assert 0 < out.decision.retry_after <= 2 * 3600
 
 
 async def test_several_rates_work_on_a_cluster(cluster_client: RedisCluster, prefix: str) -> None:
