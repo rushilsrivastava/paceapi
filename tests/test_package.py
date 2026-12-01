@@ -2,6 +2,8 @@
 
 import importlib.metadata
 import importlib.resources
+import tomllib
+from pathlib import Path
 
 import paceapi
 
@@ -39,3 +41,12 @@ def test_public_api_is_exactly_what_all_declares() -> None:
 
 def test_py_typed_marker_ships_with_the_package() -> None:
     assert importlib.resources.files("paceapi").joinpath("py.typed").is_file()
+
+
+def test_the_redis_extra_and_the_tests_agree_on_the_oldest_redis_py() -> None:
+    # CI proves the floor through the test group, so the extra must promise the same one.
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    extra = project["project"]["optional-dependencies"]["redis"]
+    tested = [line for line in project["dependency-groups"]["test"] if line.startswith("redis")]
+    assert extra == tested
+    assert len(extra) == 1

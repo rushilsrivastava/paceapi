@@ -100,6 +100,10 @@ jobs:
       # from their floors (lowest-direct) to whatever is newest today (highest).
       - name: Install
         run: uv sync --no-default-groups --group test --resolution "$RESOLUTION" --upgrade
+      # The Redis store is tested against real servers, the same ones
+      # `just services` starts on a contributor's machine.
+      - name: Start Redis and Valkey
+        run: docker compose up -d --wait
       - name: Test
         run: uv run --no-sync coverage run -m pytest
       - name: Upload coverage data

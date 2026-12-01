@@ -52,6 +52,12 @@
       semanticCommitType: "ci",
     },
     {
+      description: "compose.yaml names a major version of each server on purpose, because each one is a version the tests promise to work with.",
+      matchManagers: ["docker-compose"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+    {
       description: "requires-python is the oldest supported Python. Raising it is a decision, not an update.",
       matchManagers: ["pep621"],
       matchDepTypes: ["requires-python"],

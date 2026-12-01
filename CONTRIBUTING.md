@@ -5,7 +5,9 @@ pass, and how changes are reviewed and released.
 
 ## Setup
 
-You need [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/).
+You need [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/), and
+Docker for the tests of the Redis store, which run against real Redis and
+Valkey servers.
 
 ```bash
 git clone https://github.com/rushilsrivastava/paceapi
@@ -23,6 +25,7 @@ or `pre-commit install`.
 | `just fmt` | Formats the code and applies safe lint fixes |
 | `just lint` | Lints without changing files |
 | `just types` | Type-checks with pyright and mypy, both in strict mode |
+| `just services` | Starts the Redis and Valkey servers the tests use |
 | `just test` | Runs the tests; extra arguments go to pytest |
 | `just cov` | Runs the tests under the 100% branch coverage gate |
 | `just docs` | Builds the documentation in strict mode |
@@ -37,7 +40,11 @@ or `pre-commit install`.
   `tests/typing/`.
 - **Public names have docstrings** in Google style; they become the API reference.
 - **No new runtime dependencies** without an issue agreeing to it first.
-  Starlette is the only required one.
+  Starlette is the only required one. Anything else is an optional extra,
+  imported only by the module that needs it.
+- **No fakes for Redis.** The Redis store is tested against the servers that
+  `just services` starts. Tests use their own key prefix and never flush a
+  database.
 - **No global state.** Configuration lives on instances you create and pass in.
 - **The docs only show code that a test runs.** A Python block on a docs page
   holds nothing but an include from `examples/` or `tests/`. To show something

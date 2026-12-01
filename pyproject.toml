@@ -31,6 +31,10 @@ Changelog = "https://github.com/rushilsrivastava/paceapi/blob/main/CHANGELOG.md"
 Issues = "https://github.com/rushilsrivastava/paceapi/issues"
 Source = "https://github.com/rushilsrivastava/paceapi"
 
+[project.optional-dependencies]
+# The floor here and in the test group below are kept the same by a test.
+redis = ["redis>=8.2.0"]
+
 [dependency-groups]
 dev = [
     { include-group = "docs" },
@@ -62,6 +66,7 @@ test = [
     "httpx2>=2.17.0",
     "hypothesis>=6.170.27",
     "pytest>=9.2.0",
+    "redis>=8.2.0",
 ]
 types = [
     "mypy>=2.4.1",

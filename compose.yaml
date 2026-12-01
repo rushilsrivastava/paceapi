@@ -1,0 +1,58 @@
+# The real servers the tests run against. `just services` starts them, and CI
+# does the same. The ports are not Redis's own, so nothing here can touch a
+# Redis you already run.
+services:
+  redis7:
+    image: redis:7
+    ports: ["127.0.0.1:6390:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  redis8:
+    image: redis:8
+    ports: ["127.0.0.1:6391:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  valkey8:
+    image: valkey/valkey:8
+    ports: ["127.0.0.1:6392:6379"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  # One node that owns every slot. It enforces the rule that the keys of one
+  # command share a slot exactly as a larger cluster does. The health check
+  # hands it the slots, then waits until it reports that it is ready.
+  #
+  # Redis refuses to start a cluster node whose bus port is open without TLS.
+  # This node's bus port is not published at all, so only the node itself can
+  # reach it, which is what the last option acknowledges.
+  cluster:
+    image: redis:8
+    command:
+      - redis-server
+      - --port
+      - "6393"
+      - --cluster-enabled
+      - "yes"
+      - --cluster-announce-ip
+      - 127.0.0.1
+      - --cluster-bus-port-protected-mode
+      - "no"
+    ports: ["127.0.0.1:6393:6393"]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - redis-cli -p 6393 cluster addslotsrange 0 16383 > /dev/null; redis-cli -p 6393 cluster info | grep -q cluster_state:ok
+      interval: 1s
+      timeout: 3s
+      retries: 30
