@@ -41,7 +41,7 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
     *,
     key: Key | None,
     cost: int | CostSource,
-    name: str | None,
+    scope: str | None,
     on_missing_key: MissingKeyPolicy,
 ) -> RateLimitDependency:
     """Build the dependency behind `Limiter.limit()`.
@@ -54,8 +54,8 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
         rates: The rates to enforce, or one dependency that returns them.
         key: Who each request is counted against. `None` means the caller's address.
         cost: How much each request counts for, or a dependency that returns it.
-        name: A bucket shared by every route this limit is attached to, or
-            `None` for a bucket per route.
+        scope: A name for one bucket shared by every route this limit is
+            attached to, or `None` for a bucket per route.
         on_missing_key: What to do when the key returns `None`.
 
     Returns:
@@ -66,10 +66,10 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
             rate dependency is mixed with other rates, or a dependency takes
             a parameter that has no type.
         ValueError: If the cost is negative or could never fit the rates,
-            the name is empty, or `on_missing_key` is not a known policy.
+            the scope is empty, or `on_missing_key` is not a known policy.
         InvalidRateError: If a rate given as text cannot be read.
     """
-    check_limit(rates, key=key, cost=cost, name=name, on_missing_key=on_missing_key)
+    check_limit(rates, key=key, cost=cost, scope=scope, on_missing_key=on_missing_key)
     sources = [rate for rate in rates if callable(rate)]
     fixed = tuple(as_rate(rate) for rate in rates if not callable(rate))
     if fixed and not callable(cost):
@@ -85,7 +85,7 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
         sources[0] if sources else fixed,
         key=client_ip if key is None else key,
         cost=cost,
-        name=name,
+        scope=scope,
         skip_missing_key=on_missing_key == "skip",
     )
 
@@ -106,11 +106,11 @@ class _RateLimit:
         *,
         key: Key,
         cost: int | CostSource,
-        name: str | None,
+        scope: str | None,
         skip_missing_key: bool,
     ) -> None:
         self._limiter = limiter
-        self._name = name
+        self._scope = scope
         self._skip_missing_key = skip_missing_key
         self._by_address = isinstance(key, ClientIP)
         parameters = [
@@ -140,7 +140,7 @@ class _RateLimit:
         cost = cast("int", resolved.get("cost", self._cost))
         if not self._limiter.enabled:
             return _not_limited(rates[0])
-        scope = route_scope(connection) if self._name is None else self._name
+        scope = route_scope(connection) if self._scope is None else self._scope
 
         # A blank key names nobody, just as `None` does. Counting it would put
         # every such caller in one bucket.
@@ -200,10 +200,9 @@ def _nobody(scope: str, *, by_address: bool) -> str:
     if by_address:
         return (
             f"The limit on {scope} counts callers by address, and the server gave no address "
-            "for this connection, as happens over a Unix socket. Have your proxy pass the "
-            "caller's address in a header it always sets, and key the limit on that, for "
-            "example with header('X-Real-IP'). Or pass on_missing_key='skip' if such "
-            "requests should not be limited."
+            "for this connection, as happens over a Unix socket. If your proxy is on the "
+            "other end of that socket, use key=ClientIP(trust_unix_socket=True). Or pass "
+            "on_missing_key='skip' if such requests should not be limited."
         )
     return (
         f"The key for the limit on {scope} returned nothing, so there is no one to count "

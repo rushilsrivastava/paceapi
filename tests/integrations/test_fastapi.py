@@ -108,9 +108,9 @@ def test_one_policy_on_two_routes_keeps_a_bucket_for_each() -> None:
         assert [client.get("/a").status_code, client.get("/b").status_code] == [429, 429]
 
 
-def test_a_named_policy_shares_one_bucket_across_routes() -> None:
+def test_a_policy_with_a_scope_shares_one_bucket_across_routes() -> None:
     limiter, _ = new_limiter()
-    with TestClient(two_routes(limiter.limit("1/minute", name="shared"))) as client:
+    with TestClient(two_routes(limiter.limit("1/minute", scope="shared"))) as client:
         assert [client.get("/a").status_code, client.get("/b").status_code] == [200, 429]
 
 
@@ -200,7 +200,7 @@ def test_a_missing_key_can_be_made_to_mean_not_limited() -> None:
 def test_with_two_limits_the_headers_describe_the_tighter_one(order: tuple[str, str]) -> None:
     limiter, _ = new_limiter()
     app = FastAPI()
-    dependencies = [Depends(limiter.limit(rate, name=rate)) for rate in order]
+    dependencies = [Depends(limiter.limit(rate, scope=rate)) for rate in order]
 
     @app.get("/both", dependencies=dependencies)
     async def both() -> str:
@@ -296,9 +296,9 @@ def test_a_policy_with_a_negative_cost_fails_when_it_is_defined() -> None:
         Limiter().limit("1/minute", cost=-1)
 
 
-def test_a_policy_with_an_empty_name_fails_when_it_is_defined() -> None:
-    with pytest.raises(ValueError, match="name"):
-        Limiter().limit("1/minute", name=" ")
+def test_a_policy_with_an_empty_scope_fails_when_it_is_defined() -> None:
+    with pytest.raises(ValueError, match="scope must not be empty"):
+        Limiter().limit("1/minute", scope=" ")
 
 
 def test_a_policy_with_an_unknown_missing_key_policy_fails_when_it_is_defined() -> None:

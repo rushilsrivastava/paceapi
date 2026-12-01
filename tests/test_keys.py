@@ -6,7 +6,7 @@ from typing import cast
 import pytest
 from starlette.requests import HTTPConnection
 
-from paceapi.keys import ClientIP, client_ip, combine, first_of, header
+from paceapi.keys import ClientIP, RequestHeader, client_ip, combine, first_of
 
 
 def connection(peer: str | None, **headers: str) -> HTTPConnection:
@@ -85,6 +85,44 @@ async def test_client_ip(key: ClientIP, peer: str, forwarded: str | None, expect
 @pytest.mark.anyio
 async def test_client_ip_is_none_without_a_peer() -> None:
     assert await client_ip(connection(None)) is None
+    assert await client_ip(connection(None, x_forwarded_for="6.6.6.6")) is None
+    assert await PROXIED(connection(None, x_forwarded_for="6.6.6.6")) is None
+
+
+OVER_A_SOCKET = ClientIP(trust_unix_socket=True)
+
+
+@pytest.mark.parametrize(
+    ("key", "forwarded", "expected"),
+    [
+        (OVER_A_SOCKET, "198.51.100.9", "ip:198.51.100.9"),
+        (OVER_A_SOCKET, "6.6.6.6, 198.51.100.9", "ip:198.51.100.9"),  # caller prepended a fake
+        (OVER_A_SOCKET, "2001:db8:1:2:3:4:5:6", "ip:2001:db8:1:2::/64"),
+        (
+            # A second proxy between the caller and the one on the socket.
+            ClientIP(trusted_proxies=["10.0.0.0/8"], trust_unix_socket=True),
+            "6.6.6.6, 198.51.100.9, 10.0.0.7",
+            "ip:198.51.100.9",
+        ),
+        (OVER_A_SOCKET, None, None),  # something local, not the proxy: nobody to name
+        (OVER_A_SOCKET, "not-an-address", None),
+    ],
+)
+@pytest.mark.anyio
+async def test_a_trusted_unix_socket_is_read_as_a_trusted_proxy(
+    key: ClientIP, forwarded: str | None, expected: str | None
+) -> None:
+    headers = {} if forwarded is None else {"x_forwarded_for": forwarded}
+    assert await key(connection(None, **headers)) == expected
+
+
+@pytest.mark.anyio
+async def test_trusting_a_unix_socket_changes_nothing_for_a_peer_with_an_address() -> None:
+    # The option is about connections with no address. This one has an address, and it is
+    # not a trusted proxy's, so what it forwards is ignored as always.
+    assert await OVER_A_SOCKET(connection("203.0.113.7", x_forwarded_for="6.6.6.6")) == (
+        "ip:203.0.113.7"
+    )
 
 
 @pytest.mark.anyio
@@ -113,7 +151,7 @@ def test_client_ip_rejects_an_impossible_prefix(prefix: int) -> None:
 
 @pytest.mark.anyio
 async def test_header_key_identifies_the_value_without_storing_it() -> None:
-    key = header("X-API-Key")
+    key = RequestHeader("X-API-Key")
     first = await key(connection("203.0.113.7", x_api_key="secret-one"))
     assert first is not None
     assert first.startswith("x-api-key:")
@@ -128,12 +166,12 @@ async def test_header_key_identifies_the_value_without_storing_it() -> None:
 async def test_header_key_is_none_when_the_header_is_missing_or_blank(
     headers: dict[str, str],
 ) -> None:
-    assert await header("x-api-key")(connection("203.0.113.7", **headers)) is None
+    assert await RequestHeader("x-api-key")(connection("203.0.113.7", **headers)) is None
 
 
 def test_header_needs_a_name() -> None:
     with pytest.raises(ValueError, match="name of a header"):
-        header(" ")
+        RequestHeader(" ")
 
 
 async def someone() -> str | None:
@@ -160,3 +198,11 @@ async def test_the_first_key_with_an_answer_is_used_as_it_is() -> None:
     either = composed(first_of(someone, someone))
     assert await either(key0=None, key1="a+b") == "a+b"
     assert await either(key0=None, key1=None) is None
+
+
+def test_header_keys_for_the_same_header_are_the_same_key() -> None:
+    assert RequestHeader("X-Tenant") == RequestHeader("x-tenant ")
+    assert RequestHeader("X-Tenant") != RequestHeader("X-Team")
+    assert len({RequestHeader("X-Tenant"), RequestHeader("x-tenant")}) == 1
+    assert RequestHeader("X-Tenant").name == "x-tenant"
+    assert repr(RequestHeader("X-Tenant")) == "RequestHeader(name='x-tenant')"

@@ -51,10 +51,12 @@ When a proxy talks to your app through a socket file, the server has no address
 for the other end, and `client_ip` cannot name anyone. A limit keyed on it
 fails each request and says why.
 
-Have the proxy put the caller's address in a header that it always sets
-itself, and key on that header. With nginx, that is
-`proxy_set_header X-Real-IP $remote_addr;` in its configuration and
-`key=header("X-Real-IP")` on the limit.
+Tell `ClientIP` that the socket is your proxy, with
+`key=ClientIP(trust_unix_socket=True)`. The caller is then read from
+`X-Forwarded-For`, as it is behind any proxy you trust. Only a process on the
+same machine can connect to a socket file, which is what makes this safe to
+say. If there are more proxies in front of that one, name them in
+`trusted_proxies` as well.
 
 ## IPv6 callers
 
@@ -65,9 +67,9 @@ counts exact addresses.
 
 ## A request header
 
-[`header("X-Real-IP")`][paceapi.keys.header] names the caller by the value of a
-header. The store holds a digest of the value, never the value itself, so
-nothing sensitive ends up in the store or in logs.
+[`RequestHeader("X-Tenant")`][paceapi.keys.RequestHeader] names the caller by
+the value of a header. The store holds a digest of the value, never the value
+itself, so nothing sensitive ends up in the store or in logs.
 
 !!! warning "Only for values the caller cannot choose"
 
@@ -76,8 +78,9 @@ nothing sensitive ends up in the store or in logs.
     That includes an API key header on a route that does not check the key
     first: someone guessing keys would never be limited.
 
-    Use `header()` for a header your own proxy sets. For credentials, key on
-    what your authentication found, as [Limiting by user](by-user.md) does.
+    Use `RequestHeader` for a header your own gateway sets, such as one that
+    carries the tenant. For credentials, key on what your authentication found,
+    as [Limiting by user](by-user.md) does.
 
 ## A function of your own
 
@@ -93,7 +96,7 @@ so a key of your own that uses one awaits it: `await client_ip(request)`.
 ## When a key has no answer
 
 A key may return `None`, or an empty string, meaning it cannot tell who the
-caller is. `header("X-Real-IP")` does when the header is missing, and
+caller is. `RequestHeader("X-Tenant")` does when the header is missing, and
 `client_ip` does over a Unix socket.
 
 By default the request then fails with

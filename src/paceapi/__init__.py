@@ -3,7 +3,7 @@
 from importlib.metadata import version
 
 from paceapi.errors import InvalidRateError, MissingKeyError, PaceError
-from paceapi.keys import ClientIP, client_ip, combine, first_of, header
+from paceapi.keys import ClientIP, RequestHeader, client_ip, combine, first_of
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import Limiter
@@ -26,13 +26,13 @@ __all__ = [
     "PaceError",
     "Rate",
     "RateLimitExceeded",
+    "RequestHeader",
     "SlidingWindow",
     "TokenBucket",
     "__version__",
     "client_ip",
     "combine",
     "first_of",
-    "header",
 ]
 
 __version__: str = version("paceapi")
