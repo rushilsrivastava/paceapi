@@ -1,24 +1,26 @@
 """The limiter: turns keys and rates into one decision."""
 
-import hashlib
-from collections.abc import Awaitable, Callable, Generator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Generator, Sequence
 from contextlib import contextmanager
 from typing import Final, Literal, final
-from urllib.parse import quote
 
 from paceapi.clock import Clock
 from paceapi.keys import Key
 from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
+from paceapi.ratelimit._buckets import combine, part
 from paceapi.ratelimit._guard import Guard, open_decision
 from paceapi.ratelimit._options import check_options, check_text, whole_cost
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit.algorithms import SlidingWindow
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
+from paceapi.ratelimit.meter import Meter
 from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore
 from paceapi.stores.memory import MemoryStore
 
-type RateLimitDependency = Callable[..., Awaitable[Decision]]
+type RateLimitDependency = (
+    Callable[..., Awaitable[Decision]] | Callable[..., AsyncIterator[Decision]]
+)
 """What `Limiter.limit()` returns: something to wrap in FastAPI's `Depends`."""
 
 type RateSource = (
@@ -33,8 +35,11 @@ type CostSource = Callable[..., int] | Callable[..., Awaitable[int]]
 type MissingKeyPolicy = Literal["error", "skip"]
 """What a limit does when its key returns `None`: fail loudly, or not apply."""
 
-_LONGEST_PART: Final = 128
-"""Key parts longer than this many characters are stored as a digest instead."""
+type CountPolicy = Literal["all", "failures"]
+"""Which requests a limit counts: every one, or only those that end in an error."""
+
+type MeterDependency = Callable[..., Awaitable[Meter]]
+"""What `Limiter.meter()` returns: something to wrap in FastAPI's `Depends`."""
 
 
 @final
@@ -119,7 +124,7 @@ class Limiter:
         self._report = Reporter()
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
         self._clock = clock
-        self._prefix = _part(prefix)
+        self._prefix = part(prefix)
         self._observers = tuple(observers)
         self._guard = Guard(
             MemoryStore() if store is None else store,
@@ -176,18 +181,20 @@ class Limiter:
         counted = await self._guard.apply(buckets, cost=cost, force=force, now=now)
         if isinstance(counted, Decision):  # the store failed, and this is the policy's answer
             return counted
-        decision = _combine(counted)
+        decision = combine(counted)
         event = DecisionEvent(key, scope, cost, decision)
         self._tell(lambda observer: observer.on_decision(event))
         return decision
 
-    def limit(
+    def limit(  # noqa: PLR0913 - each option is independent and keyword-only
         self,
         *rates: RateLike | RateSource,
         key: Key | None = None,
         cost: int | CostSource = 1,
         scope: str | None = None,
         on_missing_key: MissingKeyPolicy = "error",
+        count: CountPolicy = "all",
+        failures: Collection[int] | None = None,
     ) -> RateLimitDependency:
         """Make a rate limit to attach to FastAPI routes with `Depends`.
 
@@ -211,36 +218,84 @@ class Limiter:
                 Defaults to [`client_ip`][paceapi.keys.client_ip].
             cost: How much each request counts for, or a dependency that
                 returns it.
-            scope: By default each route is a scope of its own and keeps
-                its own bucket. Give a scope to share one bucket across every
-                route the limit is attached to.
-            on_missing_key: What to do when the key returns `None` or
-                an empty string.
-                `"error"` fails the request with
+            scope: By default each route keeps a bucket of its own. Give a
+                scope to share one across every route the limit is on.
+            on_missing_key: What to do when the key returns `None` or an
+                empty string. `"error"` fails the request with
                 [`MissingKeyError`][paceapi.errors.MissingKeyError], so a key
-                that silently names nobody cannot switch a limit off.
+                that names nobody cannot switch a limit off unnoticed.
                 `"skip"` means the limit does not apply to that request.
+            count: `"failures"` counts a request only if it ends in an
+                error, as a login throttle wants. A caller with no failures
+                left is turned away before the endpoint runs.
+            failures: The statuses that are failures, such as `{401, 403}`.
+                By default any status of 400 or above other than 429.
 
         Returns:
-            A dependency. It resolves to the
-            [`Decision`][paceapi.stores.limiting.Decision], if an endpoint
-            wants to read it.
+            A dependency that resolves to the
+            [`Decision`][paceapi.stores.limiting.Decision].
 
         Raises:
             TypeError: If no rate is given, an argument is of the wrong
                 kind, a rate dependency is mixed with other rates, or a
                 dependency takes a parameter that has no type.
             ValueError: If the cost is negative or could never fit the
-                rates, the scope is empty, or `on_missing_key` is not a
-                known policy.
+                rates, the scope is empty, or an option is not a known one.
             InvalidRateError: If a rate given as text cannot be read.
             ImportError: If FastAPI is not installed.
         """
         from paceapi.integrations.fastapi import rate_limit  # noqa: PLC0415 - only this needs FastAPI
 
         return rate_limit(
-            self, rates, key=key, cost=cost, scope=scope, on_missing_key=on_missing_key
+            self,
+            rates,
+            key=key,
+            cost=cost,
+            scope=scope,
+            on_missing_key=on_missing_key,
+            count=count,
+            failures=failures,
         )
+
+    def meter(
+        self,
+        *rates: RateLike | RateSource,
+        key: Key | None = None,
+        scope: str | None = None,
+        on_missing_key: MissingKeyPolicy = "error",
+    ) -> MeterDependency:
+        """Make a meter for FastAPI routes, for costs only known as the request goes on.
+
+        A request is let in while its caller has anything left, and gets a
+        429 if not. The endpoint then counts what the request cost with the
+        [`Meter`][paceapi.ratelimit.meter.Meter] this resolves to, which has
+        an example. Requests in flight together can take a caller past the
+        limit. A token bucket has that debt paid back before the caller is
+        let in again, and a window forgets it when the window has passed. A
+        meter made while the limiter is switched off never counts.
+
+        Args:
+            *rates: The rates to count against, or one dependency that
+                returns them.
+            key: Who is counted, resolved as a FastAPI dependency. `None`
+                means the caller's address.
+            scope: A name for one bucket shared across routes. By default
+                each route keeps its own.
+            on_missing_key: `"error"` fails a request whose key names
+                nobody. `"skip"` hands it a meter that counts nothing.
+
+        Returns:
+            A dependency that resolves to the request's meter.
+
+        Raises:
+            TypeError: If no rate is given or an argument is of the wrong kind.
+            ValueError: If the scope is empty or the policy is not a known one.
+            InvalidRateError: If a rate given as text cannot be read.
+            ImportError: If FastAPI is not installed.
+        """
+        from paceapi.integrations.fastapi import meter  # noqa: PLC0415 - only this needs FastAPI
+
+        return meter(self, rates, key=key, scope=scope, on_missing_key=on_missing_key)
 
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
@@ -268,27 +323,5 @@ class Limiter:
         # inside them alone, so every rate of one call lands in the same slot
         # and one script can update them together. The parts are encoded, so
         # they hold no braces of their own.
-        caller = f"{{{_part(scope)}:{_part(key)}}}"
+        caller = f"{{{part(scope)}:{part(key)}}}"
         return f"{self._prefix}:{caller}:{rate}:{self._algorithm.name}"
-
-
-def _part(text: str) -> str:
-    """Make one part of a storage key.
-
-    Percent-encoding leaves no ":" inside a part, so two parts can never run
-    together. A part that is long once encoded is replaced by a digest, so a
-    caller who controls the key cannot make the store hold arbitrarily large
-    strings. The "#" that marks a digest never appears in an encoded part.
-    """
-    encoded = quote(text, safe="", errors="surrogatepass")
-    if len(encoded) > _LONGEST_PART:
-        return "#" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-    return encoded
-
-
-def _combine(decisions: Sequence[Decision]) -> Decision:
-    """Reduce one decision per rate to the one the caller should act on."""
-    denied = [decision for decision in decisions if not decision.allowed]
-    if denied:
-        return max(denied, key=lambda decision: decision.retry_after)
-    return min(decisions, key=lambda decision: decision.remaining)

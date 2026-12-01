@@ -5,35 +5,21 @@ called, so the rest of paceapi works without FastAPI installed.
 """
 
 import inspect
-from collections.abc import Sequence
-from typing import Annotated, cast, final
+from collections.abc import Collection, Sequence
 
-from starlette.requests import HTTPConnection
-from starlette.responses import Response
-
-from paceapi.errors import MissingKeyError
-from paceapi.integrations._checks import check_fits, check_limit
-from paceapi.integrations._decisions import is_tightest_so_far, nobody, not_limited
-from paceapi.integrations._routes import route_scope
-from paceapi.keys import ClientIP, Key, client_ip
-from paceapi.ratelimit.exceeded import RateLimitExceeded
+from paceapi.integrations._checks import check_fits, check_limit, failure_statuses
+from paceapi.integrations._dependencies import Metered, OnlyFailures, RateLimit, key_parameter
+from paceapi.keys import Key, client_ip
 from paceapi.ratelimit.limiter import (
     CostSource,
+    CountPolicy,
     Limiter,
+    MeterDependency,
     MissingKeyPolicy,
     RateLimitDependency,
     RateSource,
 )
-from paceapi.rates import Rate, RateLike, as_rate
-from paceapi.stores.limiting import Decision
-
-try:
-    from fastapi import Depends
-except ModuleNotFoundError as _error:
-    if _error.name != "fastapi":  # FastAPI is installed, and something it needs is not
-        raise
-    _needs_fastapi = "Limiter.limit() builds a FastAPI dependency, so it needs FastAPI installed."
-    raise ImportError(_needs_fastapi) from None
+from paceapi.rates import RateLike, as_rate
 
 
 def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are independent
@@ -44,6 +30,8 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
     cost: int | CostSource,
     scope: str | None,
     on_missing_key: MissingKeyPolicy,
+    count: CountPolicy = "all",
+    failures: Collection[int] | None = None,
 ) -> RateLimitDependency:
     """Build the dependency behind `Limiter.limit()`.
 
@@ -58,6 +46,9 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
         scope: A name for one bucket shared by every route this limit is
             attached to, or `None` for a bucket per route.
         on_missing_key: What to do when the key returns `None`.
+        count: `"all"` to count every request, `"failures"` to count only
+            those that end in an error.
+        failures: The statuses that are failures, or `None` for any error.
 
     Returns:
         A callable for `Depends(...)`. It resolves to the decision.
@@ -71,92 +62,59 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
         InvalidRateError: If a rate given as text cannot be read.
     """
     check_limit(rates, key=key, cost=cost, scope=scope, on_missing_key=on_missing_key)
+    statuses = failure_statuses(count, failures)
     sources = [rate for rate in rates if callable(rate)]
     fixed = tuple(as_rate(rate) for rate in rates if not callable(rate))
     if fixed and not callable(cost):
         check_fits(cost, fixed)
-    return _RateLimit(
+    kind = RateLimit if statuses is None else OnlyFailures
+    return kind(
         limiter,
         sources[0] if sources else fixed,
         key=client_ip if key is None else key,
         cost=cost,
         scope=scope,
         skip_missing_key=on_missing_key == "skip",
+        statuses=statuses or frozenset(),
     )
 
 
-@final
-class _RateLimit:
-    """One rate limit, as something FastAPI can resolve.
+def meter(
+    limiter: Limiter,
+    rates: Sequence[RateLike | RateSource],
+    *,
+    key: Key | None,
+    scope: str | None,
+    on_missing_key: MissingKeyPolicy,
+) -> MeterDependency:
+    """Build the dependency behind `Limiter.meter()`.
 
-    FastAPI reads `__signature__` to learn what to inject. Building it here,
-    with the key wrapped in `Depends`, is what lets the key be any dependency
-    of the app's own, resolved once per request and shared with the endpoint.
+    Args:
+        limiter: The limiter that counts.
+        rates: The rates to count against, or one dependency that returns them.
+        key: Who is counted. `None` means the caller's address.
+        scope: A name for one bucket shared across routes, or `None` for a
+            bucket per route.
+        on_missing_key: What to do when the key returns `None`.
+
+    Returns:
+        A callable for `Depends(...)`. It resolves to the request's meter.
+
+    Raises:
+        TypeError: If no rate is given or an argument is of the wrong kind.
+        ValueError: If the scope is empty or `on_missing_key` is not a known policy.
+        InvalidRateError: If a rate given as text cannot be read.
     """
-
-    def __init__(  # noqa: PLR0913 - one private constructor carrying a policy's settings
-        self,
-        limiter: Limiter,
-        rates: tuple[Rate, ...] | RateSource,
-        *,
-        key: Key,
-        cost: int | CostSource,
-        scope: str | None,
-        skip_missing_key: bool,
-    ) -> None:
-        self._limiter = limiter
-        self._scope = scope
-        self._skip_missing_key = skip_missing_key
-        self._by_address = isinstance(key, ClientIP)
-        parameters = [
-            _injected("connection", HTTPConnection),
-            _injected("response", Response),
-            _injected("identity", Annotated[str | None, Depends(key)]),
-        ]
-        # A rate or cost that is a dependency becomes one more thing for
-        # FastAPI to resolve; a fixed one is simply kept.
-        self._rates: tuple[Rate, ...] = ()
-        if callable(rates):
-            parameters.append(_injected("rates", Annotated[object, Depends(rates)]))
-        else:
-            self._rates = rates
-        self._cost = 1
-        if callable(cost):
-            parameters.append(_injected("cost", Annotated[int, Depends(cost)]))
-        else:
-            self._cost = cost
-        self.__signature__ = inspect.Signature(parameters)
-
-    async def __call__(self, **resolved: object) -> Decision:
-        connection = cast("HTTPConnection", resolved["connection"])
-        response = cast("Response | None", resolved["response"])
-        identity = resolved["identity"]
-        rates = _rates_from(resolved["rates"]) if "rates" in resolved else self._rates
-        cost = cast("int", resolved.get("cost", self._cost))
-        if not self._limiter.enabled:
-            return not_limited(rates[0])
-        scope = route_scope(connection) if self._scope is None else self._scope
-
-        # A blank key names nobody, just as `None` does. Counting it would put
-        # every such caller in one bucket.
-        if identity is None or (isinstance(identity, str) and not identity.strip()):
-            if self._skip_missing_key:
-                return not_limited(rates[0])
-            raise MissingKeyError(nobody(scope, by_address=self._by_address))
-
-        decision = await self._limiter.hit(cast("str", identity), *rates, cost=cost, scope=scope)
-        style = self._limiter.headers
-        headers = {} if style is None else dict(style.headers(decision))
-        if not decision.allowed:
-            # Noted for the middleware, in case the app answers the 429 in a
-            # way of its own that leaves the headers off.
-            if headers:
-                is_tightest_so_far(connection, decision)
-            raise RateLimitExceeded(decision, headers=headers)
-        # A WebSocket has no response to put headers on.
-        if response is not None and headers and is_tightest_so_far(connection, decision):
-            response.headers.update(headers)
-        return decision
+    check_limit(rates, key=key, cost=1, scope=scope, on_missing_key=on_missing_key)
+    sources = [rate for rate in rates if callable(rate)]
+    fixed = tuple(as_rate(rate) for rate in rates if not callable(rate))
+    return Metered(
+        limiter,
+        sources[0] if sources else fixed,
+        key=client_ip if key is None else key,
+        scope=scope,
+        skip_missing_key=on_missing_key == "skip",
+    )
 
 
 def keys_signature(keys: Sequence[Key]) -> inspect.Signature:
@@ -172,23 +130,4 @@ def keys_signature(keys: Sequence[Key]) -> inspect.Signature:
         A signature with one keyword-only parameter per key, named `key0`,
         `key1` and so on.
     """
-    return inspect.Signature(
-        [
-            _injected(f"key{index}", Annotated[str | None, Depends(key)])
-            for index, key in enumerate(keys)
-        ]
-    )
-
-
-def _rates_from(value: object) -> tuple[Rate, ...]:
-    """Read what a rate dependency returned."""
-    if isinstance(value, (Rate, str)):
-        return (as_rate(value),)
-    if isinstance(value, Sequence) and value:
-        return tuple(as_rate(rate) for rate in cast("Sequence[RateLike]", value))
-    msg = f"A rate source must return a rate or a sequence of rates, not {value!r}."
-    raise TypeError(msg)
-
-
-def _injected(name: str, annotation: object) -> inspect.Parameter:
-    return inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation)
+    return inspect.Signature([key_parameter(index, key) for index, key in enumerate(keys)])

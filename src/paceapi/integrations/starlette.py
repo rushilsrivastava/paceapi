@@ -5,7 +5,7 @@ FastAPI in it. The middleware is for FastAPI apps as well.
 """
 
 import functools
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import cast, final
 
 from starlette.concurrency import run_in_threadpool
@@ -13,12 +13,12 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from paceapi.integrations._checks import check_scope
-from paceapi.integrations._decisions import tightest_decision
+from paceapi.integrations._checks import check_scope, failed_with
+from paceapi.integrations._decisions import tightest_decision, with_headers
 from paceapi.integrations._endpoints import connection_among, is_async_endpoint, named
 from paceapi.integrations._limit import ConnectionLimit
 from paceapi.keys import Key, client_ip
-from paceapi.ratelimit.limiter import Limiter, MissingKeyPolicy
+from paceapi.ratelimit.limiter import CountPolicy, Limiter, MissingKeyPolicy
 from paceapi.rates import Rate, RateLike
 
 
@@ -71,13 +71,22 @@ class PaceMiddleware:
             string. `"error"` fails the request with
             [`MissingKeyError`][paceapi.errors.MissingKeyError]. `"skip"`
             means the limit does not apply to that request.
+        count: `"failures"` counts a request only if its response is an
+            error, as a login throttle wants. It is counted before the
+            response is sent. A caller with no failures left is turned away
+            before the app runs.
+        failures: The statuses that are failures, such as `{401, 403}`. By
+            default any status of 400 or above other than 429.
 
     Raises:
         TypeError: If `limiter` is not a limiter, `limit` is not a rate or
-            several, the key needs more than the connection, or an argument
-            is of the wrong kind.
+            several, the key needs more than the connection, an argument is
+            of the wrong kind, or only failures are counted and there is no
+            `limit`.
         ValueError: If the cost is negative or could never fit the rates,
-            the scope is empty, or `on_missing_key` is not a known policy.
+            the scope is empty, `on_missing_key` or `count` is not a known
+            choice, or `failures` is given without `count="failures"` or
+            holds something other than error statuses.
         InvalidRateError: If a rate given as text cannot be read.
     """
 
@@ -91,6 +100,8 @@ class PaceMiddleware:
         cost: int = 1,
         scope: str = "app",
         on_missing_key: MissingKeyPolicy = "error",
+        count: CountPolicy = "all",
+        failures: Collection[int] | None = None,
     ) -> None:
         self._app = app
         self._limit = ConnectionLimit(
@@ -99,6 +110,8 @@ class PaceMiddleware:
             key=client_ip if key is None else key,
             cost=cost,
             on_missing_key=on_missing_key,
+            count=count,
+            failures=failures,
         )
         self._scope = _bucket_name(scope)
 
@@ -112,7 +125,8 @@ class PaceMiddleware:
         # It has to exist before they run, to still be here afterwards.
         scope.setdefault("state", {})
         connection = HTTPConnection(scope)
-        decision = await self._limit.count(connection, self._scope)
+        counted = await self._limit.count(connection, self._scope)
+        decision = None if counted is None else counted.decision
         if decision is not None and not decision.allowed:
             denied = self._limit.denied(decision)
             # The app's own error handlers sit inside this middleware and
@@ -122,34 +136,45 @@ class PaceMiddleware:
             await response(scope, receive, send)
             return
         style = limiter.headers
-        if style is None:
-            # Nothing is recorded either. Another limiter's headers further
-            # in must not be held back by a limit that sends none.
-            await self._app(scope, receive, send)
-            return
-        if decision is not None:
+        # A limiter that sends no headers records nothing either. Another
+        # limiter's headers further in must not be held back by it.
+        if style is not None and decision is not None:
             self._limit.record(connection, decision)
 
-        async def send_with_headers(message: Message) -> None:
+        async def watching(message: Message) -> None:
             # Whatever made the response, and whether or not it is an error,
             # it starts here. The headers describe the limit the caller is
             # closest to.
             if message["type"] == "http.response.start":
-                tightest = tightest_decision(connection)
-                if tightest is not None:
-                    message = _with_headers(message, style.headers(tightest))
+                tightest = None if style is None else tightest_decision(connection)
+                if style is not None and tightest is not None:
+                    message = with_headers(message, style.headers(tightest))
+                if counted is not None:
+                    # A failure is counted before its caller hears of it, so
+                    # that their next request finds it counted.
+                    await counted.finished(message["status"])
             await send(message)
 
-        await self._app(scope, receive, send_with_headers)
+        try:
+            await self._app(scope, receive, watching)
+        except Exception as error:
+            # An error nothing handled, which the server answers with a 500.
+            # One raised after the response started changes nothing, and a
+            # request that was cancelled is not told to the limit at all.
+            if counted is not None:
+                await counted.finished(failed_with(error))
+            raise
 
 
-def limited[**P](
+def limited[**P](  # noqa: PLR0913 - the same independent options as a limit anywhere else
     limiter: Limiter,
     *rates: RateLike,
     key: Key | None = None,
     cost: int = 1,
     scope: str | None = None,
     on_missing_key: MissingKeyPolicy = "error",
+    count: CountPolicy = "all",
+    failures: Collection[int] | None = None,
 ) -> Callable[[Callable[P, Response | Awaitable[Response]]], Callable[P, Awaitable[Response]]]:
     """Limit one Starlette endpoint.
 
@@ -183,6 +208,10 @@ def limited[**P](
             string: `"error"` fails the request with
             [`MissingKeyError`][paceapi.errors.MissingKeyError], and `"skip"`
             means the limit does not apply to it.
+        count: `"failures"` counts a request only if it fails, whether the
+            endpoint returns the error or raises it.
+        failures: The statuses that are failures, such as `{401, 403}`. By
+            default any status of 400 or above other than 429.
 
     Returns:
         A decorator. The endpoint it returns is always `async`; one that was
@@ -192,7 +221,9 @@ def limited[**P](
         TypeError: If no rate is given, an argument is of the wrong kind, or
             the key needs more than the request.
         ValueError: If the cost is negative or could never fit the rates,
-            the scope is empty, or `on_missing_key` is not a known policy.
+            the scope is empty, `on_missing_key` or `count` is not a known
+            choice, or `failures` is given without `count="failures"` or
+            holds something other than error statuses.
         InvalidRateError: If a rate given as text cannot be read.
     """
     if not rates:
@@ -204,6 +235,8 @@ def limited[**P](
         key=client_ip if key is None else key,
         cost=cost,
         on_missing_key=on_missing_key,
+        count=count,
+        failures=failures,
     )
     check_scope(scope)
 
@@ -211,49 +244,36 @@ def limited[**P](
         endpoint: Callable[P, Response | Awaitable[Response]],
     ) -> Callable[P, Awaitable[Response]]:
         name, bucket = named(endpoint, scope)
-        is_async = is_async_endpoint(endpoint)
+        if is_async_endpoint(endpoint):
+            run = cast("Callable[P, Awaitable[Response]]", endpoint)
+        else:
+            # As Starlette would have run it, had it not been wrapped.
+            run = functools.partial(run_in_threadpool, cast("Callable[P, Response]", endpoint))
 
         @functools.wraps(endpoint)
         async def limited_endpoint(*args: P.args, **kwargs: P.kwargs) -> Response:
             connection = connection_among(name, args, kwargs)
-            decision = await limit.count(connection, bucket)
-            if decision is not None:
-                limit.record(connection, decision)
-                if not decision.allowed:
-                    raise limit.denied(decision)
-            if is_async:
-                response = await cast("Callable[P, Awaitable[Response]]", endpoint)(*args, **kwargs)
-            else:
-                # As Starlette would have run it, had it not been wrapped.
-                blocking = cast("Callable[P, Response]", endpoint)
-                response = await run_in_threadpool(blocking, *args, **kwargs)
+            counted = await limit.count(connection, bucket)
+            if counted is None:
+                return await run(*args, **kwargs)
+            limit.record(connection, counted.decision)
+            if not counted.decision.allowed:
+                raise limit.denied(counted.decision)
+            try:
+                response = await run(*args, **kwargs)
+            except Exception as error:
+                await counted.finished(failed_with(error))
+                raise
             # Typed as a response, but code the type checker never saw may
             # return something else, and must not fail after it has run.
-            if decision is not None and isinstance(cast("object", response), Response):
+            if isinstance(cast("object", response), Response):
                 limit.describe(connection, response.headers)
+                await counted.finished(response.status_code)
             return response
 
         return limited_endpoint
 
     return decorate
-
-
-def _with_headers(start: Message, headers: Mapping[str, str]) -> Message:
-    """The start of a response with rate limit headers added, unless it has some already.
-
-    A response that carries any of them is left exactly as it is: they are
-    a route's own, or an upstream's, and ours mixed in would describe
-    nothing. The message is copied, because an app may send the same one
-    again.
-    """
-    present: list[tuple[bytes, bytes]] = list(start.get("headers", ()))
-    names = {name.lower() for name, _ in present}
-    ours = [
-        (name.lower().encode("latin-1"), value.encode("latin-1")) for name, value in headers.items()
-    ]
-    if any(name in names for name, _ in ours):
-        return start
-    return {**start, "headers": [*present, *ours]}
 
 
 # The arguments below are typed loosely on purpose: these guard callers the

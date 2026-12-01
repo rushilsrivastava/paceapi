@@ -70,6 +70,7 @@ nav:
           - Keys: learn/rate-limiting/keys.md
           - Limiting by user: learn/rate-limiting/by-user.md
           - Several limits: learn/rate-limiting/several-limits.md
+          - Counting what matters: learn/rate-limiting/counting.md
           - Headers and errors: learn/rate-limiting/headers-and-errors.md
           - Without FastAPI: learn/rate-limiting/starlette.md
           - Stores: learn/rate-limiting/stores.md

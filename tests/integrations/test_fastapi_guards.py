@@ -148,6 +148,7 @@ def test_a_fastapi_that_fails_to_import_is_not_reported_as_missing(
     broken = types.ModuleType("fastapi")  # installed, but without what paceapi needs from it
     monkeypatch.setitem(sys.modules, "fastapi", broken)
     monkeypatch.delitem(sys.modules, "paceapi.integrations.fastapi", raising=False)
+    monkeypatch.delitem(sys.modules, "paceapi.integrations._dependencies", raising=False)
     with pytest.raises(ImportError, match="cannot import name 'Depends'"):
         Limiter().limit("1/minute")
 
@@ -163,6 +164,7 @@ def test_a_fastapi_missing_one_of_its_own_dependencies_says_which(
     monkeypatch.setattr(broken, "__getattr__", missing, raising=False)
     monkeypatch.setitem(sys.modules, "fastapi", broken)
     monkeypatch.delitem(sys.modules, "paceapi.integrations.fastapi", raising=False)
+    monkeypatch.delitem(sys.modules, "paceapi.integrations._dependencies", raising=False)
     with pytest.raises(ModuleNotFoundError, match="pydantic"):
         Limiter().limit("1/minute")
 

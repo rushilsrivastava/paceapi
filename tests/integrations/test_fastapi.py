@@ -1,7 +1,7 @@
 """Rate limits as FastAPI dependencies."""
 
 import sys
-from typing import Annotated, cast
+from typing import TYPE_CHECKING, Annotated, cast
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, WebSocket
@@ -15,6 +15,9 @@ from paceapi.errors import MissingKeyError
 from paceapi.observe import DecisionEvent, StoreErrorEvent
 from paceapi.ratelimit.limiter import MissingKeyPolicy, RateLimitDependency
 from paceapi.testing import FrozenClock
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 
 class Scopes:
@@ -273,7 +276,7 @@ def test_a_websocket_route_can_be_limited_too() -> None:
 async def test_without_a_route_the_scope_is_the_request_path() -> None:
     seen = Scopes()
     limiter, _ = new_limiter(observers=[seen])
-    policy = limiter.limit("5/minute")
+    policy = cast("Callable[..., Awaitable[Decision]]", limiter.limit("5/minute"))
     scope = {"type": "http", "method": "GET", "path": "/raw", "client": ("203.0.113.7", 1)}
     connection = HTTPConnection({**scope, "headers": []})
     decision = await policy(connection=connection, response=Response(), identity="ip:203.0.113.7")
@@ -312,5 +315,6 @@ def test_limit_explains_itself_when_fastapi_is_not_installed(
 ) -> None:
     monkeypatch.setitem(sys.modules, "fastapi", None)
     monkeypatch.delitem(sys.modules, "paceapi.integrations.fastapi", raising=False)
+    monkeypatch.delitem(sys.modules, "paceapi.integrations._dependencies", raising=False)
     with pytest.raises(ImportError, match="needs FastAPI installed"):
         Limiter().limit("1/minute")

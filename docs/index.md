@@ -38,6 +38,9 @@ how long to wait.
 - **A store in trouble costs little:** a timeout, a rest for a store that
   keeps failing, and a fallback store. See
   [Failure modes](learn/rate-limiting/failure-modes.md).
+- **Counting what matters:** a meter for costs known only afterwards, limits
+  that count only failed requests, and limits on each WebSocket message. See
+  [Counting what matters](learn/rate-limiting/counting.md).
 - **Plain Starlette too:** middleware for a limit on the whole app, a
   decorator for one endpoint, and rate limit headers on every response. See
   [Without FastAPI](learn/rate-limiting/starlette.md).
@@ -46,7 +49,7 @@ how long to wait.
 
 ## What is planned
 
-- WebSocket limits and OpenTelemetry.
+- OpenTelemetry.
 - **Caching** for functions and HTTP responses, organised by namespace so
   related entries are invalidated together.
 - **Traffic management:** concurrency limits, deadlines and load shedding.

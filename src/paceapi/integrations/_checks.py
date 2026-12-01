@@ -1,12 +1,23 @@
 """Checks made when a limit is defined, so that a mistake never waits for a request."""
 
 import inspect
-from collections.abc import Callable, Sequence
-from typing import Final
+from collections.abc import Callable, Collection, Sequence
+from typing import Final, cast
 
+from starlette.exceptions import HTTPException
+from starlette.requests import ClientDisconnect
+from starlette.websockets import WebSocketDisconnect
+
+from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.rates import Rate
 
 _MISSING_KEY_POLICIES: Final[frozenset[object]] = frozenset({"error", "skip"})
+_FIRST_ERROR: Final = 400
+_TOO_MANY_REQUESTS: Final = 429
+
+UNHANDLED: Final = 500
+"""The status of the response to an error that nothing handled."""
+_LAST_STATUS: Final = 599
 
 
 def check_limit(
@@ -66,6 +77,74 @@ def check_missing_key_policy(on_missing_key: object) -> None:
     if on_missing_key not in _MISSING_KEY_POLICIES:
         msg = f"on_missing_key must be 'error' or 'skip', not {on_missing_key!r}."
         raise ValueError(msg)
+
+
+def failure_statuses(count: object, failures: object) -> frozenset[int] | None:
+    """Read the two options that say which requests a limit counts.
+
+    Returns:
+        `None` if every request counts. Otherwise the statuses that make a
+        response a failure, where the empty set stands for any status of
+        400 or above other than 429.
+
+    Raises:
+        TypeError: If `failures` is not a collection of whole numbers.
+        ValueError: If `count` is not a known choice, `failures` is given
+            without `count="failures"`, or a status is not an error status.
+    """
+    if count not in {"all", "failures"}:
+        msg = f"count must be 'all' or 'failures', not {count!r}."
+        raise ValueError(msg)
+    if failures is None:
+        return None if count == "all" else frozenset()
+    if count == "all":
+        msg = "failures only means something with count='failures'."
+        raise ValueError(msg)
+    if isinstance(failures, str) or not isinstance(failures, Collection):
+        msg = f"failures must be a set of statuses, such as {{401, 403}}; got {failures!r}."
+        raise TypeError(msg)
+    statuses = frozenset(cast("Collection[object]", failures))
+    if not statuses:
+        msg = "failures needs at least one status, such as {401, 403}; leave it out for any error."
+        raise ValueError(msg)
+    for status in statuses:
+        if type(status) is not int:
+            msg = f"failures must hold statuses as whole numbers; got {status!r}."
+            raise TypeError(msg)
+        if not _FIRST_ERROR <= status <= _LAST_STATUS:
+            msg = f"failures must hold error statuses, 400 to 599; got {status}."
+            raise ValueError(msg)
+    return cast("frozenset[int]", statuses)
+
+
+def is_failure(status: int | None, statuses: frozenset[int]) -> bool:
+    """Whether a request that ended with a status failed, given what `failure_statuses` read.
+
+    Unless the statuses are listed, a 429 is not a failure: being told to
+    slow down, by this limit or another, is not the caller getting it wrong.
+    No status at all is how `failed_with` says an error is nobody's failure.
+    """
+    if status is None:
+        return False
+    if statuses:
+        return status in statuses
+    return status >= _FIRST_ERROR and status != _TOO_MANY_REQUESTS
+
+
+def failed_with(error: Exception) -> int | None:
+    """The status an error that escaped an endpoint counts as.
+
+    Returns:
+        The status of an `HTTPException`, and 500 for anything else, which
+        is what an error nothing handles is answered with. `None` if the
+        error is nobody's failure: the request was turned away by another
+        limit, or its caller went away.
+    """
+    if isinstance(error, (RateLimitExceeded, ClientDisconnect, WebSocketDisconnect)):
+        return None
+    if isinstance(error, HTTPException):
+        return error.status_code
+    return UNHANDLED
 
 
 def check_fits(cost: int, rates: Sequence[Rate]) -> None:

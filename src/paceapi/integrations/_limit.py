@@ -4,20 +4,56 @@ The Starlette middleware and decorator share this. Everything that can be
 checked without a request is checked when the limit is made.
 """
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import cast, final
 
 from starlette.datastructures import MutableHeaders
 from starlette.requests import HTTPConnection
 
 from paceapi.errors import MissingKeyError
-from paceapi.integrations._checks import check_cost, check_fits, check_missing_key_policy
+from paceapi.integrations._checks import (
+    check_cost,
+    check_fits,
+    check_missing_key_policy,
+    failure_statuses,
+    is_failure,
+)
 from paceapi.integrations._decisions import is_tightest_so_far, nobody, tightest_decision
 from paceapi.keys import ClientIP, Key, resolve, takes_connection
+from paceapi.ratelimit._peek import look
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import Limiter
 from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Decision
+
+
+@final
+class Counted:
+    """A request a limit has looked at, and what the limit still has to do when it is over.
+
+    Attributes:
+        decision: Whether the request may go ahead.
+    """
+
+    def __init__(
+        self, decision: Decision, settle: Callable[[int | None], Awaitable[None]] | None = None
+    ) -> None:
+        self.decision = decision
+        self._settle = settle
+
+    async def finished(self, status: int | None) -> None:
+        """Tell the limit how the request ended. One that counts only failures counts now.
+
+        Only the first telling counts, so a response that fails after it
+        has started is not counted twice.
+
+        Args:
+            status: The status of the response, or `None` for an ending that
+                is nobody's failure.
+        """
+        settle, self._settle = self._settle, None
+        if settle is not None:
+            await settle(status)
 
 
 @final
@@ -28,14 +64,15 @@ class ConnectionLimit:
     checker never saw.
 
     Raises:
-        TypeError: If an argument is of the wrong kind, or the key needs more
-            than the connection.
+        TypeError: If an argument is of the wrong kind, the key needs more
+            than the connection, or only failures are counted and there are
+            no rates.
         ValueError: If the cost is negative or could never fit the rates, or
-            `on_missing_key` is not a known policy.
+            an option is not a known one.
         InvalidRateError: If a rate given as text cannot be read.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - one private constructor carrying a limit's settings
         self,
         limiter: object,
         rates: Sequence[object],
@@ -43,6 +80,8 @@ class ConnectionLimit:
         key: object,
         cost: object,
         on_missing_key: object,
+        count: object = "all",
+        failures: object = None,
     ) -> None:
         if not isinstance(limiter, Limiter):
             msg = f"limiter must be a Limiter; got {limiter!r}."
@@ -60,16 +99,20 @@ class ConnectionLimit:
         self._cost = cast("int", cost)
         check_missing_key_policy(on_missing_key)
         self._skip_missing_key = on_missing_key == "skip"
+        self._statuses = failure_statuses(count, failures)
         if self.rates:
             check_fits(self._cost, self.rates)
+        elif self._statuses is not None:
+            msg = "count='failures' needs a limit to count them against, such as '5/minute'."
+            raise TypeError(msg)
 
-    async def count(self, connection: HTTPConnection, scope: str) -> Decision | None:
-        """Count a request against the limit.
+    async def count(self, connection: HTTPConnection, scope: str) -> Counted | None:
+        """Count a request on its way in, or look at it if only failures are counted.
 
         Returns:
-            The decision, or `None` if the limit does not apply: there are no
-            rates, the limiter is switched off, or the key named nobody and
-            that was to be skipped.
+            What it came to, or `None` if the limit does not apply: there
+            are no rates, the limiter is switched off, or the key named
+            nobody and that was to be skipped.
 
         Raises:
             MissingKeyError: If the key named nobody and that is an error.
@@ -86,7 +129,18 @@ class ConnectionLimit:
             raise MissingKeyError(nobody(scope, by_address=by_address))
         # A key that is not text is refused by the limiter, which says how to fix it.
         who = cast("str", identity)
-        return await self.limiter.hit(who, *self.rates, cost=self._cost, scope=scope)
+        statuses = self._statuses
+        if statuses is None:
+            return Counted(await self.limiter.hit(who, *self.rates, cost=self._cost, scope=scope))
+        seen = await look(self.limiter, who, self.rates, scope=scope)
+        # A unit the look itself counted is one a failure need not count.
+        owed = self._cost - seen.paid
+
+        async def settle(status: int | None) -> None:
+            if is_failure(status, statuses) and owed > 0:
+                await self.limiter.hit(who, *self.rates, cost=owed, scope=scope, force=True)
+
+        return Counted(seen.decision, settle)
 
     def denied(self, decision: Decision) -> RateLimitExceeded:
         """The 429 for a request that a decision turned away."""

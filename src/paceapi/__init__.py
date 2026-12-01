@@ -14,6 +14,7 @@ from paceapi.keys import (
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import Limiter
+from paceapi.ratelimit.meter import Meter
 from paceapi.rates import DAY, HOUR, MINUTE, SECOND, Rate
 from paceapi.stores.limiting import Decision
 from paceapi.stores.memory import MemoryStore
@@ -29,6 +30,7 @@ __all__ = [
     "InvalidRateError",
     "Limiter",
     "MemoryStore",
+    "Meter",
     "MissingKeyError",
     "PaceError",
     "Rate",
