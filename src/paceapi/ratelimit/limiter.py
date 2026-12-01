@@ -10,6 +10,7 @@ from paceapi.clock import Clock
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit.algorithms import SlidingWindow
+from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
 from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore
 from paceapi.stores.memory import MemoryStore
@@ -52,6 +53,8 @@ class Limiter:
         observers: Told about every decision and every store failure. Their
             methods are called synchronously. An observer that raises is
             logged, at most once a minute, and otherwise ignored.
+        headers: How web integrations describe a decision in response
+            headers. `None` sends none, apart from `Retry-After` on a denial.
 
     Raises:
         TypeError: If `store` or `algorithm` is a class instead of an
@@ -60,6 +63,7 @@ class Limiter:
 
     Attributes:
         enabled: Whether the limiter is limiting. It can be changed at any time.
+        headers: The header style web integrations use, or `None`.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and keyword-only
@@ -72,9 +76,11 @@ class Limiter:
         enabled: bool = True,
         on_store_error: StoreErrorPolicy = "allow",
         observers: Sequence[Observer] = (),
+        headers: HeaderStyle | None = X_RATE_LIMIT,
     ) -> None:
         _check_options(store, algorithm, on_store_error, observers)
         self.enabled = enabled
+        self.headers: Final = headers
         self._report = Reporter()
         self._store: LimiterStore = MemoryStore() if store is None else store
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
