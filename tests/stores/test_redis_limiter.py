@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from redis.asyncio import Redis, RedisCluster, from_url
 
 from paceapi import Decision, Limiter, MemoryStore
+from paceapi.ratelimit._peek import look
 from paceapi.stores.redis import RedisStore
 from tests.ratelimit.failing import Seen
 from tests.stores.servers import SERVERS, address, far_away
@@ -41,6 +42,18 @@ async def test_two_limiters_on_one_server_share_a_count(redis_client: Redis, pre
     taken = [await limiter.hit("user:1", "3/hour") for limiter in (here, there, here, there)]
     assert [decision.allowed for decision in taken] == [True, True, True, False]
     assert (await there.hit("user:2", "3/hour")).allowed
+
+
+async def test_looking_at_a_limit_in_redis_counts_nothing(redis_client: Redis, prefix: str) -> None:
+    limiter = Limiter(RedisStore(redis_client), prefix=prefix)
+    for _ in range(5):
+        seen = await look(limiter, "user:1", ["2/hour"], scope="")
+        assert (seen.decision.allowed, seen.decision.remaining, seen.paid) == (True, 2, 0)
+    for _ in range(2):
+        await limiter.hit("user:1", "2/hour")
+    out = await look(limiter, "user:1", ["2/hour"], scope="")
+    assert (out.decision.allowed, out.decision.remaining, out.paid) == (False, 0, 0)
+    assert 0 < out.decision.retry_after <= 3600
 
 
 async def test_several_rates_work_on_a_cluster(cluster_client: RedisCluster, prefix: str) -> None:
