@@ -60,11 +60,73 @@ The response headers describe the limit the caller is closest to using up.
 
 ## Requests that count for more
 
-Some requests are heavier than others. `cost` says how much one counts for:
+Three things decide what a request does to an allowance:
+
+- **Which bucket it counts against.** That is the limit's `scope`, its key and
+  its rate. Without a `scope`, each route has a bucket of its own.
+- **How much it counts for.** That is the `cost`, which is one unless you say
+  otherwise.
+- **When that amount is known.** A number when the limit is made, a dependency
+  that works it out from the request, or a meter for a cost that is only known
+  once the work is under way.
+
+### A fixed cost, for routes that share an allowance
 
 ```python
 --8<-- "examples/several_limits.py:cost"
 ```
 
-Like the key and the rate, the cost can be a dependency: one that returns the
-number of items in a batch, for example.
+A search and an export draw on one allowance of sixty a minute, and an export
+takes ten of it. This is where a fixed cost earns its place: routes that share
+a `scope` and are not equally heavy. On a route with a bucket to itself, a
+fixed cost only restates the rate. `"60/minute"` at a cost of ten is
+`"6/minute"`.
+
+A limit on a router has one cost for every route on it. A second limit with
+the same `scope` on one of those routes does not replace that cost. Both
+count, so the route takes the two costs added together. To give routes
+different costs, put the limit on each route, as above. Or keep one limit on
+the router, and let its cost depend on the route:
+
+```python
+--8<-- "examples/several_limits.py:by-route"
+```
+
+```python
+--8<-- "examples/several_limits.py:by-route-router"
+```
+
+The cost is a dependency that looks at which route matched, so each request
+is counted once, at its own route's cost. A route's name is the name of its
+endpoint function, unless you gave it another with `name=`.
+
+### A cost worked out from the request
+
+The cost can be a dependency, like the key and the rate. FastAPI resolves it
+before the endpoint runs:
+
+```python
+--8<-- "examples/several_limits.py:batch"
+```
+
+```python
+--8<-- "examples/several_limits.py:dynamic"
+```
+
+A batch counts for as many items as it holds. One that does not fit what is
+left gets a 429 and counts for nothing, so a smaller one can still use what
+remains. A cost that changes from one request to the next makes sense with or
+without a `scope`.
+
+Keep the largest cost within the rate. A cost bigger than the whole allowance
+can never fit, and is turned away every time. Here the model stops a batch at
+fifty items, and a longer one is refused as invalid before it is counted.
+
+### A cost known only once the work is done
+
+Some costs cannot be known before the endpoint runs: the tokens a model's
+reply used, or the rows a query returned. For those,
+[`limiter.meter()`](counting.md#a-cost-you-only-know-afterwards) lets the
+request in while anything is left, and the endpoint counts the cost itself.
+`meter.charge(n)` counts it whether or not it fits, and `meter.take(n)` only
+if it does.
