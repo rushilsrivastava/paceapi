@@ -44,6 +44,9 @@ how long to wait.
 - **In your API's documentation:** a limited route can show its 429 in
   OpenAPI, and the IETF draft's `RateLimit` headers are there to try. See
   [Headers and errors](learn/rate-limiting/headers-and-errors.md).
+- **Watching it work:** an observer is told of every decision and every store
+  failure, and one for OpenTelemetry is included. See
+  [Observability](learn/observability.md).
 - **Plain Starlette too:** middleware for a limit on the whole app, a
   decorator for one endpoint, and rate limit headers on every response. See
   [Without FastAPI](learn/rate-limiting/starlette.md).
@@ -52,7 +55,6 @@ how long to wait.
 
 ## What is planned
 
-- OpenTelemetry.
 - **Caching** for functions and HTTP responses, organised by namespace so
   related entries are invalidated together.
 - **Traffic management:** concurrency limits, deadlines and load shedding.

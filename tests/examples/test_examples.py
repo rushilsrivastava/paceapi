@@ -5,15 +5,21 @@ keep the documentation true.
 """
 
 import importlib.util
+import logging
 import math
 from pathlib import Path
 from types import ModuleType
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from starlette.applications import Starlette
 
 from paceapi import FixedWindow, Limiter, TokenBucket
+from paceapi.integrations.otel import OTelObserver
+from paceapi.observe import StoreErrorEvent
 from paceapi.ratelimit.headers import IETF_RATE_LIMIT
 from paceapi.testing import FrozenClock
 
@@ -48,8 +54,10 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     assert names == [
         "anonymous_or_user",
         "every_response",
+        "logging_observer",
         "login_attempts",
         "openapi_429",
+        "otel_metrics",
         "per_ip",
         "per_user",
         "plan_tiers",
@@ -193,6 +201,61 @@ def test_openapi_429_documents_the_limited_routes_and_sends_the_drafts_headers()
     # The example's own limiter sends the draft's headers as well.
     with TestClient(module.app) as client:
         assert "ratelimit-policy" in client.get("/reports/2024").headers
+
+
+def test_the_logging_observer_logs_requests_turned_away_and_not_who_sent_them(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    module = load("logging_observer")
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow(), observers=[module.LogDenials()])
+    app = module.create_app(limiter)
+    with caplog.at_level(logging.INFO, logger="myapp.ratelimit"), TestClient(app) as client:
+        assert codes(client, "/search", 3) == [200, 200, 429]
+    assert [record.getMessage() for record in caplog.records] == [
+        "Turned away on GET /search, which allows 2/60s"
+    ]
+    assert "testclient" not in caplog.text  # the caller's key is in the event, and left there
+
+
+def test_the_logging_observer_logs_a_store_failure_and_what_became_of_the_request(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    observer = load("logging_observer").LogDenials()
+    with caplog.at_level(logging.INFO, logger="myapp.ratelimit"):
+        observer.on_store_error(StoreErrorEvent(ConnectionError("no route to host"), "allow"))
+    assert [record.getMessage() for record in caplog.records] == [
+        "The rate limit store failed (no route to host). What became of the request: allow"
+    ]
+
+
+def test_otel_metrics_counts_decisions_under_the_documented_names() -> None:
+    reader = InMemoryMetricReader()
+    observer = OTelObserver(meter_provider=MeterProvider(metric_readers=[reader]))
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow(), observers=[observer])
+    with TestClient(load("otel_metrics").create_app(limiter)) as client:
+        assert codes(client, "/search", 3) == [200, 200, 429]
+    data = reader.get_metrics_data()
+    assert data is not None
+    metrics = [
+        metric
+        for resource in data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+    ]
+    assert [metric.name for metric in metrics] == ["paceapi.ratelimit.decisions"]
+    counted = {
+        (point.attributes["paceapi.allowed"], point.attributes["paceapi.kind"]): point.value
+        for point in metrics[0].data.data_points
+        if isinstance(point, NumberDataPoint) and point.attributes is not None
+    }
+    assert counted == {(True, "count"): 2, (False, "count"): 1}
+    one = metrics[0].data.data_points[0]
+    assert dict(one.attributes or {}) | {"paceapi.allowed": True} == {
+        "paceapi.scope": "GET /search",
+        "paceapi.rate": "2/60s",
+        "paceapi.allowed": True,
+        "paceapi.kind": "count",
+    }
 
 
 def test_the_token_budget_is_charged_what_each_request_used() -> None:
