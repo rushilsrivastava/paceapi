@@ -1,4 +1,4 @@
-"""FastAPI integration: rate limits as dependencies.
+"""FastAPI integration: rate limits as dependencies, and their 429 in OpenAPI.
 
 This module needs FastAPI. It is imported when `Limiter.limit()` is first
 called, so the rest of paceapi works without FastAPI installed.
@@ -6,9 +6,11 @@ called, so the rest of paceapi works without FastAPI installed.
 
 import inspect
 from collections.abc import Collection, Sequence
+from typing import cast
 
 from paceapi.integrations._checks import check_fits, check_limit, failure_statuses
 from paceapi.integrations._dependencies import Metered, OnlyFailures, RateLimit, key_parameter
+from paceapi.integrations._openapi import too_many
 from paceapi.keys import Key, client_ip
 from paceapi.ratelimit.limiter import (
     CostSource,
@@ -115,6 +117,43 @@ def meter(
         scope=scope,
         skip_missing_key=on_missing_key == "skip",
     )
+
+
+def too_many_requests(*limiters: Limiter) -> dict[int | str, dict[str, object]]:
+    """Describe a rate limit's 429 for the app's OpenAPI document.
+
+    FastAPI cannot tell from a dependency that a route may answer 429, so
+    say it where the limit is, with FastAPI's own `responses` argument:
+
+    ```python
+    limit = Depends(limiter.limit("100/minute"))
+    router = APIRouter(dependencies=[limit], responses=too_many_requests(limiter))
+    ```
+
+    It works the same on one route and on the app. On the app it documents
+    every route, which is what a limit in
+    [`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] needs.
+
+    Args:
+        *limiters: The limiters whose limits can turn a request away. The
+            response is described with the headers their header styles
+            send, as well as `Retry-After`.
+
+    Returns:
+        A mapping with the one key 429, to pass as `responses` or to merge
+        with the responses a route documents itself.
+
+    Raises:
+        TypeError: If no limiter is given, or something that is not one.
+    """
+    if not limiters:
+        msg = "too_many_requests() needs at least one limiter, to know which headers a 429 has."
+        raise TypeError(msg)
+    for limiter in limiters:
+        if not isinstance(cast("object", limiter), Limiter):
+            msg = f"too_many_requests() takes limiters; got {limiter!r}."
+            raise TypeError(msg)
+    return {429: too_many(limiters)}
 
 
 def keys_signature(keys: Sequence[Key]) -> inspect.Signature:

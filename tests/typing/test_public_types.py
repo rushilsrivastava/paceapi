@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal, assert_type
 
 import pytest
 import redis.asyncio
+from fastapi import APIRouter, FastAPI
 from starlette.endpoints import HTTPEndpoint
 from starlette.middleware import Middleware
 from starlette.requests import HTTPConnection, Request
@@ -34,7 +35,7 @@ from paceapi import (
     first_of,
 )
 from paceapi.clock import Clock
-from paceapi.integrations.fastapi import keys_signature, rate_limit
+from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
 from paceapi.integrations.starlette import PaceMiddleware, limited
 from paceapi.keys import ConnectionKey, Key, resolve, takes_connection
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
@@ -300,6 +301,22 @@ def test_the_fastapi_integration_has_the_documented_types() -> None:
     built = rate_limit(limiter, ["5/minute"], key=None, cost=1, scope=None, on_missing_key="error")
     assert_type(built, RateLimitDependency)
     assert list(keys_signature([client_ip, _user_key]).parameters) == ["key0", "key1"]
+
+
+def test_the_documented_429_is_what_fastapi_takes_as_responses() -> None:
+    limiter = Limiter()
+    documented = too_many_requests(limiter, Limiter(headers=None))
+    assert_type(documented, dict[int | str, dict[str, object]])
+    # FastAPI's own `responses` arguments take it as it is, and merged with others.
+    app = FastAPI(responses=documented)
+    router = APIRouter(responses={**documented, 404: {"description": "Not found"}})
+
+    @router.get("/", responses=too_many_requests(limiter))
+    async def index() -> dict[str, str]:
+        return {}
+
+    app.include_router(router, responses=documented)
+    assert list(documented) == [429]
 
 
 def test_the_429_error_has_the_documented_types() -> None:
