@@ -4,17 +4,22 @@ The documentation shows these files as they are, so these tests are what
 keep the documentation true.
 """
 
+import asyncio
 import importlib.util
 import logging
 import math
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
-from types import ModuleType
+from types import GenericAlias, ModuleType
+from typing import cast
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
+from pydantic import BaseModel
 from starlette.applications import Starlette
 
 from paceapi import Cache, Decision, FixedWindow, Limiter, Rate, TokenBucket
@@ -54,6 +59,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     assert names == [
         "anonymous_or_user",
         "cache_basics",
+        "cache_typed",
         "every_response",
         "fastapi_users",
         "from_slowapi",
@@ -98,6 +104,39 @@ def test_cache_basics_loads_a_profile_once_and_again_when_it_has_changed() -> No
         assert client.get("/users/2").json() == {"name": "Grace"}
         assert module.LOADS == [1, 2, 1, 2]
         assert client.get("/users/3").status_code == 404
+
+
+def test_cache_typed_gives_orders_back_as_orders() -> None:
+    module = load("cache_typed")
+    cache = Cache(clock=FrozenClock())
+    with TestClient(module.create_app(cache)) as client:
+        first = client.get("/users/1/orders").json()
+        assert first == [{"id": 10, "total": "19.99", "placed_at": "2026-11-03T09:30:00Z"}]
+        assert client.get("/users/1/orders").json() == first
+        assert module.LOADS == [1]  # the second request never reached the database
+        new = {"id": 11, "total": "5.00", "placed_at": "2026-12-01T12:00:00Z"}
+        assert client.post("/users/1/orders", json=new).status_code == 200
+        assert [order["id"] for order in client.get("/users/1/orders").json()] == [10, 11]
+        assert module.LOADS == [1]  # what the POST kept was served
+        assert client.get("/users/2/orders").json() == []
+        assert module.LOADS == [1, 2]
+
+    # The example's own `list[Order]`, which a type checker cannot follow into a module
+    # that was loaded by its path.
+    orders_type = cast("type[list[BaseModel]]", GenericAlias(list, (module.Order,)))
+
+    async def cached() -> list[BaseModel]:
+        orders = await cache.namespace("user").scope(1).get("orders", type=orders_type)
+        assert orders is not None
+        return orders
+
+    ten, eleven = asyncio.run(cached())
+    assert type(ten) is type(eleven) is module.Order
+    assert ten.model_dump() == {
+        "id": 10,
+        "total": Decimal("19.99"),
+        "placed_at": datetime(2026, 11, 3, 9, 30, tzinfo=UTC),
+    }
 
 
 def test_quickstart_limits_a_route_by_the_callers_address() -> None:
