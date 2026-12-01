@@ -1,0 +1,61 @@
+// Renovate keeps the dependencies current.
+// Every option is explained at https://docs.renovatebot.com/configuration-options/
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "config:recommended",
+    // Keep every GitHub Action pinned to a commit, with its version in a comment.
+    "helpers:pinGitHubActionDigests",
+    // Open a pull request when this file uses an option Renovate has renamed.
+    ":configMigration",
+    // Say so when a dependency looks abandoned.
+    "abandonments:recommended",
+    // Update the hooks in .pre-commit-config.yaml as well.
+    ":enablePreCommit",
+    // Conventional Commits, which the release notes are generated from.
+    ":semanticCommits",
+    // Look for updates early on Mondays (UTC) and not all week.
+    "schedule:weekly",
+  ],
+  labels: ["dependencies"],
+
+  // Take a release only once it is a week old. A broken or hijacked release
+  // is usually withdrawn within days.
+  minimumReleaseAge: "7 days",
+
+  // The version ranges in pyproject.toml are the oldest versions paceapi
+  // supports, and CI tests against exactly those. Renovate must not raise
+  // them. It updates uv.lock and leaves the ranges alone.
+  rangeStrategy: "update-lockfile",
+
+  // Once a month, refresh the rest of uv.lock: what the dependencies depend on.
+  lockFileMaintenance: {
+    enabled: true,
+    extends: ["schedule:monthly"],
+  },
+
+  // .python-version holds the oldest Python paceapi supports, so that
+  // development happens on it. It is a floor, not something to keep current.
+  pyenv: { enabled: false },
+
+  packageRules: [
+    {
+      description: "One pull request a week for the Python dependencies. An update to uv.lock changes nothing that is published, so it is never a fix.",
+      matchManagers: ["pep621"],
+      groupName: "Python dependencies",
+      semanticCommitType: "chore",
+    },
+    {
+      description: "One pull request a week for the GitHub Actions, as a ci change.",
+      matchManagers: ["github-actions"],
+      groupName: "GitHub Actions",
+      semanticCommitType: "ci",
+    },
+    {
+      description: "requires-python is the oldest supported Python. Raising it is a decision, not an update.",
+      matchManagers: ["pep621"],
+      matchDepTypes: ["requires-python"],
+      enabled: false,
+    },
+  ],
+}
