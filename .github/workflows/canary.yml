@@ -1,7 +1,9 @@
 name: Canary
 
-# Runs the suite against upstream code that has not been released yet, so a
-# breaking change in Starlette is found here before it reaches users.
+# Runs the suite where pull requests do not: against upstream code that has
+# not been released yet, so a breaking change in Starlette is found here before
+# it reaches users, and on macOS and Windows. paceapi is pure Python, so those
+# two rarely differ from Linux and are not worth holding every pull request for.
 on:
   schedule:
     - cron: "17 5 * * 1"
@@ -43,9 +45,33 @@ jobs:
       - name: Test
         run: uv run --no-sync pytest
 
+  platforms:
+    name: ${{ matrix.os }} (Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        python: ["3.12", "3.15"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: uv sync --no-default-groups --group test --upgrade
+      - name: Test
+        run: uv run --no-sync pytest
+
   report:
     name: Open an issue on failure
-    needs: test
+    needs: [test, platforms]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -54,7 +80,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      TITLE: Canary failed against upstream main
+      TITLE: The weekly canary failed
     steps:
       - name: Open or update the tracking issue
         run: |
