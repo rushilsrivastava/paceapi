@@ -16,7 +16,7 @@ class MemoryStore:
     processes each one keeps its own counts, so a limit applies per worker.
     Use a shared store when that matters.
 
-    Memory is bounded. Once ``max_entries`` keys are held, the key written
+    Memory is bounded. Once `max_entries` keys are held, the key written
     longest ago is dropped to make room, so a flood of distinct keys cannot
     grow the store without limit.
 
@@ -24,7 +24,7 @@ class MemoryStore:
         max_entries: The most keys to hold at once. At least 1.
 
     Raises:
-        ValueError: If ``max_entries`` is less than 1.
+        ValueError: If `max_entries` is less than 1.
     """
 
     def __init__(self, *, max_entries: int = 100_000) -> None:
@@ -41,10 +41,12 @@ class MemoryStore:
     async def apply(
         self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None = None
     ) -> list[Decision]:
-        """Apply one cost to several buckets. See :class:`~paceapi.stores.limiting.LimiterStore`.
+        """Apply one cost to several buckets as a single atomic step.
 
-        There is no ``await`` in here, so on one event loop nothing else can
-        run between reading the state and writing it back.
+        The rules are set out on
+        [`LimiterStore`][paceapi.stores.limiting.LimiterStore]. There is no
+        `await` in here, so on one event loop nothing else can run between
+        reading the state and writing it back.
         """
         moment = time.time() if now is None else now
         states = [self._read(bucket.key, moment) for bucket in buckets]

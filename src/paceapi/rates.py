@@ -8,16 +8,16 @@ from typing import Final, final
 
 from paceapi.errors import InvalidRateError
 
-SECOND: Final = 1.0
+SECOND: Final[float] = 1.0
 """One second. Periods are measured in seconds."""
 
-MINUTE: Final = 60.0
+MINUTE: Final[float] = 60.0
 """One minute, in seconds."""
 
-HOUR: Final = 3600.0
+HOUR: Final[float] = 3600.0
 """One hour, in seconds."""
 
-DAY: Final = 86400.0
+DAY: Final[float] = 86400.0
 """One day, in seconds."""
 
 _UNITS: Final = {"second": SECOND, "minute": MINUTE, "hour": HOUR, "day": DAY}
@@ -31,10 +31,10 @@ _PATTERN: Final = re.compile(
 @final
 @dataclass(frozen=True, slots=True)
 class Rate:
-    """At most ``limit`` units of cost every ``period`` seconds.
+    """At most `limit` units of cost every `period` seconds.
 
-    Write the period with the unit constants, for example ``Rate(100, MINUTE)``
-    or ``Rate(10, 30 * SECOND)``.
+    Write the period with the unit constants, for example `Rate(100, MINUTE)`
+    or `Rate(10, 30 * SECOND)`.
 
     Attributes:
         limit: How much is allowed in one period. A whole number, at least 1.
@@ -63,9 +63,9 @@ class Rate:
     def parse(cls, text: str) -> "Rate":
         """Read a rate from text.
 
-        The accepted forms are ``"100/minute"``, ``"100 per minute"`` and, with a
-        count before the unit, ``"10/30 seconds"``. The units are ``second``,
-        ``minute``, ``hour`` and ``day``, with or without a trailing ``s``, in
+        The accepted forms are `"100/minute"`, `"100 per minute"` and, with a
+        count before the unit, `"10/30 seconds"`. The units are `second`,
+        `minute`, `hour` and `day`, with or without a trailing `s`, in
         any case.
 
         Args:
@@ -81,11 +81,11 @@ class Rate:
 
 
 type RateLike = Rate | str
-"""A :class:`Rate`, or text that :meth:`Rate.parse` accepts."""
+"""A [`Rate`][paceapi.rates.Rate], or text that [`Rate.parse`][paceapi.rates.Rate.parse] accepts."""
 
 
 def as_rate(value: RateLike) -> Rate:
-    """Return ``value`` as a :class:`Rate`, parsing it when it is text."""
+    """Return `value` as a [`Rate`][paceapi.rates.Rate], parsing it when it is text."""
     return value if isinstance(value, Rate) else _parse(value)
 
 

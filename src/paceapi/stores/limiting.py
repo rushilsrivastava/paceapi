@@ -41,16 +41,16 @@ class Algorithm(Protocol):
     bucket and saves what comes back, so the same algorithm works with every
     store. Each implementation obeys these rules:
 
-    - Whether the cost fits, and ``retry_after``, are worked out from the
+    - Whether the cost fits, and `retry_after`, are worked out from the
       state before this step's cost is applied.
-    - The cost is applied when it fits or when ``force`` is true. ``allowed``
+    - The cost is applied when it fits or when `force` is true. `allowed`
       reports whether it fitted, even when forced.
-    - ``remaining`` and ``reset_after`` describe the state after the step.
-    - ``retry_after`` is zero when the cost fits. When the cost is larger than
-      the whole limit it can never fit, and ``retry_after`` is the rate's period.
-    - ``reset_after`` is the time until the returned state is equivalent to no
+    - `remaining` and `reset_after` describe the state after the step.
+    - `retry_after` is zero when the cost fits. When the cost is larger than
+      the whole limit it can never fit, and `retry_after` is the rate's period.
+    - `reset_after` is the time until the returned state is equivalent to no
       state at all. Stores use it as the state's time to live.
-    - If ``now`` is earlier than the state's own time, the step behaves as if
+    - If `now` is earlier than the state's own time, the step behaves as if
       no time had passed.
     """
 
@@ -63,7 +63,7 @@ class Algorithm(Protocol):
         """Apply a cost at a point in time.
 
         Args:
-            state: What an earlier step returned for this bucket, or ``None``
+            state: What an earlier step returned for this bucket, or `None`
                 when there is nothing stored.
             rate: The rate to enforce.
             now: The current time in seconds.
@@ -96,14 +96,14 @@ class LimiterStore(Protocol):
 
     A store obeys these rules:
 
-    - :meth:`apply` is atomic across all its buckets: either every bucket's
-      new state is stored, or none is.
-    - New states are stored only when every bucket fits, or when ``force`` is
+    - `apply` is atomic across all its buckets: either every bucket's new
+      state is stored, or none is.
+    - New states are stored only when every bucket fits, or when `force` is
       true.
-    - A stored state expires ``decision.reset_after`` seconds after ``now``.
-      A ``reset_after`` of zero stores nothing and removes whatever was stored
+    - A stored state expires `decision.reset_after` seconds after `now`.
+      A `reset_after` of zero stores nothing and removes whatever was stored
       under that key.
-    - ``now=None`` means the store's own clock.
+    - `now=None` means the store's own clock.
     """
 
     async def apply(
@@ -115,7 +115,7 @@ class LimiterStore(Protocol):
             buckets: The buckets the cost counts against.
             cost: How much to consume from each bucket.
             force: Store the result even if a bucket cannot fit the cost.
-            now: The current time in seconds, or ``None`` for the store's clock.
+            now: The current time in seconds, or `None` for the store's clock.
 
         Returns:
             One decision per bucket, in the order the buckets were given.
@@ -138,13 +138,13 @@ def evaluate(
 
     Args:
         buckets: The buckets the cost counts against.
-        states: The stored state for each bucket, or ``None`` where there is none.
+        states: The stored state for each bucket, or `None` where there is none.
         cost: How much to consume from each bucket.
         force: Store the result even if a bucket cannot fit the cost.
         now: The current time in seconds.
 
     Returns:
-        The new state for each bucket, or ``None`` if nothing may be stored
+        The new state for each bucket, or `None` if nothing may be stored
         because a bucket was denied; and one decision per bucket.
     """
     steps = [

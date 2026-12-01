@@ -7,7 +7,7 @@ class Clock(Protocol):
     """Something that knows what time it is.
 
     Give a limiter a clock to control time yourself, as tests do with
-    :class:`paceapi.testing.FrozenClock`. Without one, each store uses its own
+    [`FrozenClock`][paceapi.testing.FrozenClock]. Without one, each store uses its own
     clock, which for a shared store is the same for every process.
     """
 

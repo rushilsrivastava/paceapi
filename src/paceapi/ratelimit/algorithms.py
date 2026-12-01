@@ -1,7 +1,7 @@
 """The rate-limiting algorithms.
 
 Each one is a small, pure state machine that follows the rules set out on
-:class:`paceapi.stores.limiting.Algorithm`.
+[`Algorithm`][paceapi.stores.limiting.Algorithm].
 """
 
 import math
@@ -21,7 +21,7 @@ rounding from turning into a denial.
 
 
 def _retry_after(*, fits: bool, cost: int, rate: Rate, wait: float) -> float:
-    """How long until the cost would fit: never, a full period, or ``wait``."""
+    """How long until the cost would fit: never, a full period, or `wait`."""
     if fits:
         return 0.0
     return rate.period if cost > rate.limit else wait
@@ -43,7 +43,7 @@ class FixedWindow:
     def step(
         self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
     ) -> tuple[State, Decision]:
-        """Apply a cost. See :meth:`paceapi.stores.limiting.Algorithm.step`."""
+        """Apply a cost. See [`Algorithm.step`][paceapi.stores.limiting.Algorithm.step]."""
         window, used = float(math.floor(now / rate.period)), 0.0
         if state is not None and state[0] >= window:
             window, used = state
@@ -69,7 +69,7 @@ class FixedWindow:
 class TokenBucket:
     """Allow a burst up to the limit, then refill at a steady rate.
 
-    The bucket starts full with ``limit`` tokens and gains ``limit / period``
+    The bucket starts full with `limit` tokens and gains `limit / period`
     tokens a second. Each unit of cost takes one token. It smooths traffic to
     the rate and needs two numbers of state. A forced cost can take the bucket
     below zero, and that debt is repaid by the refill before anything else fits.
@@ -80,7 +80,7 @@ class TokenBucket:
     def step(
         self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
     ) -> tuple[State, Decision]:
-        """Apply a cost. See :meth:`paceapi.stores.limiting.Algorithm.step`."""
+        """Apply a cost. See [`Algorithm.step`][paceapi.stores.limiting.Algorithm.step]."""
         refill = rate.limit / rate.period
         tokens, updated = float(rate.limit), now
         if state is not None:
@@ -122,7 +122,7 @@ class SlidingWindow:
     def step(
         self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
     ) -> tuple[State, Decision]:
-        """Apply a cost. See :meth:`paceapi.stores.limiting.Algorithm.step`."""
+        """Apply a cost. See [`Algorithm.step`][paceapi.stores.limiting.Algorithm.step]."""
         window, current, previous = _roll(state, float(math.floor(now / rate.period)))
         elapsed = min(1.0, max(0.0, (now - window * rate.period) / rate.period))
         weighted = previous * (1 - elapsed) + current

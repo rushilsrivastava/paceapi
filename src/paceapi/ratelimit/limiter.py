@@ -17,25 +17,27 @@ class Limiter:
     """Decide whether something may happen, given how often it already has.
 
     A limiter counts costs against rates. Each combination of scope, key and
-    rate is its own bucket::
+    rate is its own bucket:
 
-        limiter = Limiter()
-        decision = await limiter.check("user:42", "100/minute")
-        if not decision.allowed:
-            ...  # turn the request away for decision.retry_after seconds
+    ```python
+    limiter = Limiter()
+    decision = await limiter.check("user:42", "100/minute")
+    if not decision.allowed:
+        ...  # turn the request away for decision.retry_after seconds
+    ```
 
     Args:
         store: Where counts are kept. Defaults to a new
-            :class:`~paceapi.stores.memory.MemoryStore`.
+            [`MemoryStore`][paceapi.stores.memory.MemoryStore].
         algorithm: How counts turn into decisions. Defaults to
-            :class:`~paceapi.ratelimit.algorithms.SlidingWindow`.
+            [`SlidingWindow`][paceapi.ratelimit.algorithms.SlidingWindow].
         clock: Where the time comes from. By default the store uses its own.
         prefix: The first part of every storage key, to keep this limiter's
             keys apart from anything else in the same store.
         enabled: Whether to limit at all. When false every check is allowed
             and the store is never touched.
-        on_store_error: What to do when the store fails: ``"allow"`` the
-            request, ``"deny"`` it, or ``"raise"`` the store's error.
+        on_store_error: What to do when the store fails: `"allow"` the
+            request, `"deny"` it, or `"raise"` the store's error.
         observers: Told about every decision and every store failure.
 
     Attributes:
@@ -71,8 +73,8 @@ class Limiter:
 
         Args:
             key: Who is being limited, such as a user id or an IP address.
-            *rates: The rates to enforce, as :class:`~paceapi.rates.Rate`
-                objects or text such as ``"100/minute"``. At least one.
+            *rates: The rates to enforce, as [`Rate`][paceapi.rates.Rate]
+                objects or text such as `"100/minute"`. At least one.
             cost: How much this counts for. Zero looks without counting.
             scope: What is being limited, such as a route. Each scope keeps
                 its own counts for the same key.

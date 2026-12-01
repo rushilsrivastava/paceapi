@@ -7,12 +7,14 @@ from typing import final
 class FrozenClock:
     """A clock that stands still until it is moved.
 
-    Pass it to a limiter to make time-dependent behaviour deterministic::
+    Pass it to a limiter to make time-dependent behaviour deterministic:
 
-        clock = FrozenClock()
-        limiter = Limiter(clock=clock)
-        ...
-        clock.advance(60)  # a minute later, as far as the limiter can tell
+    ```python
+    clock = FrozenClock()
+    limiter = Limiter(clock=clock)
+    ...
+    clock.advance(60)  # a minute later, as far as the limiter can tell
+    ```
 
     Args:
         start: The time the clock shows at first, in seconds.
@@ -32,7 +34,7 @@ class FrozenClock:
             seconds: How far to move it. Must not be negative.
 
         Raises:
-            ValueError: If ``seconds`` is negative.
+            ValueError: If `seconds` is negative.
         """
         if seconds < 0:
             msg = f"A FrozenClock cannot go backwards; advance() was given {seconds!r}."

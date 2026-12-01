@@ -63,5 +63,7 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - Concepts:
+      - Algorithms: concepts/algorithms.md
   - API reference: reference.md
   - Contributing: contributing.md

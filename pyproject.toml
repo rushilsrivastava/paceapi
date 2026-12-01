@@ -99,6 +99,10 @@ docstring-code-format = true
 include = ["src", "tests"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
+# Only `# pyright: ignore[...]` silences pyright, and an ignore that silences
+# nothing is an error. Together these let tests/typing prove that a call is rejected.
+enableTypeIgnoreComments = false
+reportUnnecessaryTypeIgnoreComment = "error"
 
 [tool.mypy]
 files = ["src", "tests"]
