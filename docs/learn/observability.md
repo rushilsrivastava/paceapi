@@ -44,13 +44,25 @@ Not every event is a request. The cost and `forced` tell three kinds apart:
 
 To count the requests a limit turned away, count the events of the first kind
 whose decision was not allowed. Each such request tells exactly one of them,
-whichever kind of limit turned it away.
+whichever kind of limit turned it away. Three things to know about that count:
 
-A [`StoreErrorEvent`][paceapi.observe.StoreErrorEvent] carries the error as
-the store raised it, and the `outcome`: what became of the request. When the
-store fails there is no decision to tell, so the request shows only here. The
-exception is the outcome `"fallback"`: the fallback store counted the request,
-and its decision follows as an event of its own. See
+- A [`Meter.take`][paceapi.ratelimit.meter.Meter.take] that was refused, such as
+  a WebSocket message over its limit, is in it too.
+- A limit with a cost of zero counts nothing, and turns a caller in debt away
+  on a look. Those are not in it.
+- A limiter that is switched off, and a request whose key named nobody and was
+  skipped, tell no event at all.
+
+A [`StoreErrorEvent`][paceapi.observe.StoreErrorEvent] is told for each call
+to the store that fails. It carries the error as the store raised it, and the
+`outcome`: what became of the request that made the call. With the outcome
+`"fallback"` the fallback store counted the request, and its decision follows
+as an event of its own. Otherwise there is no decision to tell.
+
+**These events count failed calls, not the requests an outage touched.** After
+a few failures in a row a store is left alone for a moment, and requests are
+answered by the limiter's policy without asking it. Those requests tell no
+event at all, so during an outage most requests show up nowhere. See
 [Failure modes](rate-limiting/failure-modes.md).
 
 ## OpenTelemetry
@@ -69,20 +81,23 @@ already. Otherwise:
 pip install "paceapi[otel]"
 ```
 
-The SDK and the exporter are your app's, set up as for anything else you
-measure. Until they are, the observer counts nothing and costs next to nothing.
+The SDK and the exporter are your app's, set up as
+[OpenTelemetry's own guide](https://opentelemetry.io/docs/languages/python/)
+describes, before or after the observer is made. Until they are, the observer
+counts nothing and costs next to nothing. One observer can be given to every
+limiter you have.
 
 | Counter | Attributes |
 |---|---|
-| `paceapi.ratelimit.decisions` | `paceapi.scope`, `paceapi.rate` (such as `100/60s`), `paceapi.allowed`, and `paceapi.kind`: `count`, `look` or `charge`, the three kinds above |
-| `paceapi.store.errors` | `paceapi.outcome` (`allow`, `deny`, `raise` or `fallback`) and `error.type`, the name of the exception's class |
+| `paceapi.rate_limit.decisions` | `paceapi.rate_limit.scope`, `paceapi.rate_limit.rate` (such as `100/60s`), `paceapi.rate_limit.result` (`allowed` or `denied`), and `paceapi.rate_limit.kind`: `count`, `look` or `charge`, the three kinds above |
+| `paceapi.rate_limit.store.errors` | `paceapi.rate_limit.store.outcome` (`allow`, `deny`, `raise` or `fallback`) and `error.type`, the exception's class, with its module unless it is built in |
 
-Requests turned away are the decisions with `paceapi.kind` of `count` and
-`paceapi.allowed` false.
+Requests turned away are the decisions with a kind of `count` and a result of
+`denied`.
 
 A request that is turned away also marks the span it happened in, if your app
-traces its requests, with `paceapi.ratelimit.denied`, `paceapi.scope` and
-`paceapi.rate`.
+traces its requests, with `paceapi.rate_limit.result`, `paceapi.rate_limit.scope`
+and `paceapi.rate_limit.rate`.
 
 Things to know:
 
@@ -92,6 +107,13 @@ Things to know:
 - **The scope is an attribute**, so keep scopes few. A route's own scope is its
   method and its path as declared, such as `GET /items/{item_id}`, never the
   path that was requested. A `scope` you pass yourself should not hold an id.
-- **How long the store takes is not measured.** An event carries no timing,
-  and timing every call would cost the in-memory path for something your Redis
-  client's own instrumentation already measures.
+- **The rate is an attribute too.** A rate that comes from a dependency should
+  be one of a few plans. If every customer has a rate of their own, the metric
+  has a series for each and the rate says who they are: drop the attribute with
+  a view in your SDK. With several rates on one limit, a decision is counted
+  under the rate the caller is closest to using up.
+- **The errors counter counts failed calls to the store**, as above. It tells
+  you that a store is failing and what is being done about it, not how many
+  requests went uncounted.
+- **How long the store takes is not measured.** An event carries no timing.
+  Your Redis client's own instrumentation measures its calls.

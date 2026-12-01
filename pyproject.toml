@@ -38,7 +38,8 @@ Source = "https://github.com/rushilsrivastava/paceapi"
 # CI proves the suite passes with it.
 redis = ["redis>=8.0.0"]
 # The API alone: an app brings the SDK it exports with. Recent FastAPI installs
-# this itself. The floor is the oldest the suite passes with, as for redis.
+# this itself. CI proves this floor in its lowest-direct jobs. Older versions
+# may work, and are not tested.
 otel = ["opentelemetry-api>=1.20.0"]
 
 [dependency-groups]

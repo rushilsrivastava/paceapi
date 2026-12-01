@@ -26,34 +26,36 @@ except ModuleNotFoundError as _error:
 
 @final
 class OTelObserver:
-    """Count a limiter's decisions and store failures with OpenTelemetry.
+    """Count a limiter's decisions and its store's failures with OpenTelemetry.
 
     ```python
     limiter = Limiter(observers=[OTelObserver()])
     ```
 
     It needs only OpenTelemetry's API. Until your app sets up an SDK and an
-    exporter, as it would for any other instrumentation, it counts nothing
-    and costs next to nothing.
+    exporter, before or after this is made, it counts nothing and costs next
+    to nothing. One observer can be given to every limiter you have.
 
     Two counters are kept:
 
-    - `paceapi.ratelimit.decisions`, with the attributes `paceapi.scope`,
-      `paceapi.rate`, `paceapi.allowed` and `paceapi.kind`. The kind is
-      `"count"` for a request counted on its way in, `"look"` for a cost of
-      zero, which counts nothing, and `"charge"` for a cost counted whether
-      or not it fitted. Requests turned away are those of kind `"count"`
-      that were not allowed.
-    - `paceapi.store.errors`, with the attributes `paceapi.outcome`, which is
-      what became of the request, and `error.type`.
+    - `paceapi.rate_limit.decisions`, with the attributes
+      `paceapi.rate_limit.scope`, `paceapi.rate_limit.rate`,
+      `paceapi.rate_limit.result` (`"allowed"` or `"denied"`) and
+      `paceapi.rate_limit.kind`. The kind is `"count"` for a cost counted
+      only if it fits, as a request is on its way in, `"look"` for a cost
+      of zero, which counts nothing, and `"charge"` for a cost counted
+      whether or not it fitted.
+    - `paceapi.rate_limit.store.errors`, the calls to the store that failed,
+      with the attributes `paceapi.rate_limit.store.outcome`, which is what
+      became of the request that made the call, and `error.type`.
 
-    A request that was turned away also marks the span it happened in, if
-    there is one, with `paceapi.ratelimit.denied`, `paceapi.scope` and
-    `paceapi.rate`.
+    A request that is turned away also marks the span it happened in, if
+    one is being recorded, with `paceapi.rate_limit.result`, and the scope
+    and rate under the names above.
 
     Who the caller was is never an attribute: a metric with a series for
-    each caller is one that grows without end. The scope is, so keep to
-    scopes that are few, as route names are.
+    each caller is one that grows without end. The scope and the rate are,
+    so keep both to a few values.
 
     Args:
         meter_provider: Where the counters are made. `None` uses the one
@@ -63,28 +65,38 @@ class OTelObserver:
     def __init__(self, meter_provider: MeterProvider | None = None) -> None:
         meter = get_meter("paceapi", __version__, meter_provider=meter_provider)
         self._decisions = meter.create_counter(
-            "paceapi.ratelimit.decisions",
+            "paceapi.rate_limit.decisions",
             unit="{decision}",
-            description="Decisions a rate limiter made, by scope, rate, outcome and kind.",
+            description="Decisions a rate limiter made.",
         )
         self._errors = meter.create_counter(
-            "paceapi.store.errors",
+            "paceapi.rate_limit.store.errors",
             unit="{error}",
-            description="Failures of a limiter's store, by what became of the request.",
+            description="Calls to a rate limiter's store that failed.",
         )
 
     def on_decision(self, event: DecisionEvent) -> None:
         """Count a decision, and mark the current span if a request was turned away."""
         decision = event.decision
         kind = "look" if event.cost == 0 else "charge" if event.forced else "count"
-        where = {"paceapi.scope": event.scope, "paceapi.rate": str(decision.rate)}
-        self._decisions.add(1, {**where, "paceapi.allowed": decision.allowed, "paceapi.kind": kind})
+        told = {
+            "paceapi.rate_limit.scope": event.scope,
+            "paceapi.rate_limit.rate": str(decision.rate),
+            "paceapi.rate_limit.result": "allowed" if decision.allowed else "denied",
+        }
+        self._decisions.add(1, {**told, "paceapi.rate_limit.kind": kind})
         if kind == "count" and not decision.allowed:
-            # A span that is not being recorded takes this and keeps nothing.
-            get_current_span().set_attributes({"paceapi.ratelimit.denied": True, **where})
+            span = get_current_span()
+            # A span that has ended, as the request's has for a task that
+            # outlives it, would log a warning for every attribute.
+            if span.is_recording():
+                span.set_attributes(told)
 
     def on_store_error(self, event: StoreErrorEvent) -> None:
-        """Count a store failure."""
-        self._errors.add(
-            1, {"paceapi.outcome": event.outcome, "error.type": type(event.error).__name__}
-        )
+        """Count a call to the store that failed."""
+        kind = type(event.error)
+        # As OpenTelemetry names an exception: the class in full, but for a built-in.
+        name = kind.__qualname__
+        if kind.__module__ != "builtins":
+            name = f"{kind.__module__}.{name}"
+        self._errors.add(1, {"paceapi.rate_limit.store.outcome": event.outcome, "error.type": name})

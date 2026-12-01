@@ -2,6 +2,7 @@
 
 import importlib
 import importlib.abc
+import logging
 import sys
 from collections.abc import Sequence
 from importlib.machinery import ModuleSpec
@@ -13,15 +14,20 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoi
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import use_span
 
-from paceapi import Decision, FixedWindow, Limiter, Meter
+import paceapi
+from paceapi import Decision, FixedWindow, Limiter, Meter, Rate
 from paceapi.integrations.otel import OTelObserver
+from paceapi.observe import DecisionEvent, StoreErrorEvent
 from paceapi.stores.limiting import Bucket
 from paceapi.testing import FrozenClock
 
 pytestmark = pytest.mark.anyio
 
 CALLER = "user:secret-42"
+DECISIONS = "paceapi.rate_limit.decisions"
+ERRORS = "paceapi.rate_limit.store.errors"
 
 type Point = tuple[dict[str, object], int | float]
 """One data point: its attributes and its value."""
@@ -38,7 +44,8 @@ def watched(**options: object) -> tuple[Limiter, InMemoryMetricReader]:
         algorithm=FixedWindow(),
         observers=[observer],
         on_store_error="deny" if options.get("deny") else "allow",
-        store_cooldown=None,
+        # Unless a test is about a store being left alone, every call reaches it.
+        store_cooldown=1.0 if options.get("left_alone") else None,
     )
     return limiter, reader
 
@@ -63,7 +70,9 @@ def count(found: Sequence[Point], **attributes: object) -> int | float:
     return sum(
         value
         for have, value in found
-        if all(have.get(f"paceapi.{name}") == wanted for name, wanted in attributes.items())
+        if all(
+            have.get(f"paceapi.rate_limit.{name}") == wanted for name, wanted in attributes.items()
+        )
     )
 
 
@@ -72,11 +81,17 @@ async def test_decisions_are_counted_by_scope_rate_and_outcome() -> None:
     for _ in range(3):
         await limiter.hit(CALLER, "2/minute", scope="search")
     await limiter.hit(CALLER, "5/hour", scope="export")
-    decisions = points(reader)["paceapi.ratelimit.decisions"]
-    assert count(decisions, scope="search", rate="2/60s", allowed=True, kind="count") == 2
-    assert count(decisions, scope="search", rate="2/60s", allowed=False, kind="count") == 1
-    assert count(decisions, scope="export", rate="5/3600s", allowed=True, kind="count") == 1
+    decisions = points(reader)[DECISIONS]
+    assert count(decisions, scope="search", rate="2/60s", result="allowed", kind="count") == 2
+    assert count(decisions, scope="search", rate="2/60s", result="denied", kind="count") == 1
+    assert count(decisions, scope="export", rate="5/3600s", result="allowed", kind="count") == 1
     assert count(decisions) == 4
+    assert set(decisions[0][0]) == {
+        "paceapi.rate_limit.scope",
+        "paceapi.rate_limit.rate",
+        "paceapi.rate_limit.result",
+        "paceapi.rate_limit.kind",
+    }
 
 
 async def test_a_look_and_a_charge_are_told_apart_from_a_request() -> None:
@@ -84,9 +99,11 @@ async def test_a_look_and_a_charge_are_told_apart_from_a_request() -> None:
     meter = Meter(limiter, CALLER, "2/minute", scope="chat")
     await meter.take(0)  # a look
     await meter.charge(5)  # work already done, counted though it does not fit
-    decisions = points(reader)["paceapi.ratelimit.decisions"]
-    assert count(decisions, kind="look", allowed=True) == 1
-    assert count(decisions, kind="charge", allowed=False) == 1
+    await meter.charge(0)  # nothing to count, forced or not: a look as well
+    decisions = points(reader)[DECISIONS]
+    assert count(decisions, kind="look", result="allowed") == 1
+    assert count(decisions, kind="charge", result="denied") == 1
+    assert count(decisions, kind="look", result="denied") == 1  # in debt by then
     # Nobody was turned away, and nothing says anybody was.
     assert count(decisions, kind="count") == 0
 
@@ -107,11 +124,47 @@ async def test_a_store_failure_is_counted_by_what_became_of_the_request(*, deny:
     for _ in range(2):
         await limiter.hit(CALLER, "2/minute", scope="search")
     found = points(reader)
-    assert found["paceapi.store.errors"] == [
-        ({"paceapi.outcome": "deny" if deny else "allow", "error.type": "ConnectionError"}, 2)
+    outcome = "deny" if deny else "allow"
+    assert found[ERRORS] == [
+        ({"paceapi.rate_limit.store.outcome": outcome, "error.type": "ConnectionError"}, 2)
     ]
     # The store never answered, so there was no decision to count.
-    assert "paceapi.ratelimit.decisions" not in found
+    assert DECISIONS not in found
+
+
+class StoreDownError(Exception):
+    """An error of a store's own, as a Redis client's are."""
+
+
+class OwnErrorStore:
+    """A store that fails with an error class of its own."""
+
+    async def apply(
+        self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None
+    ) -> list[Decision]:
+        raise StoreDownError
+
+
+async def test_an_error_is_named_by_its_class_in_full_unless_it_is_built_in() -> None:
+    # A Redis client's TimeoutError and Python's own are different failures with one name.
+    reader = InMemoryMetricReader()
+    observer = OTelObserver(meter_provider=MeterProvider(metric_readers=[reader]))
+    limiter = Limiter(OwnErrorStore(), observers=[observer], store_cooldown=None)
+    await limiter.hit(CALLER, "2/minute")
+    [(attributes, _)] = points(reader)[ERRORS]
+    assert attributes["error.type"] == f"{__name__}.StoreDownError"
+
+
+async def test_requests_that_go_past_a_store_left_alone_are_counted_nowhere() -> None:
+    # After a few failures in a row a store is left alone for a moment, and requests are
+    # answered by the policy without asking it. Those tell no event, so what is counted
+    # is the calls to the store that failed, not the requests an outage touched.
+    limiter, reader = watched(store=ExplodingStore(), left_alone=True)
+    for _ in range(50):
+        await limiter.hit(CALLER, "2/minute", scope="search")
+    found = points(reader)
+    assert 3 <= count(found[ERRORS]) < 50
+    assert DECISIONS not in found
 
 
 async def test_the_caller_is_never_an_attribute() -> None:
@@ -140,15 +193,50 @@ async def test_a_request_turned_away_marks_the_span_it_happened_in() -> None:
         await limiter.hit(CALLER, "1/minute", scope="search")
     with tracer.start_as_current_span("charged"):
         await limiter.hit(CALLER, "1/minute", scope="search", cost=3, force=True)
+    with tracer.start_as_current_span("looked at, in debt"):
+        await limiter.hit(CALLER, "1/minute", scope="search", cost=0)
     by_name = {span.name: dict(span.attributes or {}) for span in exporter.get_finished_spans()}
     assert by_name == {
         "let in": {},
         "turned away": {
-            "paceapi.ratelimit.denied": True,
-            "paceapi.scope": "search",
-            "paceapi.rate": "1/60s",
+            "paceapi.rate_limit.result": "denied",
+            "paceapi.rate_limit.scope": "search",
+            "paceapi.rate_limit.rate": "1/60s",
         },
         "charged": {},  # over the limit, and counted all the same: nobody was turned away
+        "looked at, in debt": {},  # a look is not a request
+    }
+
+
+async def test_a_span_that_has_ended_is_left_alone(caplog: pytest.LogCaptureFixture) -> None:
+    # A task that outlives its request still has the request's span as its current one.
+    # OpenTelemetry warns about every attribute set on a span that has ended.
+    limiter, _ = watched()
+    tracing = TracerProvider()
+    span = tracing.get_tracer("test").start_span("request")
+    with use_span(span, end_on_exit=False), caplog.at_level(logging.WARNING):
+        span.end()
+        for _ in range(3):
+            await limiter.hit(CALLER, "1/minute", scope="search")
+    assert caplog.records == []
+
+
+def test_the_instruments_say_what_they_count() -> None:
+    reader = InMemoryMetricReader()
+    observer = OTelObserver(meter_provider=MeterProvider(metric_readers=[reader]))
+    decision = Decision(
+        allowed=True, rate=Rate(1, 60.0), remaining=0, reset_after=0.0, retry_after=0.0
+    )
+    observer.on_decision(DecisionEvent(CALLER, "search", 1, decision))
+    observer.on_store_error(StoreErrorEvent(ConnectionError("down"), "allow"))
+    data = reader.get_metrics_data()
+    assert data is not None
+    [scope] = data.resource_metrics[0].scope_metrics
+    assert (scope.scope.name, scope.scope.version) == ("paceapi", paceapi.__version__)
+    described = {metric.name: (metric.unit, metric.description) for metric in scope.metrics}
+    assert described == {
+        DECISIONS: ("{decision}", "Decisions a rate limiter made."),
+        ERRORS: ("{error}", "Calls to a rate limiter's store that failed."),
     }
 
 

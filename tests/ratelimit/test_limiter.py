@@ -298,8 +298,9 @@ async def test_an_event_says_whether_the_count_was_forced() -> None:
     await limiter.hit("u", "2/minute")
     await limiter.hit("u", "2/minute", cost=0)
     await limiter.hit("u", "2/minute", cost=5, force=True)
+    await limiter.hit("u", "2/minute", cost=0, force=True)  # told as it was asked
     told = [(event.cost, event.forced, event.decision.allowed) for event in recorder.decisions]
-    assert told == [(1, False, True), (0, False, True), (5, True, False)]
+    assert told == [(1, False, True), (0, False, True), (5, True, False), (0, True, False)]
 
 
 async def test_a_meter_charges_by_force_and_takes_without() -> None:
