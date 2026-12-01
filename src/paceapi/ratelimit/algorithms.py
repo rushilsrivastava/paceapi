@@ -102,3 +102,77 @@ class TokenBucket:
             retry_after=retry_after,
         )
         return (tokens, updated), decision
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class SlidingWindow:
+    """Approximate a window that ends now with two counters.
+
+    It keeps the count for the current fixed window and for the one before,
+    and weighs the earlier one by how much of it still overlaps a window ending
+    now. That removes most of the fixed window's burst at the boundary for
+    three numbers of state. It is exact per aligned window. Because it assumes
+    the earlier window's requests were evenly spread, it can admit up to twice
+    the limit across a boundary when they were not.
+    """
+
+    name: ClassVar[str] = "sliding-window"
+
+    def step(
+        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[State, Decision]:
+        """Apply a cost. See :meth:`paceapi.stores.limiting.Algorithm.step`."""
+        window, current, previous = _roll(state, float(math.floor(now / rate.period)))
+        elapsed = min(1.0, max(0.0, (now - window * rate.period) / rate.period))
+        weighted = previous * (1 - elapsed) + current
+
+        fits = weighted + cost <= rate.limit + _TOLERANCE
+        if fits:
+            retry_after = 0.0
+        elif cost > rate.limit:
+            retry_after = rate.period
+        else:
+            retry_after = _sliding_wait(rate, cost, current, previous, elapsed)
+        if fits or force:
+            current += cost
+            weighted += cost
+
+        if current > 0:
+            reset_after = (2 - elapsed) * rate.period
+        elif previous > 0:
+            reset_after = (1 - elapsed) * rate.period
+        else:
+            reset_after = 0.0
+        decision = Decision(
+            allowed=fits,
+            rate=rate,
+            remaining=max(0, math.floor(rate.limit - weighted + _TOLERANCE)),
+            reset_after=reset_after,
+            retry_after=retry_after,
+        )
+        return (window, current, previous), decision
+
+
+def _roll(state: State | None, natural: float) -> tuple[float, float, float]:
+    """Bring a sliding-window state forward to the window the clock is in."""
+    if state is None:
+        return natural, 0.0, 0.0
+    window, current, previous = state
+    if window >= natural:
+        return window, current, previous
+    if window == natural - 1:
+        return natural, 0.0, current
+    return natural, 0.0, 0.0
+
+
+def _sliding_wait(rate: Rate, cost: int, current: float, previous: float, elapsed: float) -> float:
+    """How long a denied cost has to wait before the sliding window admits it."""
+    room = rate.limit - current - cost
+    if room >= 0:
+        # The current window has room; the earlier one only has to fade enough.
+        needed = 1 - room / previous
+        return (needed - elapsed) * rate.period
+    # The current window is too full, so wait until it is the earlier one.
+    needed = max(0.0, 1 - (rate.limit - cost) / current)
+    return (1 - elapsed + needed) * rate.period

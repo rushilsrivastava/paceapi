@@ -4,11 +4,11 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from paceapi.ratelimit.algorithms import FixedWindow, TokenBucket
+from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.stores.limiting import Algorithm
 from tests.ratelimit.replay import rates, replay, timelines
 
-ALGORITHMS: list[Algorithm] = [FixedWindow(), TokenBucket()]
+ALGORITHMS: list[Algorithm] = [FixedWindow(), TokenBucket(), SlidingWindow()]
 every_algorithm = pytest.mark.parametrize("algorithm", ALGORITHMS, ids=lambda a: a.name)
 
 
