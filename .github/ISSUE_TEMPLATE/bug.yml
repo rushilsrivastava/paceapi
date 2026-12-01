@@ -1,0 +1,27 @@
+name: Bug report
+description: Something behaves differently from what the docs say.
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: The smallest app or test that shows the problem.
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: paceapi, Python, Starlette or FastAPI, and Redis if it is involved.
+      placeholder: paceapi 0.1.0, Python 3.13, FastAPI 0.165, Redis 8
+    validations:
+      required: true
