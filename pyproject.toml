@@ -127,7 +127,11 @@ source = ["src/paceapi", "*/src/paceapi", "*\\src\\paceapi", "*/site-packages/pa
 fail_under = 100
 show_missing = true
 skip_covered = true
-exclude_also = ["if TYPE_CHECKING:", "@overload"]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "@overload",
+    "^\\s*\\.\\.\\.$", # protocol method bodies
+]
 
 [tool.typos.files]
 extend-exclude = ["uv.lock"]
