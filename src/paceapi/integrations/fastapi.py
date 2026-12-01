@@ -6,13 +6,15 @@ called, so the rest of paceapi works without FastAPI installed.
 
 import inspect
 from collections.abc import Sequence
-from typing import Annotated, Final, cast, final
+from typing import Annotated, cast, final
 
 from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
 from paceapi.errors import MissingKeyError
-from paceapi.keys import Key, client_ip
+from paceapi.integrations._checks import check_limit
+from paceapi.integrations._routes import route_scope
+from paceapi.keys import ClientIP, Key, client_ip
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import (
     CostSource,
@@ -26,11 +28,11 @@ from paceapi.stores.limiting import Decision
 
 try:
     from fastapi import Depends
-except ImportError:
+except ModuleNotFoundError as _error:
+    if _error.name != "fastapi":  # FastAPI is installed, and something it needs is not
+        raise
     _needs_fastapi = "Limiter.limit() builds a FastAPI dependency, so it needs FastAPI installed."
     raise ImportError(_needs_fastapi) from None
-
-_MISSING_KEY_POLICIES: Final[frozenset[str]] = frozenset({"error", "skip"})
 
 
 def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are independent
@@ -60,34 +62,27 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
         A callable for `Depends(...)`. It resolves to the decision.
 
     Raises:
-        TypeError: If no rate is given, or a rate dependency is mixed with
-            other rates.
-        ValueError: If the cost is negative, the name is empty, or
-            `on_missing_key` is not a known policy.
+        TypeError: If no rate is given, an argument is of the wrong kind, a
+            rate dependency is mixed with other rates, or a dependency takes
+            a parameter that has no type.
+        ValueError: If the cost is negative or could never fit the rates,
+            the name is empty, or `on_missing_key` is not a known policy.
         InvalidRateError: If a rate given as text cannot be read.
     """
-    if not rates:
-        msg = "limit() needs at least one rate, such as '100/minute'."
-        raise TypeError(msg)
-    sources = [rate for rate in rates if not isinstance(rate, (Rate, str))]
-    if sources and len(rates) > 1:
-        msg = (
-            "A rate dependency must be passed on its own, not mixed with other "
-            "rates. Have it return every rate that applies."
-        )
-        raise TypeError(msg)
-    if not callable(cost) and cost < 0:
-        msg = f"cost must not be negative; got {cost!r}."
-        raise ValueError(msg)
-    if name is not None and not name.strip():
-        msg = "name must not be empty; leave it out to keep a bucket per route."
-        raise ValueError(msg)
-    if on_missing_key not in _MISSING_KEY_POLICIES:
-        msg = f"on_missing_key must be 'error' or 'skip', not {on_missing_key!r}."
-        raise ValueError(msg)
+    check_limit(rates, key=key, cost=cost, name=name, on_missing_key=on_missing_key)
+    sources = [rate for rate in rates if callable(rate)]
+    fixed = tuple(as_rate(rate) for rate in rates if not callable(rate))
+    if fixed and not callable(cost):
+        tightest = min(fixed, key=lambda rate: rate.limit)
+        if cost > tightest.limit:
+            msg = (
+                f"A cost of {cost} could never fit the rate {tightest}, so every request "
+                "would be turned away."
+            )
+            raise ValueError(msg)
     return _RateLimit(
         limiter,
-        sources[0] if sources else tuple(as_rate(rate) for rate in rates if not callable(rate)),
+        sources[0] if sources else fixed,
         key=client_ip if key is None else key,
         cost=cost,
         name=name,
@@ -117,6 +112,7 @@ class _RateLimit:
         self._limiter = limiter
         self._name = name
         self._skip_missing_key = skip_missing_key
+        self._by_address = isinstance(key, ClientIP)
         parameters = [
             _injected("connection", HTTPConnection),
             _injected("response", Response),
@@ -139,23 +135,21 @@ class _RateLimit:
     async def __call__(self, **resolved: object) -> Decision:
         connection = cast("HTTPConnection", resolved["connection"])
         response = cast("Response | None", resolved["response"])
-        identity = cast("str | None", resolved["identity"])
+        identity = resolved["identity"]
         rates = _rates_from(resolved["rates"]) if "rates" in resolved else self._rates
         cost = cast("int", resolved.get("cost", self._cost))
-        scope = _scope(connection) if self._name is None else self._name
+        if not self._limiter.enabled:
+            return _not_limited(rates[0])
+        scope = route_scope(connection) if self._name is None else self._name
 
-        if identity is None:
+        # A blank key names nobody, just as `None` does. Counting it would put
+        # every such caller in one bucket.
+        if identity is None or (isinstance(identity, str) and not identity.strip()):
             if self._skip_missing_key:
                 return _not_limited(rates[0])
-            msg = (
-                f"The key for the limit on {scope} returned nothing, so there is no one to "
-                "count this request against. Return a string, cover the gap with "
-                "first_of(...), or pass on_missing_key='skip' if such requests should "
-                "not be limited."
-            )
-            raise MissingKeyError(msg)
+            raise MissingKeyError(_nobody(scope, by_address=self._by_address))
 
-        decision = await self._limiter.hit(identity, *rates, cost=cost, scope=scope)
+        decision = await self._limiter.hit(cast("str", identity), *rates, cost=cost, scope=scope)
         style = self._limiter.headers
         headers = {} if style is None else dict(style.headers(decision))
         if not decision.allowed:
@@ -201,17 +195,21 @@ def _injected(name: str, annotation: object) -> inspect.Parameter:
     return inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation)
 
 
-def _scope(connection: HTTPConnection) -> str:
-    """Name the route a request matched, so each route keeps its own bucket.
-
-    The route's path template is used, not the path requested, so
-    `/items/1` and `/items/2` count against the same bucket.
-    """
-    route = connection.scope.get("route")
-    template = getattr(route, "path", None)
-    path = connection.scope.get("path", "") if template is None else template
-    method = connection.scope.get("method", "WEBSOCKET")
-    return f"{method} {connection.scope.get('root_path', '')}{path}"
+def _nobody(scope: str, *, by_address: bool) -> str:
+    """Say why a request could not be counted, and what to do about it."""
+    if by_address:
+        return (
+            f"The limit on {scope} counts callers by address, and the server gave no address "
+            "for this connection, as happens over a Unix socket. Have your proxy pass the "
+            "caller's address in a header it always sets, and key the limit on that, for "
+            "example with header('X-Real-IP'). Or pass on_missing_key='skip' if such "
+            "requests should not be limited."
+        )
+    return (
+        f"The key for the limit on {scope} returned nothing, so there is no one to count "
+        "this request against. Return a string, cover the gap with first_of(...), or pass "
+        "on_missing_key='skip' if such requests should not be limited."
+    )
 
 
 def _is_tightest_so_far(connection: HTTPConnection, decision: Decision) -> bool:

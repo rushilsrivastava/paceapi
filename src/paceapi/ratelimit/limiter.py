@@ -185,13 +185,14 @@ class Limiter:
                 request, which is how different plans get different limits.
             key: Who each request is counted against. It is resolved as a
                 FastAPI dependency, so it can depend on your own, such as the
-                current user. Defaults to
-                [`client_ip`][paceapi.keys.client_ip].
+                current user. Write it with `async def` unless it blocks.
+                Defaults to [`client_ip`][paceapi.keys.client_ip].
             cost: How much each request counts for, or a dependency that
                 returns it.
             name: By default each route keeps its own bucket. Give a name to
                 share one bucket across every route the limit is attached to.
-            on_missing_key: What to do when the key returns `None`.
+            on_missing_key: What to do when the key returns `None` or
+                an empty string.
                 `"error"` fails the request with
                 [`MissingKeyError`][paceapi.errors.MissingKeyError], so a key
                 that silently names nobody cannot switch a limit off.
@@ -203,10 +204,12 @@ class Limiter:
             wants to read it.
 
         Raises:
-            TypeError: If no rate is given, or a rate dependency is mixed
-                with other rates.
-            ValueError: If the cost is negative, the name is empty, or
-                `on_missing_key` is not a known policy.
+            TypeError: If no rate is given, an argument is of the wrong
+                kind, a rate dependency is mixed with other rates, or a
+                dependency takes a parameter that has no type.
+            ValueError: If the cost is negative or could never fit the
+                rates, the name is empty, or `on_missing_key` is not a
+                known policy.
             InvalidRateError: If a rate given as text cannot be read.
             ImportError: If FastAPI is not installed.
         """
