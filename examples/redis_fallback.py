@@ -26,7 +26,8 @@ def limiter_for(url: str) -> Limiter:
         fallback=MemoryStore(),
         # Wait a quarter of a second for Redis, not the default second.
         store_timeout=0.25,
-        # While Redis stays down, try it again every five seconds at most.
+        # While Redis stays down, try it again less and less often, down to
+        # once every five seconds.
         store_cooldown=5,
     )
 

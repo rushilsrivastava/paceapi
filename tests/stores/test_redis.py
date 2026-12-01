@@ -442,6 +442,32 @@ async def test_with_an_algorithm_of_their_own_callers_wait_in_line_for_their_key
     assert decision.remaining == 4
 
 
+async def test_callers_waiting_for_a_key_hold_no_place_in_the_pool_meanwhile(
+    redis_client: Redis, request: pytest.FixtureRequest, prefix: str
+) -> None:
+    server = request.node.callspec.params["redis_client"]
+    small = from_url(address(server, SERVERS[server]), max_connections=4)  # two calls at a time
+    try:
+        store = RedisStore(small)
+        hot = named(prefix, "hot", Plain(FW), Rate(100, 60.0))
+        other = named(prefix, "other", Plain(FW), Rate(100, 60.0))
+        async with store.turn([hot]):  # the key, and one of the two places
+            waiting = [
+                asyncio.ensure_future(store.apply([hot], cost=1, force=False, now=0.0))
+                for _ in range(3)
+            ]
+            await asyncio.sleep(0.02)
+            # Were the three to take a place each before their turn at the key, one busy
+            # key would leave no place for anyone else.
+            (elsewhere,) = await asyncio.wait_for(
+                store.apply([other], cost=1, force=False, now=0.0), timeout=5
+            )
+            assert elsewhere.remaining == 99
+        await asyncio.wait_for(asyncio.gather(*waiting), timeout=5)
+    finally:
+        await small.aclose()
+
+
 @pytest.mark.parametrize("algorithm", [FW, Plain(FW)], ids=["in Redis", "in Python"])
 async def test_giving_up_a_wait_in_line_costs_nobody_their_place(
     algorithm: Algorithm, redis_client: Redis, request: pytest.FixtureRequest, prefix: str

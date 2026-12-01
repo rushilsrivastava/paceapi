@@ -33,6 +33,12 @@ async def test_one_or_two_failures_cost_only_themselves() -> None:
     assert store.calls == 5
 
 
+async def test_the_answer_for_a_request_that_was_not_counted_is_about_its_first_rate() -> None:
+    limiter, _, _, _ = failing()
+    decision = await limiter.hit("user:1", "5/minute", "100/hour")
+    assert (decision.allowed, decision.limit, decision.remaining) == (True, 5, 5)
+
+
 async def test_a_success_between_failures_starts_the_count_again() -> None:
     store, clock = Switchable(), FrozenClock()
     limiter = Limiter(store, clock=clock, store_cooldown=5.0)

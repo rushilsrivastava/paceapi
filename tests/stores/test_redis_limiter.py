@@ -13,7 +13,7 @@ from redis.asyncio import Redis, RedisCluster, from_url
 from paceapi import Decision, Limiter, MemoryStore
 from paceapi.stores.redis import RedisStore
 from tests.ratelimit.failing import Seen
-from tests.stores.servers import SERVERS, address
+from tests.stores.servers import SERVERS, address, far_away
 
 pytestmark = pytest.mark.anyio
 
@@ -139,6 +139,26 @@ async def test_a_redis_that_goes_quiet_under_traffic_turns_nobody_away(
     else:
         assert set(seen.outcomes) == {"fallback"}
         assert len(seen.decisions) == 60  # every one of them was counted, in memory
+
+
+async def test_a_burst_before_any_connection_is_open_is_held_to_the_limit(
+    redis_client: Redis, request: pytest.FixtureRequest, prefix: str
+) -> None:
+    # Opening a connection is part of the timed call, and takes several round trips. With
+    # the server 20 ms away, every call of a burst on a cold pool opens its own well inside
+    # half a second, and none is given up on. redis-py from 5.3 to 7 opened them one at a
+    # time, which is why the store refuses those versions.
+    server = request.node.callspec.params["redis_client"]
+    async with far_away(address(server, SERVERS[server]), delay=0.01) as url:
+        cold = from_url(url)
+        try:
+            limiter = Limiter(RedisStore(cold), prefix=prefix, store_timeout=0.5)
+            burst = await asyncio.gather(*(limiter.hit("flood", "10/hour") for _ in range(200)))
+            after = [await limiter.hit("bystander", "2/hour") for _ in range(4)]
+        finally:
+            await cold.aclose()
+    assert sum(decision.allowed for decision in burst) == 10
+    assert [decision.allowed for decision in after] == [True, True, False, False]
 
 
 async def test_a_burst_is_held_to_the_limit_and_opens_nothing(

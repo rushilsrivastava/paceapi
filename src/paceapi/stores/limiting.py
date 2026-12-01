@@ -145,7 +145,8 @@ class QueueingStore(LimiterStore, Protocol):
     look like an outage. So where a store has `turn`, a limiter waits there
     first, and starts its timeout only once the wait is over.
 
-    A store with nothing to wait in line for has no need of this.
+    A store with nothing to wait in line for has no need of this. One that
+    wraps a store which has `turn` should pass it on.
     """
 
     def turn(self, buckets: Sequence[Bucket]) -> AbstractAsyncContextManager[LimiterStore]:

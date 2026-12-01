@@ -24,7 +24,7 @@ process shares one count:
 --8<-- "examples/redis_store.py:store"
 ```
 
-It needs redis-py 5.0.1 or newer, which comes with the `redis` extra:
+It needs redis-py 8 or newer, which comes with the `redis` extra:
 
 ```bash
 pip install "paceapi[redis]"
@@ -47,7 +47,8 @@ Nothing else about your limits changes.
   out of connections, and a limiter that treated that as a failure would let
   the burst through. The store never has more than half of the client's pool
   in use at once, and the rest of a burst waits in line. A limiter does not
-  count that wait against its timeout.
+  count that wait against its timeout. Each store takes half of its client's
+  pool, so limiters that share a client should share the store as well.
 - **Valkey works too.** The store is tested against Redis 7, Redis 8 and
   Valkey 8.
 
@@ -103,8 +104,9 @@ That costs two round trips for each limit. Requests for one caller that arrive
 in the same process take turns. Across processes a write can lose to another
 and has to be tried again; one that keeps losing is in the end answered as over
 the limit, never let through uncounted, and a warning is logged at most once a
-minute. A forced cost is tried until it is counted. For a limit that is busy
-across many processes, the built-in algorithms are the better choice.
+minute. A forced cost keeps being tried for as long as its caller waits. For a
+limit that is busy across many processes, the built-in algorithms are the
+better choice.
 
 ## A store of your own
 
@@ -117,4 +119,5 @@ If your store makes calls wait in line, as one with a connection pool does,
 give it the `turn` method of
 [`QueueingStore`][paceapi.stores.limiting.QueueingStore] as well. A limiter
 then waits there before it starts its timeout, so that a long line is not
-taken for a slow server.
+taken for a slow server. A store that wraps another has to pass `turn` on to
+it for the same reason.

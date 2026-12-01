@@ -155,6 +155,15 @@ def uptime(monkeypatch: pytest.MonkeyPatch) -> Hands:
     return hands
 
 
+async def test_with_raise_nothing_is_logged_because_the_caller_has_the_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    limiter, _, _, _ = failing(on_store_error="raise")
+    with caplog.at_level(logging.INFO, logger="paceapi"), pytest.raises(RuntimeError):
+        await limiter.hit("user:1", "5/minute")
+    assert caplog.records == []
+
+
 async def test_the_log_says_when_the_fallback_is_counting(
     caplog: pytest.LogCaptureFixture, uptime: Hands
 ) -> None:

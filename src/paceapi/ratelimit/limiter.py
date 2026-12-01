@@ -69,8 +69,8 @@ class Limiter:
         store_timeout: The longest one call to the store may take, in
             seconds. A call that takes longer is given up on and counts as
             a failure. Time spent waiting in line for the store, or with
-            the event loop held up, does not count. `None` waits for as
-            long as the store takes.
+            the event loop held up, does not count. Opening a connection
+            does. `None` waits for as long as the store takes.
         store_cooldown: The longest a store that keeps failing is left
             alone between two attempts, in seconds. After three failures
             in a row, one request at a time finds out whether the store is

@@ -27,9 +27,10 @@ about a store on the network.
   and every request goes to the store again.
 
 So when Redis stops answering, the requests already waiting on it wait out the
-timeout, and a few that were in line behind them wait out one more. After
-that, one request at a time waits on Redis, about once a second, and the rest
-are not held up at all.
+timeout. A few that were in line behind them wait out one more, or two or
+three more if the connection pool has room for only a call or two at a time.
+After that, one request at a time tries Redis, with a rest of up to a second in
+between, and the rest are not held up at all.
 
 A call that is given up on may still have reached Redis and been counted there.
 
@@ -51,8 +52,23 @@ store and let the flood through.
 
 The other side of this: on an event loop that is busy all the time, giving up
 on a store that really has stopped answering takes longer than `store_timeout`
-says. And nothing is turned away for having waited in line. If more requests
-keep arriving than the store can count, they wait longer and longer.
+says.
+
+## What this does not catch
+
+- **A store that is slow, but answers in time.** Nothing fails, so nothing is
+  given up on, and the fallback is not used. Nothing is turned away for having
+  waited in line either. If more requests keep arriving than the store can
+  count, they wait longer and longer.
+- **Only some calls failing.** It takes three failures in a row to put a store
+  in doubt. If one node of a cluster hangs while the others answer, the
+  failures never come three in a row, and each request for that node waits out
+  the timeout.
+- **A request with a shorter deadline of its own.** A request that is cancelled
+  while it waits for the store says nothing about the store. If your requests
+  run under a deadline shorter than `store_timeout`, a store that hangs is
+  never given up on, because every request gives up first. Keep
+  `store_timeout` the shorter of the two.
 
 ## Keep limiting while the store is down
 
@@ -92,12 +108,16 @@ what the store last failed with.
 | Setting | Default | What it does |
 |---|---|---|
 | `store_timeout` | `1.0` | Seconds one call to the store may take, once its turn has come. `None` waits. |
-| `store_cooldown` | `1.0` | The longest a store that keeps failing is left alone between two attempts, in seconds. `None` tries it every time. |
+| `store_cooldown` | `1.0` | The longest a store that keeps failing is left alone between two attempts, in seconds. `None` tries it on every request, so each one waits out the timeout while the store hangs. |
 | `fallback` | none | A second store to count in while the first is failing. |
 | `on_store_error` | `"allow"` | What to do when nothing could count: `"allow"`, `"deny"` or `"raise"`. |
 
 Set `store_timeout` a little above what your store normally takes at its
 slowest. A quarter of a second is generous for a Redis in the same network.
+The slowest call is the one that has to open a connection first, which takes
+several round trips, and more with TLS. A call that is given up on while it
+connects leaves no connection behind, so a timeout shorter than that never
+gets one open.
 
 With `store_timeout=None` a call can wait forever, and so can the request
 that is finding out about a store in doubt. When nothing has been heard from

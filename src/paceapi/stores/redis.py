@@ -21,6 +21,7 @@ from paceapi.stores._redis_values import OWN_CLOCK_GRACE, change, decode, second
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore, evaluate
 
 try:
+    import redis
     from redis.asyncio import Redis, RedisCluster
     from redis.exceptions import NoScriptError
 except ModuleNotFoundError as _error:
@@ -28,6 +29,21 @@ except ModuleNotFoundError as _error:
         raise
     _needs_redis = "RedisStore needs redis-py. Install it with: pip install 'paceapi[redis]'"
     raise ImportError(_needs_redis) from None
+
+_OLDEST_REDIS_PY: Final = 8
+"""The oldest major version of redis-py the store works with.
+
+From 5.3 to 7, redis-py opened connections one at a time. A burst that
+arrived before the pool was warm then waited long enough for a limiter to
+take it for an outage, and by default that lets the burst through.
+"""
+
+if int(redis.__version__.partition(".")[0]) < _OLDEST_REDIS_PY:
+    _too_old = (
+        f"RedisStore needs redis-py {_OLDEST_REDIS_PY} or newer, and found {redis.__version__}. "
+        "Upgrade it with: pip install -U 'paceapi[redis]'"
+    )
+    raise ImportError(_too_old)
 
 
 @final
@@ -183,12 +199,14 @@ class RedisStore:
     through if nothing changed. That costs two round trips, callers in one
     process take turns at a key, and a call that keeps losing to other
     processes is in the end answered as over the limit, never let through.
-    A forced cost is the exception: it is tried until it is counted.
+    A forced cost is the exception: it keeps being tried for as long as its
+    caller waits.
 
     The store has at most half of the client's connection pool in use at
     once, and no more than 64 calls. A burst waits in line, where the pool
     on its own would raise once it ran out. A limiter does not count that
-    wait against its `store_timeout`.
+    wait against its `store_timeout`. Each store takes half of its client's
+    pool, so limiters that share a client should share the store as well.
 
     Args:
         client: A redis-py asyncio client, standalone or cluster, that your

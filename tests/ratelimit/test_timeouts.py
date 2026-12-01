@@ -11,6 +11,7 @@ import pytest
 from paceapi import Decision, Limiter, MemoryStore
 from paceapi.stores.limiting import Bucket
 from tests.ratelimit.failing import HungStore, Queued, Seen, Switchable
+from tests.ratelimit.loops import Stepped, run, turns
 
 pytestmark = pytest.mark.anyio
 
@@ -178,6 +179,129 @@ async def test_a_loop_that_was_held_up_is_not_held_against_the_store() -> None:
     assert decision.remaining == 4  # counted, not let through uncounted
 
 
+TICK = 1 / 32
+"""One tick of a one-second timeout, which a float holds exactly."""
+
+
+def test_a_call_is_given_up_on_when_its_time_is_up_and_not_before() -> None:
+    async def scenario(loop: Stepped) -> None:
+        limiter = Limiter(HungStore(), store_timeout=1.0, on_store_error="raise")
+        request = asyncio.ensure_future(limiter.hit("user:1", "5/minute"))
+        await turns()
+        for _ in range(31):
+            loop.now += TICK
+            await turns()
+        assert not request.done()  # thirty-one thirty-seconds of its second have gone
+        loop.now += TICK
+        await turns()
+        assert isinstance(request.exception(), TimeoutError)
+
+    run(scenario)
+
+
+def test_a_loop_that_stood_still_costs_a_call_one_tick_of_its_time() -> None:
+    async def scenario(loop: Stepped) -> None:
+        limiter = Limiter(HungStore(), store_timeout=1.0, on_store_error="raise")
+        request = asyncio.ensure_future(limiter.hit("user:1", "5/minute"))
+        await turns()
+        for _ in range(40):  # twenty ticks' worth of time, with the loop coming round twice a tick
+            loop.now += TICK / 2
+            await turns()
+        loop.now += 5.0  # nothing ran for five seconds, five times the call's whole time
+        await turns(50)  # and then the loop comes round often, as it does when catching up
+        assert not request.done()
+        for _ in range(10):
+            loop.now += TICK
+            await turns()
+        assert not request.done()  # twenty, the stall, and ten more: one tick is still left
+        loop.now += TICK
+        await turns()
+        assert isinstance(request.exception(), TimeoutError)
+
+    run(scenario)
+
+
+def test_a_tick_that_comes_a_little_late_does_not_push_the_rest_back() -> None:
+    # Timers are always a little late. If each tick were timed from the one before, the
+    # lateness would add up and a timeout would be longer than it says.
+    async def scenario(loop: Stepped) -> None:
+        limiter = Limiter(HungStore(), store_timeout=1.0, on_store_error="raise")
+        request = asyncio.ensure_future(limiter.hit("user:1", "5/minute"))
+        await turns()
+        started = loop.now
+        for tick in range(1, 33):
+            late = TICK / 4 if tick % 2 else 0.0  # every other tick comes late
+            loop.now = started + tick * TICK + late
+            await turns()
+        assert isinstance(request.exception(), TimeoutError)  # one second, to the tick
+
+    run(scenario)
+
+
+@pytest.mark.parametrize("early", [0.0005, 0.0156], ids=["short timers at once", "coarse clock"])
+def test_a_loop_that_runs_timers_early_cannot_cut_a_call_short(early: float) -> None:
+    # uvloop runs a timer of under half a millisecond at once, and a loop with a coarse
+    # clock runs whatever is due within its next step. Ticks alone would then be used up
+    # in a few turns of the loop, and a healthy store given up on.
+    async def scenario(loop: Stepped) -> None:
+        store, seen = Switchable(), Seen()
+        store.gate = asyncio.Event()
+        limiter = Limiter(store, store_timeout=0.01, observers=[seen])
+        answered = asyncio.ensure_future(limiter.hit("user:1", "5/minute"))
+        await turns(100)
+        loop.now += 0.004
+        await turns(100)
+        assert not answered.done()  # 4 ms of its 10 ms have gone, whatever the ticks say
+        store.gate.set()
+        await turns()
+        assert answered.result().remaining == 4
+        assert seen.errors == []
+        # A store that never answers is given its whole time as well, and then no more.
+        hung = Limiter(HungStore(), store_timeout=0.01, on_store_error="raise")
+        unanswered = asyncio.ensure_future(hung.hit("user:1", "5/minute"))
+        await turns(100)
+        for _ in range(9):
+            loop.now += 0.001
+            await turns(20)
+        assert not unanswered.done()
+        for _ in range(2):
+            loop.now += 0.001
+            await turns(20)
+        assert isinstance(unanswered.exception(), TimeoutError)
+
+    run(scenario, early=early)
+
+
+def test_a_short_timeout_has_fewer_ticks_but_none_shorter_than_a_millisecond() -> None:
+    async def scenario(loop: Stepped) -> None:
+        limiter = Limiter(HungStore(), store_timeout=0.004, on_store_error="raise")
+        request = asyncio.ensure_future(limiter.hit("user:1", "5/minute"))
+        await turns()
+        for _ in range(3):
+            loop.now += 0.001
+            await turns()
+        assert not request.done()
+        loop.now += 0.001
+        await turns()
+        assert isinstance(request.exception(), TimeoutError)
+
+    run(scenario)
+
+
+def test_a_last_tick_that_comes_a_moment_early_is_still_the_last() -> None:
+    # Loops run a timer a hair before it is due. That must not cost a whole tick more.
+    async def scenario(loop: Stepped) -> None:
+        limiter = Limiter(HungStore(), store_timeout=0.004, on_store_error="raise")
+        request = asyncio.ensure_future(limiter.hit("user:1", "5/minute"))
+        await turns()
+        for _ in range(4):
+            loop.now += 0.00095
+            await turns()
+        assert isinstance(request.exception(), TimeoutError)
+
+    run(scenario, early=0.0002)
+
+
 async def hog() -> None:
     """Keep every turn of the loop busy for a few milliseconds."""
     while True:
@@ -187,13 +311,13 @@ async def hog() -> None:
 
 async def test_on_a_busy_loop_a_call_gets_turns_of_the_loop_and_not_only_time() -> None:
     # Each turn of this loop takes 3 ms. A store that needs ten turns cannot answer within
-    # 10 ms however fast it is, and giving up on it would say nothing about the store.
+    # 20 ms however fast it is, and giving up on it would say nothing about the store.
     busy = asyncio.ensure_future(hog())
     try:
-        quick = Limiter(Stepping(10), store_timeout=0.01, on_store_error="raise")
+        quick = Limiter(Stepping(10), store_timeout=0.02, on_store_error="raise")
         assert (await quick.hit("user:1", "5/minute")).remaining == 4
         # The patience is not endless: a store that needs far more turns is given up on.
-        endless = Limiter(Stepping(100_000), store_timeout=0.01, on_store_error="raise")
+        endless = Limiter(Stepping(100_000), store_timeout=0.02, on_store_error="raise")
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(endless.hit("user:1", "5/minute"), timeout=5)
     finally:

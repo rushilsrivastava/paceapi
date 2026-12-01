@@ -5,7 +5,14 @@ from collections.abc import Awaitable, Callable
 from typing import Final, final
 
 TICKS: Final = 32
-"""How many ticks a call's time is cut into."""
+"""The most ticks a call's time is cut into."""
+
+SHORTEST_TICK: Final = 0.001
+"""No tick is shorter than this many seconds.
+
+An event loop may round a timer to the millisecond, or run one that is
+shorter at once. A short timeout therefore has fewer ticks, not shorter ones.
+"""
 
 
 @final
@@ -20,23 +27,39 @@ class _Ticks:
     Ticks measure the loop as well. Each is a short timer that is only
     started once the one before it has fired, so a tick counts once however
     late it comes. A loop that stood still for a second costs a call one tick
-    of its time, and every call is given this many turns of the loop before
-    it is given up on.
+    of its time, and a call is given as many turns of the loop as it has
+    ticks before it is given up on.
+
+    The clock still has its say. A call is never given up on before its time
+    is up, even on a loop that runs timers early.
     """
 
     def __init__(self, limit: asyncio.Timeout, seconds: float) -> None:
         self._loop = asyncio.get_running_loop()
         self._limit = limit
-        self._tick = seconds / TICKS
-        self._left = TICKS
-        self._timer = self._loop.call_later(self._tick, self._on_tick)
+        self._left = max(1, min(TICKS, int(seconds / SHORTEST_TICK)))
+        self._tick = max(seconds / self._left, SHORTEST_TICK)
+        now = self._loop.time()
+        self._until = now + seconds
+        self._due = now + self._tick
+        self._timer = self._loop.call_at(self._due, self._on_tick)
 
     def _on_tick(self) -> None:
+        now = self._loop.time()
         self._left -= 1
-        if self._left:
-            self._timer = self._loop.call_later(self._tick, self._on_tick)
-        else:
-            self._limit.reschedule(self._loop.time())
+        # Half a tick of leeway, so that a timer the loop ran a moment early
+        # does not cost a whole tick more.
+        if self._left <= 0 and self._until - now < self._tick / 2:
+            self._limit.reschedule(now)
+            return
+        # The next tick keeps to the timetable while the loop keeps up, so a
+        # timeout is as long as it says. After a tick that came late, the
+        # timetable starts again from now, or the ticks that were missed
+        # would all be counted at once.
+        self._due += self._tick
+        if self._due <= now:
+            self._due = now + self._tick
+        self._timer = self._loop.call_at(self._due, self._on_tick)
 
     def stop(self) -> None:
         self._timer.cancel()
