@@ -9,7 +9,7 @@ import math
 from collections.abc import Sequence
 from typing import Final, cast, final
 
-from paceapi.ratelimit.algorithms import FixedWindow
+from paceapi.ratelimit.algorithms import FixedWindow, TokenBucket
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, State, evaluate
 
 try:
@@ -137,6 +137,32 @@ _STEP: Final = _Script(
         return {window, used}, fits, math.max(0, limit - math.floor(used)), reset_after, retry_after
     end
 
+    step['token-bucket'] = function(state, limit, period)
+        local refill = limit / period
+        local tokens, updated = limit, now
+        if state and state[2] - now <= period then
+            tokens, updated = state[1], state[2]
+            tokens = math.min(limit, tokens + math.max(0, now - updated) * refill)
+            updated = math.max(now, updated)
+        end
+        local behind = updated - now
+        local fits = tokens + 1e-9 >= cost
+        local retry_after = 0
+        if not fits then
+            if cost > limit then
+                retry_after = period
+            else
+                retry_after = behind + (cost - tokens) / refill
+            end
+        end
+        if fits or force then tokens = tokens - cost end
+        local missing = limit - tokens
+        local reset_after = 0
+        if missing > 0 then reset_after = behind + missing / refill end
+        local remaining = math.max(0, math.floor(tokens + 1e-9))
+        return {tokens, updated}, fits, remaining, reset_after, retry_after
+    end
+
     local reply, outcomes, every_cost_fits = {}, {}, true
     for i, key in ipairs(KEYS) do
         local name = ARGV[3 * i + 2]
@@ -187,7 +213,10 @@ longer in real time than the state lasts on its clock. The expiry stored in
 the value is what decides, so the key only has to outlive it comfortably.
 """
 
-_TWINS: Final[dict[type[Algorithm], str]] = {FixedWindow: "fixed-window"}
+_TWINS: Final[dict[type[Algorithm], str]] = {
+    FixedWindow: "fixed-window",
+    TokenBucket: "token-bucket",
+}
 """The algorithms the script above can run, and what it calls them.
 
 They are recognised by type, not by name, so that another algorithm which

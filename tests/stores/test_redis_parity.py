@@ -15,14 +15,14 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from redis.exceptions import RedisError
 
-from paceapi.ratelimit.algorithms import FixedWindow
+from paceapi.ratelimit.algorithms import FixedWindow, TokenBucket
 from paceapi.rates import Rate
 from paceapi.stores.limiting import Algorithm, Bucket
 from paceapi.stores.redis import RedisStore
 from tests.stores.servers import SERVERS, Counting, Plain, Prefixed, connect
 
 RATES = (Rate(5, 1.0), Rate(3, 10.0), Rate(10, 0.5), Rate(7, 3.3), Rate(1, 60.0), Rate(4, 0.1))
-BUILT_IN: tuple[Algorithm, ...] = (FixedWindow(),)
+BUILT_IN: tuple[Algorithm, ...] = (FixedWindow(), TokenBucket())
 
 
 @dataclass(frozen=True)
