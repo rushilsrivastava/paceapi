@@ -38,12 +38,15 @@ how long to wait.
 - **A store in trouble costs little:** a timeout, a rest for a store that
   keeps failing, and a fallback store. See
   [Failure modes](learn/rate-limiting/failure-modes.md).
+- **Plain Starlette too:** middleware for a limit on the whole app, a
+  decorator for one endpoint, and rate limit headers on every response. See
+  [Without FastAPI](learn/rate-limiting/starlette.md).
 - **Tests without sleeping.** See
   [Testing your app](learn/rate-limiting/testing.md).
 
 ## What is planned
 
-- A Starlette middleware and decorator, WebSocket limits and OpenTelemetry.
+- WebSocket limits and OpenTelemetry.
 - **Caching** for functions and HTTP responses, organised by namespace so
   related entries are invalidated together.
 - **Traffic management:** concurrency limits, deadlines and load shedding.

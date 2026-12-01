@@ -113,6 +113,8 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 - **A Redis outage that stays a Redis outage:** a slow store is given up on,
   one that keeps failing is left alone for a moment, and limits can carry on
   from memory until it is back.
+- **Plain Starlette too:** middleware for a limit on the whole app, a
+  decorator for one endpoint, and rate limit headers on every response.
 - **Mistakes that show up early:** a rate that cannot be read fails when the
   app starts, and a key that names nobody fails the request, so a limit is
   never switched off without anyone noticing.
@@ -120,7 +122,7 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 
 ## What is planned
 
-- A Starlette middleware and decorator, WebSocket limits and OpenTelemetry.
+- WebSocket limits and OpenTelemetry.
 - **Caching** for functions and HTTP responses, organised by namespace so
   related entries are invalidated together.
 - **Traffic management:** concurrency limits, deadlines and load shedding.

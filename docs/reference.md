@@ -13,6 +13,10 @@ they are defined, along with the extension points.
 
 ::: paceapi.integrations.fastapi
 
+## Starlette
+
+::: paceapi.integrations.starlette
+
 ## Keys
 
 ::: paceapi.keys
