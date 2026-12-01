@@ -31,8 +31,12 @@ each user's requests, whatever address they come from:
 - **The routers fastapi-users gives you**, for signing in and registering, are
   included like any other. A limit on them goes in
   `app.include_router(..., dependencies=[Depends(limit)])`, counted by address,
-  since nobody is signed in yet. For the sign-in route, see
-  [a login throttle](login.md).
+  since nobody is signed in yet.
+- **Its sign-in route is not the one in the [login recipe](login.md).** In
+  fastapi-users 15 it takes a form and not JSON, answers a wrong password with
+  a 400 and not a 401, and shares its router with the route that signs out. So
+  a throttle on it reads the username from the form, counts `failures={400}`,
+  and has to allow for a request that carries no username.
 
 The whole app is in
 [`examples/fastapi_users.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/fastapi_users.py).

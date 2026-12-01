@@ -83,7 +83,7 @@ async def main(*, quick: bool, redis_url: str | None) -> None:
         ("token bucket", TokenBucket()),
     ]
     cases: list[tuple[str, Case, int]] = [
-        (f"hit, memory, {name}", hits(Limiter(algorithm=algorithm)), calls)
+        (f"hit, memory, {name}", hits(Limiter(algorithm=algorithm, on_store_error="raise")), calls)
         for name, algorithm in algorithms
     ]
     versions = ["paceapi", "fastapi", "starlette"]
@@ -99,12 +99,17 @@ async def main(*, quick: bool, redis_url: str | None) -> None:
         prefix = f"benchmark-{os.getpid()}"
         versions.append("redis")
         for name, algorithm in algorithms:
-            limiter = Limiter(store, algorithm=algorithm, prefix=prefix)
+            # A store that fails has to fail the run, not be measured as a fast one.
+            limiter = Limiter(store, algorithm=algorithm, prefix=prefix, on_store_error="raise")
             # A round trip each, so fewer of them tell as much.
             cases.append((f"hit, Redis, {name}", hits(limiter), max(calls // 10, 100)))
     cases += [
         ("a FastAPI route, no limit", requests(route(None)), max(calls // 10, 100)),
-        ("a FastAPI route, one limit", requests(route(Limiter())), max(calls // 10, 100)),
+        (
+            "a FastAPI route, one limit",
+            requests(route(Limiter(on_store_error="raise"))),
+            max(calls // 10, 100),
+        ),
     ]
 
     print(", ".join(f"{name} {version(name)}" for name in versions))

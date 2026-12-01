@@ -16,8 +16,9 @@ documentation disagree, slowapi's is right about slowapi.
 | `Limiter(key_func=get_remote_address)` | `Limiter()`. Each limit names its own key, and the caller's address is the default |
 | `app.state.limiter = limiter` and `app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)` | Nothing. A limit is a dependency, and its 429 is an `HTTPException` that FastAPI already sends |
 | `@limiter.limit("5/minute")` below the route decorator, on an endpoint that takes `request: Request` | `dependencies=[Depends(limiter.limit("5/minute"))]` on the route. The endpoint's signature is left alone |
-| `key_func=` | `key=`. See [Keys](../learn/rate-limiting/keys.md) |
-| `default_limits=[...]` | A limit in the `dependencies` of a router or of the app |
+| `key_func=` | `key=`. A function of your own says what it takes, as in `def key(request: Request)`: a parameter with no type, or a lambda, is refused when the limit is made. See [Keys](../learn/rate-limiting/keys.md) |
+| `default_limits=[...]`, with `SlowAPIMiddleware` | A limit in the `dependencies` of a router or of the app |
+| `SlowAPIMiddleware`, `SlowAPIASGIMiddleware` | Nothing. A limit in `dependencies` needs no middleware |
 | `application_limits=[...]` | [`PaceMiddleware`](../learn/rate-limiting/starlette.md) with a `limit`, which is one allowance for the whole app |
 | `@limiter.shared_limit("10/minute", scope="reports")` | `limiter.limit("10/minute", scope="reports")` on each route that shares it |
 | `@limiter.exempt` | No decorator. Leave the route off the router that carries the limit |
@@ -66,17 +67,35 @@ And an exempt route is one that is not on the router:
   replaces the default limits unless you pass `override_defaults=False`. In
   paceapi every limit that applies has to be met, the router's and the route's.
 - **The default algorithm is a sliding window.** slowapi's default strategy is
-  a fixed window. Pass `algorithm=FixedWindow()` to keep what you had.
+  a fixed window. Pass `algorithm=FixedWindow()` to keep what you had. paceapi's
+  sliding window keeps two counters and not a record of every request, so it
+  is not the twin of every strategy slowapi can use.
+- **A limit counts a route, not each path that is requested.** By default
+  slowapi counts each URL by itself, so `/items/1` and `/items/2` have a limit
+  each. In paceapi a route is one bucket, whatever its path parameters hold.
+- **Several rates are separate arguments.** `"5/minute;100/hour"` in one
+  string becomes `limiter.limit("5/minute", "100/hour")`. The units are
+  seconds, minutes, hours and days: a rate by the month or the year is written
+  as a number of days.
+- **A request is counted before it is validated.** slowapi's decorator counts
+  the requests that reach the endpoint. A paceapi limit is a dependency, and
+  also counts a request whose body then turns out to be invalid.
 - **The 429 has another body.** slowapi's handler answers
   `{"error": "Rate limit exceeded: ..."}`. paceapi's 429 is
   `{"detail": "Rate limit exceeded. Try again in 60 seconds."}`. A client that
   reads the body needs to know, or your app needs a handler that keeps the old
   one.
-- **`Retry-After` is always a number of seconds.** There is no
-  `retry_after="http-date"`.
+- **The headers differ.** `X-RateLimit-Reset` is a number of seconds from now,
+  where slowapi sends a time of day. `Retry-After` is on a 429 only, and is
+  always a number of seconds: there is no `retry_after="http-date"`.
+- **A store that fails lets requests through.** In slowapi an error from the
+  storage is an error for the request. paceapi's default is to let the request
+  through and log the failure. `on_store_error="raise"` is the nearest to what
+  you had. See [Failure modes](../learn/rate-limiting/failure-modes.md).
 - **A forwarded address is believed only from a proxy you name.** slowapi's
   `get_remote_address` is the address of the connection, and so is paceapi's
-  `client_ip` until you tell it which proxies to trust. See
+  `client_ip` until you tell it which proxies to trust. IPv6 callers are
+  counted by their `/64`, not by each address. See
   [Keys](../learn/rate-limiting/keys.md).
 - **A key that names nobody is an error.** A key that returns `None` fails the
   request, so that a limit is never switched off unnoticed, unless the limit
@@ -96,14 +115,15 @@ And an exempt route is one that is not on the router:
 
 ## What becomes possible
 
-slowapi's documentation says that WebSocket endpoints are not supported yet,
-and that an endpoint has to take `request` for a limit to work. In paceapi a
-limit is a FastAPI dependency, so:
+slowapi's documentation says that WebSocket endpoints are not supported yet.
+In paceapi a limit is a FastAPI dependency, which works on a WebSocket route
+as on any other, and a few more things follow from that:
 
-- a key can depend on the signed-in user, resolved once and shared with the
-  endpoint. See [Limiting by user](../learn/rate-limiting/by-user.md);
 - a WebSocket route can be limited, by connection and by message. See
   [Limits on a WebSocket](../recipes/websockets.md);
+- a key can be a dependency too, such as the one that returns the signed-in
+  user, resolved once and shared with the endpoint. See
+  [Limiting by user](../learn/rate-limiting/by-user.md);
 - a limit can count only the requests that failed, or a cost known only
   afterwards. See [Counting what matters](../learn/rate-limiting/counting.md).
 

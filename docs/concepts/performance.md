@@ -19,10 +19,11 @@ which is in the repository so that you can run it on your own machine.
 
 - **A count in memory takes about five microseconds**, whichever algorithm
   does the counting.
-- **A limit on a FastAPI route adds about 36 microseconds to a request.** The
-  count is about five of them. The rest is what goes on around it: FastAPI
-  resolves the limit and its key as dependencies, the route is named, and the
-  headers are written.
+- **A limit on a FastAPI route adds about 36 microseconds to a request.** That
+  is several times a count by itself. Around the count, FastAPI resolves the
+  limit and its key as dependencies, the route is named and the headers are
+  written, and the count itself takes longer between requests than it does in
+  a tight loop.
 - **A count in Redis is one round trip.** Here that was about 160 microseconds
   to a server in a container on the same machine. Over a network it is your
   network's latency, and the choice of algorithm does not show.

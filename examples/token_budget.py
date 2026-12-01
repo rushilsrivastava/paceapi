@@ -1,8 +1,11 @@
 """Charge each customer for the tokens a reply used, which is only known afterwards."""
 
+import asyncio
+from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from paceapi import Limiter, Meter, TokenBucket
@@ -22,6 +25,13 @@ class Reply(BaseModel):
 async def ask_the_model(prompt: str) -> Reply:
     # A stand-in for a real model, which says how many tokens a reply used.
     return Reply(text=prompt.upper(), tokens=400)
+
+
+async def stream_from_the_model(prompt: str) -> AsyncIterator[tuple[str, int]]:
+    # A stand-in for a model that streams its reply, and says what each piece used.
+    for word in prompt.split():
+        await asyncio.sleep(0)
+        yield word.upper() + " ", 100
 
 
 # --8<-- [start:key]
@@ -51,6 +61,27 @@ def create_app(limiter: Limiter) -> FastAPI:
         return reply
 
     # --8<-- [end:route]
+
+    # --8<-- [start:stream]
+    @app.post("/chat/stream")
+    async def chat_stream(
+        prompt: Prompt, meter: Annotated[Meter, Depends(budget)]
+    ) -> StreamingResponse:
+        async def reply() -> AsyncIterator[str]:
+            used = 0
+            try:
+                async for piece, tokens in stream_from_the_model(prompt.prompt):
+                    used += tokens
+                    yield piece
+            finally:
+                # Whether the reply ended or the caller hung up, what was sent
+                # is charged. A caller who hangs up cancels this task, and the
+                # shield keeps the charge from being cancelled with it.
+                await asyncio.shield(meter.charge(used))
+
+        return StreamingResponse(reply(), media_type="text/plain")
+
+    # --8<-- [end:stream]
     return app
 
 

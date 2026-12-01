@@ -54,3 +54,23 @@ def test_without_a_redis_url_the_benchmark_leaves_redis_out() -> None:
     assert done.returncode == 0, done.stderr
     assert "hit, memory, fixed window" in done.stdout
     assert "Redis" not in done.stdout
+
+
+def test_a_redis_that_is_not_there_fails_the_benchmark() -> None:
+    # A limiter lets requests through when its store fails. A benchmark that did the same
+    # would publish how fast an error is.
+    done = subprocess.run(  # noqa: S603 - our own interpreter, running our own script
+        [
+            sys.executable,
+            str(ROOT / "benchmarks" / "limits.py"),
+            "--quick",
+            "--redis",
+            "redis://127.0.0.1:1",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=ROOT,
+    )
+    assert done.returncode != 0
+    assert "hit, Redis" not in done.stdout

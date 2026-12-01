@@ -405,7 +405,7 @@ def test_login_attempts_counts_each_account_at_each_address_apart() -> None:
 
 
 def test_login_attempts_refuses_a_name_too_long_to_be_a_username() -> None:
-    # A made-up name of any length would otherwise be a bucket name of any length.
+    # Refused before anything is counted for it or looked up.
     app, _ = build("login_attempts")
     with TestClient(app) as client:
         assert guess(client, "a" * 256) == 422

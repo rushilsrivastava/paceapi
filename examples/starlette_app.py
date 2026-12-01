@@ -42,8 +42,11 @@ def create_app(limiter: Limiter) -> Starlette:
     # of the response, whether the endpoint returns it or raises it.
     @limited(limiter, "3/minute", count="failures", failures={401})
     async def login(request: Request) -> JSONResponse:
-        credentials = await request.json()
-        if credentials.get("password") != "correct horse":
+        try:
+            attempt = (await request.json())["password"]
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse({"detail": "Send a JSON object with a password."}, status_code=400)
+        if attempt != "correct horse":
             return JSONResponse({"detail": "Wrong password."}, status_code=401)
         return JSONResponse({"signed in": True})
 

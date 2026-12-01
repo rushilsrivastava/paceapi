@@ -49,7 +49,7 @@ cov: services
     uv run coverage combine
     uv run coverage report
 
-# Measure what a limit costs. `just bench --redis redis://127.0.0.1:6390` adds Redis.
+# Measure what a limit costs. `just bench --redis redis://127.0.0.1:6391` adds Redis.
 bench *args:
     uv run python benchmarks/limits.py {{ args }}
 
