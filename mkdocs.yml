@@ -55,6 +55,7 @@ markdown_extensions:
   - pymdownx.inlinehilite
   - pymdownx.snippets:
       check_paths: true
+      dedent_subsections: true
   - pymdownx.superfences
   - pymdownx.tabbed:
       alternate_style: true
@@ -63,6 +64,14 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - Learn:
+      - Rate limiting:
+          - First steps: learn/rate-limiting/first-steps.md
+          - Keys: learn/rate-limiting/keys.md
+          - Limiting by user: learn/rate-limiting/by-user.md
+          - Several limits: learn/rate-limiting/several-limits.md
+          - Headers and errors: learn/rate-limiting/headers-and-errors.md
+          - Testing your app: learn/rate-limiting/testing.md
   - Concepts:
       - Algorithms: concepts/algorithms.md
   - API reference: reference.md

@@ -39,6 +39,12 @@ or `pre-commit install`.
 - **No new runtime dependencies** without an issue agreeing to it first.
   Starlette is the only required one.
 - **No global state.** Configuration lives on instances you create and pass in.
+- **The docs only show code that a test runs.** A Python block on a docs page
+  holds nothing but an include from `examples/` or `tests/`. To show something
+  new, add it to an example, mark the section, and test it in
+  `tests/examples/`.
+- **The README's examples run.** `tests/test_docs.py` executes each one, and
+  the quickstart is `examples/quickstart.py` copied exactly.
 
 ## Commits and releases
 

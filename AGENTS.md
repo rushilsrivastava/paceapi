@@ -23,4 +23,8 @@ and FastAPI. It is async-native, strictly typed, and depends only on Starlette.
 - No global mutable state, metaclasses or monkeypatching.
 - Keep modules small: one concept each, roughly 300 lines at most.
 - Only modules under `paceapi/integrations/` may import FastAPI.
+- Docs pages show Python only by including it from `examples/` or `tests/`,
+  where a test runs it. Never write Python straight into a page under `docs/`.
+- The README's examples are run by `tests/test_docs.py`, and its quickstart is
+  `examples/quickstart.py` copied exactly. Change them together.
 - Use Conventional Commits for commit messages and pull request titles.

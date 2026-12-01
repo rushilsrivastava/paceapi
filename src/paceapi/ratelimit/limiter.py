@@ -2,17 +2,35 @@
 
 import hashlib
 import inspect
-from collections.abc import Callable, Sequence
-from typing import Final, final
+from collections.abc import Awaitable, Callable, Generator, Sequence
+from contextlib import contextmanager
+from typing import Final, Literal, final
 from urllib.parse import quote
 
 from paceapi.clock import Clock
+from paceapi.keys import Key
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit.algorithms import SlidingWindow
+from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
 from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore
 from paceapi.stores.memory import MemoryStore
+
+type RateLimitDependency = Callable[..., Awaitable[Decision]]
+"""What `Limiter.limit()` returns: something to wrap in FastAPI's `Depends`."""
+
+type RateSource = (
+    Callable[..., RateLike | Sequence[RateLike]]
+    | Callable[..., Awaitable[RateLike | Sequence[RateLike]]]
+)
+"""A dependency that returns the rate, or rates, for the request at hand."""
+
+type CostSource = Callable[..., int] | Callable[..., Awaitable[int]]
+"""A dependency that returns what the request at hand costs."""
+
+type MissingKeyPolicy = Literal["error", "skip"]
+"""What a limit does when its key returns `None`: fail loudly, or not apply."""
 
 _POLICIES: Final[frozenset[str]] = frozenset({"allow", "deny", "raise"})
 
@@ -52,6 +70,8 @@ class Limiter:
         observers: Told about every decision and every store failure. Their
             methods are called synchronously. An observer that raises is
             logged, at most once a minute, and otherwise ignored.
+        headers: How web integrations describe a decision in response
+            headers. `None` sends none, apart from `Retry-After` on a denial.
 
     Raises:
         TypeError: If `store` or `algorithm` is a class instead of an
@@ -60,6 +80,7 @@ class Limiter:
 
     Attributes:
         enabled: Whether the limiter is limiting. It can be changed at any time.
+        headers: The header style web integrations use, or `None`.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and keyword-only
@@ -72,9 +93,11 @@ class Limiter:
         enabled: bool = True,
         on_store_error: StoreErrorPolicy = "allow",
         observers: Sequence[Observer] = (),
+        headers: HeaderStyle | None = X_RATE_LIMIT,
     ) -> None:
         _check_options(store, algorithm, on_store_error, observers)
-        self.enabled = enabled
+        self.enabled: bool = enabled
+        self.headers: Final[HeaderStyle | None] = headers
         self._report = Reporter()
         self._store: LimiterStore = MemoryStore() if store is None else store
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
@@ -135,6 +158,78 @@ class Limiter:
         event = DecisionEvent(key, scope, cost, decision)
         self._tell(lambda observer: observer.on_decision(event))
         return decision
+
+    def limit(
+        self,
+        *rates: RateLike | RateSource,
+        key: Key | None = None,
+        cost: int | CostSource = 1,
+        name: str | None = None,
+        on_missing_key: MissingKeyPolicy = "error",
+    ) -> RateLimitDependency:
+        """Make a rate limit to attach to FastAPI routes with `Depends`.
+
+        ```python
+        @app.get("/search", dependencies=[Depends(limiter.limit("10/second"))])
+        async def search(q: str) -> list[str]: ...
+        ```
+
+        The same limit can go on a router or on the whole app through their
+        `dependencies`. A request over the limit gets a 429 with `Retry-After`;
+        the rest carry headers saying how much is left.
+
+        Args:
+            *rates: The rates to enforce, as [`Rate`][paceapi.rates.Rate]
+                objects or text such as `"100/minute"`. At least one. Or a
+                single dependency that returns the rate, or rates, for each
+                request, which is how different plans get different limits.
+            key: Who each request is counted against. It is resolved as a
+                FastAPI dependency, so it can depend on your own, such as the
+                current user. Write it with `async def` unless it blocks.
+                Defaults to [`client_ip`][paceapi.keys.client_ip].
+            cost: How much each request counts for, or a dependency that
+                returns it.
+            name: By default each route keeps its own bucket. Give a name to
+                share one bucket across every route the limit is attached to.
+            on_missing_key: What to do when the key returns `None` or
+                an empty string.
+                `"error"` fails the request with
+                [`MissingKeyError`][paceapi.errors.MissingKeyError], so a key
+                that silently names nobody cannot switch a limit off.
+                `"skip"` means the limit does not apply to that request.
+
+        Returns:
+            A dependency. It resolves to the
+            [`Decision`][paceapi.stores.limiting.Decision], if an endpoint
+            wants to read it.
+
+        Raises:
+            TypeError: If no rate is given, an argument is of the wrong
+                kind, a rate dependency is mixed with other rates, or a
+                dependency takes a parameter that has no type.
+            ValueError: If the cost is negative or could never fit the
+                rates, the name is empty, or `on_missing_key` is not a
+                known policy.
+            InvalidRateError: If a rate given as text cannot be read.
+            ImportError: If FastAPI is not installed.
+        """
+        from paceapi.integrations.fastapi import rate_limit  # noqa: PLC0415 - only this needs FastAPI
+
+        return rate_limit(self, rates, key=key, cost=cost, name=name, on_missing_key=on_missing_key)
+
+    @contextmanager
+    def disabled(self) -> Generator[None, None, None]:
+        """Switch limiting off for the length of a `with` block.
+
+        Meant for tests that are not about rate limits. The earlier setting
+        is restored afterwards, even if the block raises.
+        """
+        before = self.enabled
+        self.enabled = False
+        try:
+            yield
+        finally:
+            self.enabled = before
 
     def _tell(self, send: Callable[[Observer], None]) -> None:
         for observer in self._observers:

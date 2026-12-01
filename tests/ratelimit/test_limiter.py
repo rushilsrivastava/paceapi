@@ -9,6 +9,7 @@ import pytest
 from paceapi.errors import InvalidRateError
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
+from paceapi.ratelimit.headers import X_RATE_LIMIT
 from paceapi.ratelimit.limiter import Limiter
 from paceapi.rates import MINUTE, Rate
 from paceapi.stores.limiting import Bucket, Decision
@@ -385,3 +386,8 @@ def test_passing_a_class_where_an_instance_is_needed_fails_at_once() -> None:
         Limiter(algorithm=TokenBucket)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     with pytest.raises(TypeError, match=r"MemoryStore\(\)"):
         Limiter(MemoryStore)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+def test_a_limiter_reports_headers_in_the_default_style_unless_told_otherwise() -> None:
+    assert Limiter().headers is X_RATE_LIMIT
+    assert Limiter(headers=None).headers is None

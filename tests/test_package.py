@@ -16,16 +16,23 @@ def test_public_api_is_exactly_what_all_declares() -> None:
         "HOUR",
         "MINUTE",
         "SECOND",
+        "ClientIP",
         "Decision",
         "FixedWindow",
         "InvalidRateError",
         "Limiter",
         "MemoryStore",
+        "MissingKeyError",
         "PaceError",
         "Rate",
+        "RateLimitExceeded",
         "SlidingWindow",
         "TokenBucket",
         "__version__",
+        "client_ip",
+        "combine",
+        "first_of",
+        "header",
     }
     assert all(hasattr(paceapi, name) for name in paceapi.__all__)
 

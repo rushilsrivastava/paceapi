@@ -6,21 +6,120 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/LICENSE)
 [![Typed: strict](https://img.shields.io/badge/typed-strict-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/pyproject.toml)
 
-> **Status: pre-alpha.** Version `0.0.1` only reserves the name on PyPI and has
-> no features. The first usable release will be `0.1.0a1`, and the API may
-> change without notice until `1.0`.
+Async-native, strictly typed, and built on one dependency: Starlette.
 
-## What it will do
+> **Status: alpha.** Rate limiting for FastAPI is ready to try. Caching and
+> traffic management are planned. The API may change without notice until `1.0`.
 
-The rate limiter's core is in the repository. The rest is planned, and nothing
-here is in a usable release yet.
+## Install
 
-- **Rate limiting** keyed on who the caller is, including the authenticated
-  user resolved by your own FastAPI dependencies.
+```bash
+pip install "paceapi>=0.1.0a1"
+```
+
+Naming the alpha version lets pip and uv choose a pre-release. `0.1.0a1` is the
+first release with rate limiting in it. Until it is published, install from the
+repository: `pip install git+https://github.com/rushilsrivastava/paceapi`.
+
+## Quickstart
+
+```python
+from fastapi import Depends, FastAPI
+
+from paceapi import Limiter
+
+limiter = Limiter()
+app = FastAPI()
+
+
+@app.get("/search", dependencies=[Depends(limiter.limit("5/minute"))])
+async def search(q: str = "") -> dict[str, str]:
+    return {"query": q}
+```
+
+Each caller gets five searches a minute, and the response says where they stand:
+
+```http
+HTTP/1.1 200 OK
+X-RateLimit-Limit: 5
+X-RateLimit-Remaining: 4
+X-RateLimit-Reset: 93
+```
+
+The sixth request is turned away before your endpoint runs:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 45
+
+{"detail": "Rate limit exceeded. Try again in 45 seconds."}
+```
+
+## Limit by user, not by address
+
+An office shares one address, and a phone changes its own. A key is resolved as
+a FastAPI dependency, so it can use the user your own authentication found:
+
+```python
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+
+from paceapi import Limiter
+
+limiter = Limiter()
+app = FastAPI()
+
+
+async def current_user(authorization: Annotated[str | None, Header()] = None) -> str:
+    if authorization is None:  # your real authentication goes here
+        raise HTTPException(401, "Not signed in")
+    return authorization.removeprefix("Bearer ")
+
+
+async def user_key(user: Annotated[str, Depends(current_user)]) -> str:
+    return f"user:{user}"
+
+
+@app.get("/me/reports", dependencies=[Depends(limiter.limit("100/hour", key=user_key))])
+async def reports(user: Annotated[str, Depends(current_user)]) -> dict[str, str]:
+    return {"user": user}
+```
+
+FastAPI resolves `current_user` once per request and shares the result between
+the limit and the endpoint. A request that fails authentication is turned away
+before it is counted, so a stranger cannot use up anyone's allowance.
+
+The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first-steps/) goes on from here.
+
+## What works today
+
+- **Limits where FastAPI takes dependencies:** on a route, a router or the
+  whole app.
+- **Keys that know who is calling:** the caller's address, a header, or any
+  dependency of your own. `first_of` falls back from one key to the next, so
+  one limit can count signed-in callers by account and everyone else by
+  address.
+- **Addresses you can rely on:** `X-Forwarded-For` is believed only when it
+  comes from a proxy you named, and IPv6 callers are grouped by `/64`.
+- **A rate for each plan:** the rate can be a dependency as well, so free and
+  paid customers get different limits from one line.
+- **Several rates at once**, one allowance shared across routes, and requests
+  that count for more than one.
+- **Three algorithms:** sliding window, fixed window and token bucket.
+- **Mistakes that show up early:** a rate that cannot be read fails when the
+  app starts, and a key that names nobody fails the request, so a limit is
+  never switched off without anyone noticing.
+- **Tests without sleeping:** `limiter.disabled()` and a clock you control.
+
+## What is planned
+
+- A Redis store, so every process shares one count. Today the counts are kept
+  in memory, in each process.
+- A Starlette middleware and decorator, WebSocket limits and OpenTelemetry.
 - **Caching** for functions and HTTP responses, organised by namespace so
   related entries are invalidated together.
-- **Traffic management**: concurrency limits, deadlines and load shedding.
-- **Observability** through plain hooks, with optional OpenTelemetry.
+- **Traffic management:** concurrency limits, deadlines and load shedding.
 
 ## Design goals
 
@@ -31,7 +130,12 @@ here is in a usable release yet.
 
 ## Requirements
 
-Python 3.12 or newer.
+- Python 3.12 or newer.
+- Starlette 0.44 or newer, which is installed with paceapi.
+- FastAPI 0.115.7 or newer for the limits shown above. paceapi does not
+  install FastAPI: it uses the one your app already has.
+
+The test suite runs against the oldest and the newest of these on every change.
 
 ## Links
 

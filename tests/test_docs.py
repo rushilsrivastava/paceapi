@@ -1,0 +1,85 @@
+"""The documentation and the README only show code that a test runs."""
+
+import re
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs"
+PYTHON_BLOCK = re.compile(r"```(?:python|py)\b[^\n]*\n(.*?)```", re.DOTALL)
+INCLUDE = re.compile(r'--8<-- "((?:examples|tests)/[^":]+)(?::([\w-]+))?"')
+
+
+def python_blocks(page: Path) -> list[str]:
+    return [str(block) for block in PYTHON_BLOCK.findall(page.read_text())]
+
+
+def readme_app(index: int) -> FastAPI:
+    """Run one of the README's examples and hand back the app it builds."""
+    namespace: dict[str, object] = {"__name__": "readme"}
+    block = python_blocks(ROOT / "README.md")[index]
+    exec(compile(block, "README.md", "exec"), namespace)  # noqa: S102 - the README is ours
+    app = namespace["app"]
+    assert isinstance(app, FastAPI)
+    return app
+
+
+def test_docs_pages_only_show_code_that_a_test_runs() -> None:
+    # A Python block in the docs may hold nothing but includes from examples/ or tests/.
+    shown = 0
+    offenders: list[str] = []
+    for page in sorted(DOCS.rglob("*.md")):
+        for block in python_blocks(page):
+            shown += 1
+            lines = [line.strip() for line in block.splitlines() if line.strip()]
+            if not lines or not all(INCLUDE.fullmatch(line) for line in lines):
+                offenders.append(str(page.relative_to(ROOT)))
+    assert offenders == []
+    assert shown >= 10  # the guide exists and this test is looking at it
+
+
+def test_every_include_points_at_a_marked_section() -> None:
+    # The docs build does not complain about a section that is not there; it shows nothing.
+    missing: list[str] = []
+    for page in sorted(DOCS.rglob("*.md")):
+        for path, section in INCLUDE.findall(page.read_text()):
+            source = ROOT / path
+            text = source.read_text() if source.is_file() else ""
+            markers = (f"--8<-- [start:{section}]", f"--8<-- [end:{section}]")
+            if not text or (section and not all(marker in text for marker in markers)):
+                missing.append(f"{page.relative_to(ROOT)} -> {path}:{section}")
+    assert missing == []
+
+
+def test_the_readme_quickstart_is_the_tested_example() -> None:
+    quickstart = python_blocks(ROOT / "README.md")[0]
+    assert quickstart == (ROOT / "examples" / "quickstart.py").read_text()
+
+
+def test_the_readme_quickstart_limits_requests() -> None:
+    with TestClient(readme_app(0)) as client:
+        replies = [client.get("/search") for _ in range(6)]
+    assert [reply.status_code for reply in replies] == [200] * 5 + [429]
+    assert replies[0].headers["x-ratelimit-remaining"] == "4"
+    assert int(replies[-1].headers["retry-after"]) >= 1
+
+
+def test_the_readme_user_example_counts_each_user_separately() -> None:
+    assert len(python_blocks(ROOT / "README.md")) == 2
+    with TestClient(readme_app(1)) as client:
+        alice, bob = {"authorization": "Bearer alice"}, {"authorization": "Bearer bob"}
+        left = [
+            client.get("/me/reports", headers=who).headers["x-ratelimit-remaining"]
+            for who in (alice, alice, bob)
+        ]
+        assert left == ["99", "98", "99"]
+        assert client.get("/me/reports").status_code == 401
+
+
+def test_the_readme_links_nowhere_relative() -> None:
+    # PyPI shows the README too, and a relative link is broken there.
+    targets = re.findall(r"\]\(([^)]+)\)", (ROOT / "README.md").read_text())
+    assert targets
+    assert [target for target in targets if not target.startswith("https://")] == []

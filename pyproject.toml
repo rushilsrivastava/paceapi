@@ -9,7 +9,7 @@ authors = [{ name = "Rushil Srivastava", email = "pypi@rushil.sh" }]
 requires-python = ">=3.12"
 keywords = ["asgi", "cache", "caching", "fastapi", "rate-limit", "rate-limiting", "redis", "starlette", "throttling"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Framework :: AsyncIO",
     "Framework :: FastAPI",
     "Intended Audience :: Developers",
@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",
 ]
-dependencies = ["starlette>=1.0"]
+dependencies = ["starlette>=0.44.0"]
 
 [project.urls]
 Documentation = "https://rushilsrivastava.github.io/paceapi/"
@@ -53,6 +53,13 @@ release = [
 ]
 test = [
     "coverage>=7.18.0",
+    # The floors of FastAPI and Starlette are the oldest pair the whole suite
+    # passes with. CI proves them in its lowest-direct jobs.
+    "fastapi>=0.115.7",
+    # Starlette's test client uses httpx2 where it knows of it, and httpx in
+    # the releases from before that.
+    "httpx>=0.28.1",
+    "httpx2>=2.17.0",
     "hypothesis>=6.170.27",
     "pytest>=9.2.0",
 ]
@@ -81,6 +88,10 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"examples/**" = [
+    "D",       # the examples explain themselves in comments, as the docs show them
+    "INP001",  # standalone scripts, not a package
+]
 "tests/**" = [
     "ARG",     # test doubles must keep the parameter names of what they stand in for
     "D",       # test names say what they check
@@ -93,9 +104,13 @@ convention = "google"
 
 [tool.ruff.format]
 docstring-code-format = true
+# The Python blocks in the docs hold only snippet includes, which happen to
+# parse as Python: the formatter rewrites `--8<-- "file"` into something the
+# docs build no longer recognises.
+exclude = ["docs/**/*.md"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "examples"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 # Only `# pyright: ignore[...]` silences pyright, and an ignore that silences
@@ -104,7 +119,7 @@ enableTypeIgnoreComments = false
 reportUnnecessaryTypeIgnoreComment = "error"
 
 [tool.mypy]
-files = ["src", "tests"]
+files = ["src", "tests", "examples"]
 python_version = "3.12"
 strict = true
 warn_unreachable = true
