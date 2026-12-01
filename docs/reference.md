@@ -1,13 +1,27 @@
 # API reference
 
 Everything most code needs is importable from `paceapi` itself: `Limiter`,
-`Rate`, the unit constants, `Decision`, the three algorithms, `MemoryStore`
-and the errors. The pages below document those names where they are defined,
-along with the extension points.
+`Rate`, the unit constants, the keys, `Decision`, the three algorithms,
+`MemoryStore` and the errors. The sections below document those names where
+they are defined, along with the extension points.
 
 ## Limiter
 
 ::: paceapi.ratelimit.limiter
+
+## FastAPI
+
+::: paceapi.integrations.fastapi
+
+## Keys
+
+::: paceapi.keys
+
+## Headers and the 429 error
+
+::: paceapi.ratelimit.headers
+
+::: paceapi.ratelimit.exceeded
 
 ## Rates
 

@@ -2,11 +2,13 @@
 
 import hashlib
 import inspect
-from collections.abc import Callable, Sequence
-from typing import Final, final
+from collections.abc import Awaitable, Callable, Generator, Sequence
+from contextlib import contextmanager
+from typing import Final, Literal, final
 from urllib.parse import quote
 
 from paceapi.clock import Clock
+from paceapi.keys import Key
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit.algorithms import SlidingWindow
@@ -14,6 +16,12 @@ from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
 from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore
 from paceapi.stores.memory import MemoryStore
+
+type RateLimitDependency = Callable[..., Awaitable[Decision]]
+"""What `Limiter.limit()` returns: something to wrap in FastAPI's `Depends`."""
+
+type MissingKeyPolicy = Literal["error", "skip"]
+"""What a limit does when its key returns `None`: fail loudly, or not apply."""
 
 _POLICIES: Final[frozenset[str]] = frozenset({"allow", "deny", "raise"})
 
@@ -79,8 +87,8 @@ class Limiter:
         headers: HeaderStyle | None = X_RATE_LIMIT,
     ) -> None:
         _check_options(store, algorithm, on_store_error, observers)
-        self.enabled = enabled
-        self.headers: Final = headers
+        self.enabled: bool = enabled
+        self.headers: Final[HeaderStyle | None] = headers
         self._report = Reporter()
         self._store: LimiterStore = MemoryStore() if store is None else store
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
@@ -141,6 +149,71 @@ class Limiter:
         event = DecisionEvent(key, scope, cost, decision)
         self._tell(lambda observer: observer.on_decision(event))
         return decision
+
+    def limit(
+        self,
+        *rates: RateLike,
+        key: Key | None = None,
+        cost: int = 1,
+        name: str | None = None,
+        on_missing_key: MissingKeyPolicy = "error",
+    ) -> RateLimitDependency:
+        """Make a rate limit to attach to FastAPI routes with `Depends`.
+
+        ```python
+        @app.get("/search", dependencies=[Depends(limiter.limit("10/second"))])
+        async def search(q: str) -> list[str]: ...
+        ```
+
+        The same limit can go on a router or on the whole app through their
+        `dependencies`. A request over the limit gets a 429 with `Retry-After`;
+        the rest carry headers saying how much is left.
+
+        Args:
+            *rates: The rates to enforce, as [`Rate`][paceapi.rates.Rate]
+                objects or text such as `"100/minute"`. At least one.
+            key: Who each request is counted against. It is resolved as a
+                FastAPI dependency, so it can depend on your own, such as the
+                current user. Defaults to
+                [`client_ip`][paceapi.keys.client_ip].
+            cost: How much each request counts for.
+            name: By default each route keeps its own bucket. Give a name to
+                share one bucket across every route the limit is attached to.
+            on_missing_key: What to do when the key returns `None`.
+                `"error"` fails the request with
+                [`MissingKeyError`][paceapi.errors.MissingKeyError], so a key
+                that silently names nobody cannot switch a limit off.
+                `"skip"` means the limit does not apply to that request.
+
+        Returns:
+            A dependency. It resolves to the
+            [`Decision`][paceapi.stores.limiting.Decision], if an endpoint
+            wants to read it.
+
+        Raises:
+            TypeError: If no rate is given.
+            ValueError: If the cost is negative, the name is empty, or
+                `on_missing_key` is not a known policy.
+            InvalidRateError: If a rate given as text cannot be read.
+            ImportError: If FastAPI is not installed.
+        """
+        from paceapi.integrations.fastapi import rate_limit  # noqa: PLC0415 - only this needs FastAPI
+
+        return rate_limit(self, rates, key=key, cost=cost, name=name, on_missing_key=on_missing_key)
+
+    @contextmanager
+    def disabled(self) -> Generator[None, None, None]:
+        """Switch limiting off for the length of a `with` block.
+
+        Meant for tests that are not about rate limits. The earlier setting
+        is restored afterwards, even if the block raises.
+        """
+        before = self.enabled
+        self.enabled = False
+        try:
+            yield
+        finally:
+            self.enabled = before
 
     def _tell(self, send: Callable[[Observer], None]) -> None:
         for observer in self._observers:
