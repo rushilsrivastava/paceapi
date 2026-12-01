@@ -85,7 +85,20 @@ fixed cost only restates the rate. `"60/minute"` at a cost of ten is
 A limit on a router has one cost for every route on it. A second limit with
 the same `scope` on one of those routes does not replace that cost. Both
 count, so the route takes the two costs added together. To give routes
-different costs, put the limit on each route, as above.
+different costs, put the limit on each route, as above. Or keep one limit on
+the router, and let its cost depend on the route:
+
+```python
+--8<-- "examples/several_limits.py:by-route"
+```
+
+```python
+--8<-- "examples/several_limits.py:by-route-router"
+```
+
+The cost is a dependency that looks at which route matched, so each request
+is counted once, at its own route's cost. A route's name is the name of its
+endpoint function, unless you gave it another with `name=`.
 
 ### A cost worked out from the request
 

@@ -175,6 +175,19 @@ def test_several_limits_lets_routes_take_different_amounts_from_one_allowance() 
         assert codes(client, "/search", 1) == [429]  # and nothing for a search either
 
 
+def test_several_limits_lets_a_routers_limit_cost_each_route_what_it_should() -> None:
+    app, _ = build("several_limits")
+    with TestClient(app) as client:
+        # One limit on the router, counted once for each request, at the route's own cost.
+        rebuilt = client.post("/index/rebuild")
+        assert (rebuilt.status_code, rebuilt.headers["x-ratelimit-remaining"]) == (200, "50")
+        assert client.get("/index/entries").headers["x-ratelimit-remaining"] == "49"
+        assert [client.post("/index/rebuild").status_code for _ in range(5)] == [
+            *[200] * 4,
+            429,
+        ]
+
+
 def test_several_limits_counts_a_batch_for_as_many_as_it_holds() -> None:
     app, _ = build("several_limits")
     with TestClient(app) as client:

@@ -1,6 +1,6 @@
 """Several limits on one request: two rates at once, a whole router, routes that cost more."""
 
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Request
 from pydantic import BaseModel, Field
 
 from paceapi import Limiter
@@ -16,6 +16,17 @@ async def batch_size(batch: Batch) -> int:
 
 
 # --8<-- [end:batch]
+
+
+# --8<-- [start:by-route]
+COSTS = {"rebuild": 10}  # by the name of the endpoint: every other route costs one
+
+
+async def cost_of_the_route(request: Request) -> int:
+    return COSTS.get(request.scope["route"].name, 1)
+
+
+# --8<-- [end:by-route]
 
 
 def create_app(limiter: Limiter) -> FastAPI:
@@ -66,7 +77,24 @@ def create_app(limiter: Limiter) -> FastAPI:
 
     # --8<-- [end:dynamic]
 
+    # --8<-- [start:by-route-router]
+    # One limit on the router. Each request is counted once, at the cost of
+    # the route that matched.
+    indexing = limiter.limit("60/minute", scope="index", cost=cost_of_the_route)
+    index = APIRouter(prefix="/index", dependencies=[Depends(indexing)])
+
+    @index.get("/entries")
+    async def entries() -> dict[str, list[str]]:
+        return {"entries": []}
+
+    @index.post("/rebuild")
+    async def rebuild() -> dict[str, str]:
+        return {"rebuild": "started"}
+
+    # --8<-- [end:by-route-router]
+
     app.include_router(api)
+    app.include_router(index)
     return app
 
 
