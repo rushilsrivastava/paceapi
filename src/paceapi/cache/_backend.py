@@ -1,0 +1,163 @@
+"""What every handle of one cache shares: its store, its clock, its prefix and who is watching."""
+
+import logging
+import math
+import time
+from collections.abc import Callable, Sequence
+from typing import Final, final
+
+from paceapi.cache._names import Place
+from paceapi.clock import Clock
+from paceapi.observe import (
+    CacheErrorEvent,
+    CacheEvent,
+    CacheObserver,
+    CacheOperation,
+    CacheOutcome,
+)
+from paceapi.stores.caching import CacheStore
+
+_LOG_EVERY: Final = 60.0
+"""A store that keeps failing is logged once in this many seconds, and so is an observer."""
+
+_logger = logging.getLogger("paceapi")
+monotonic = time.monotonic
+
+type About = tuple[str | None, str | None, str | None]
+"""A namespace, an entity and a resource, any of which may be left out."""
+
+
+@final
+class Backend:
+    """A cache's store, asked on behalf of its namespaces.
+
+    Every call to the store goes through here, which is where a failure is
+    told to the observers and logged. A read that fails is a miss. A change that fails
+    is raised again, because a change that did not happen leaves an old
+    value to be served.
+
+    Attributes:
+        prefix: What every name this cache uses in the store starts with,
+            already escaped.
+    """
+
+    def __init__(
+        self,
+        store: CacheStore,
+        clock: Clock | None,
+        prefix: str,
+        observers: Sequence[CacheObserver],
+    ) -> None:
+        self._store = store
+        self._clock = clock
+        self.prefix = prefix
+        self._observers = tuple(observers)
+        self._logged = -math.inf
+        self._failure_logged = -math.inf
+
+    def tell(self, about: About, outcome: CacheOutcome) -> None:
+        """Tell the observers what the cache did."""
+        event = CacheEvent(*about, outcome)
+        self._each(lambda observer: observer.on_cache(event))
+
+    async def read(self, where: Place) -> tuple[bytes | None, tuple[str, ...] | None]:
+        """Read a value, if it is there and nothing it was written under has changed.
+
+        Returns:
+            The value or `None`, and the tokens as they are now, for a
+            writer to hand back. The tokens are `None` if the store failed.
+        """
+        try:
+            entry, current = await self._store.read(where.key, where.tokens, now=self._now())
+        except Exception as error:  # noqa: BLE001 - a store that fails is a miss
+            self._failed(where.about, "get", error)
+            return None, None
+        if entry is None or entry.tokens != current:
+            return None, current
+        return entry.value, current
+
+    async def write(
+        self, where: Place, value: bytes, *, seen: tuple[str, ...] | None, ttl: float, must: bool
+    ) -> None:
+        """Store a value, under the tokens its writer saw or under those of this moment.
+
+        Args:
+            where: The value's place.
+            value: The value, as it is kept.
+            seen: The tokens its writer read earlier, or `None` for those of now.
+            ttl: How many seconds to keep it.
+            must: Whether a store that fails is an error for the caller. It
+                is when the caller asked for the value to be replaced.
+        """
+        try:
+            await self._store.write(
+                where.key, value, tokens=where.tokens, seen=seen, ttl=ttl, now=self._now()
+            )
+        except Exception as error:
+            self._failed(where.about, "set", error)
+            if must:
+                raise
+            return
+        self.tell(where.about, "set")
+
+    async def remove(self, where: Place) -> None:
+        """Remove one value."""
+        try:
+            await self._store.remove(where.key)
+        except Exception as error:
+            self._failed(where.about, "delete", error)
+            raise
+        self.tell(where.about, "delete")
+
+    async def replace(self, token: str, about: About, doing: CacheOperation) -> None:
+        """Give a token a new value, which makes everything written under it stale."""
+        try:
+            await self._store.replace(token)
+        except Exception as error:
+            self._failed(about, doing, error)
+            raise
+
+    async def sweep(self, prefix: str, about: About) -> int:
+        """Remove every value whose key starts with a prefix.
+
+        Returns:
+            How many were removed.
+        """
+        try:
+            return await self._store.sweep(prefix)
+        except Exception as error:
+            self._failed(about, "purge", error)
+            raise
+
+    def _failed(self, about: About, doing: CacheOperation, error: Exception) -> None:
+        event = CacheErrorEvent(*about, doing, error)
+        self._each(lambda observer: observer.on_cache_error(event))
+        now = monotonic()
+        if now - self._failure_logged >= _LOG_EVERY:
+            self._failure_logged = now
+            _logger.error(
+                "The cache's store failed on %s. A read that fails is a miss, and a change "
+                "that fails is raised to its caller. "
+                "This is logged at most once every %d seconds while it lasts.",
+                doing,
+                _LOG_EVERY,
+                exc_info=error,
+            )
+
+    def _each(self, send: Callable[[CacheObserver], None]) -> None:
+        for observer in self._observers:
+            try:
+                send(observer)
+            except Exception:
+                # An observer must never break a call.
+                now = monotonic()
+                if now - self._logged >= _LOG_EVERY:
+                    self._logged = now
+                    _logger.exception(
+                        "A cache observer raised; the call carries on without it. "
+                        "This is logged at most once every %d seconds.",
+                        _LOG_EVERY,
+                    )
+
+    def _now(self) -> float | None:
+        return None if self._clock is None else self._clock.now()

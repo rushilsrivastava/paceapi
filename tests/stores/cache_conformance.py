@@ -1,0 +1,150 @@
+"""What every cache store must do, whatever it is built on.
+
+Subclass :class:`CacheStoreContract` in a test module and provide a ``store``
+fixture. The Redis store will reuse this unchanged.
+"""
+
+import pytest
+
+from paceapi.stores.caching import CacheStore, Entry
+
+TOKENS = ["t", "t:user", "t:user:42"]
+
+
+class CacheStoreContract:
+    pytestmark = pytest.mark.anyio
+
+    async def test_nothing_written_reads_as_nothing(self, store: CacheStore) -> None:
+        entry, tokens = await store.read("c:user:42:profile", TOKENS, now=1000.0)
+        assert entry is None
+        assert len(tokens) == 3
+
+    async def test_a_token_is_made_when_it_is_first_asked_for_and_then_stays(
+        self, store: CacheStore
+    ) -> None:
+        _, first = await store.read("c:a", TOKENS, now=1000.0)
+        _, again = await store.read("c:b", TOKENS, now=1001.0)
+        assert first == again
+        assert all(first)
+        assert len(set(first)) == 3  # each token has a value of its own
+
+    async def test_a_value_is_read_back_with_the_tokens_it_was_written_under(
+        self, store: CacheStore
+    ) -> None:
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
+        entry, tokens = await store.read("c:a", TOKENS, now=1000.0)
+        assert entry == Entry(b"value", tokens, 60.0)
+
+    async def test_tokens_come_back_in_the_order_they_were_asked_for(
+        self, store: CacheStore
+    ) -> None:
+        _, forwards = await store.read("c:a", TOKENS, now=1000.0)
+        _, backwards = await store.read("c:a", TOKENS[::-1], now=1000.0)
+        assert backwards == forwards[::-1]
+
+    async def test_an_entry_is_there_until_its_time_to_live_and_gone_at_it(
+        self, store: CacheStore
+    ) -> None:
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
+        entry, _ = await store.read("c:a", TOKENS, now=1059.5)
+        assert entry is not None
+        assert entry.expires_in == pytest.approx(0.5)
+        entry, _ = await store.read("c:a", TOKENS, now=1060.0)
+        assert entry is None
+
+    async def test_a_time_to_live_of_nothing_stores_nothing_and_removes_what_was_there(
+        self, store: CacheStore
+    ) -> None:
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
+        await store.write("c:a", b"other", tokens=TOKENS, seen=None, ttl=0.0, now=1000.0)
+        entry, _ = await store.read("c:a", TOKENS, now=1000.0)
+        assert entry is None
+
+    async def test_replacing_a_token_changes_that_one_and_no_other(self, store: CacheStore) -> None:
+        _, before = await store.read("c:a", TOKENS, now=1000.0)
+        await store.replace("t:user")
+        _, after = await store.read("c:a", TOKENS, now=1000.0)
+        assert (after[0], after[2]) == (before[0], before[2])
+        assert after[1] != before[1]
+
+    async def test_a_token_never_takes_a_value_it_has_had(self, store: CacheStore) -> None:
+        seen: set[str] = set()
+        for _ in range(50):
+            _, (token,) = await store.read("c:a", ["t"], now=1000.0)
+            assert token not in seen
+            seen.add(token)
+            await store.replace("t")
+
+    async def test_replacing_a_token_nobody_has_asked_for_is_not_an_error(
+        self, store: CacheStore
+    ) -> None:
+        await store.replace("t:never:asked")
+        _, (token,) = await store.read("c:a", ["t:never:asked"], now=1000.0)
+        assert token
+
+    async def test_an_entry_keeps_the_tokens_it_was_written_under(self, store: CacheStore) -> None:
+        # Which is how whoever reads it can tell that one of them has been replaced since.
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
+        _, before = await store.read("c:a", TOKENS, now=1000.0)
+        await store.replace("t:user:42")
+        entry, after = await store.read("c:a", TOKENS, now=1000.0)
+        assert entry is not None
+        assert entry.tokens == before
+        assert entry.tokens != after
+
+    async def test_a_write_can_carry_the_tokens_its_writer_saw_earlier(
+        self, store: CacheStore
+    ) -> None:
+        # A value worked out from what was read before an invalidation must not look
+        # fresh after it. The writer hands back the tokens it saw, and they are recorded.
+        _, saw = await store.read("c:a", TOKENS, now=1000.0)
+        await store.replace("t:user")
+        await store.write("c:a", b"stale", tokens=TOKENS, seen=saw, ttl=60.0, now=1001.0)
+        entry, current = await store.read("c:a", TOKENS, now=1001.0)
+        assert entry is not None
+        assert entry.tokens == saw
+        assert entry.tokens != current
+
+    async def test_writing_again_replaces_the_value_its_tokens_and_its_life(
+        self, store: CacheStore
+    ) -> None:
+        await store.write("c:a", b"first", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
+        await store.replace("t")
+        await store.write("c:a", b"second", tokens=TOKENS, seen=None, ttl=10.0, now=1030.0)
+        entry, tokens = await store.read("c:a", TOKENS, now=1030.0)
+        assert entry == Entry(b"second", tokens, 10.0)
+
+    async def test_an_entry_can_be_removed_and_removing_nothing_is_not_an_error(
+        self, store: CacheStore
+    ) -> None:
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
+        await store.remove("c:a")
+        await store.remove("c:a")
+        entry, _ = await store.read("c:a", TOKENS, now=1000.0)
+        assert entry is None
+
+    async def test_a_sweep_removes_every_entry_under_a_prefix_and_no_other(
+        self, store: CacheStore
+    ) -> None:
+        names = (
+            "c:user:1:a",
+            "c:user:1:b",
+            "c:user:2:a",
+            "c:users:1:a",
+            "c:team:1:a",
+            "x:c:user:1:a",  # which has the prefix in it, and does not start with it
+        )
+        for name in names:
+            await store.write(name, b"value", tokens=["t"], seen=None, ttl=60.0, now=1000.0)
+        assert await store.sweep("c:user:") == 3
+        assert await store.sweep("c:user:") == 0
+        left = [
+            name for name in names if (await store.read(name, ["t"], now=1000.0))[0] is not None
+        ]
+        assert left == ["c:users:1:a", "c:team:1:a", "x:c:user:1:a"]
+
+    async def test_the_store_has_a_clock_of_its_own(self, store: CacheStore) -> None:
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=None)
+        entry, _ = await store.read("c:a", TOKENS, now=None)
+        assert entry is not None
+        assert 59.0 < entry.expires_in <= 60.0

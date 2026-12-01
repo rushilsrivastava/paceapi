@@ -11,6 +11,12 @@ they are defined, along with the extension points.
 
 ::: paceapi.ratelimit.meter
 
+## Cache
+
+::: paceapi.cache.cache
+
+::: paceapi.cache.namespace
+
 ## FastAPI
 
 ::: paceapi.integrations.fastapi
@@ -40,6 +46,8 @@ they are defined, along with the extension points.
 ## Stores
 
 ::: paceapi.stores.limiting
+
+::: paceapi.stores.caching
 
 ::: paceapi.stores.memory
 

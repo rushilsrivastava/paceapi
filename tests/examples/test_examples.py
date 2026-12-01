@@ -17,7 +17,7 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from starlette.applications import Starlette
 
-from paceapi import Decision, FixedWindow, Limiter, Rate, TokenBucket
+from paceapi import Cache, Decision, FixedWindow, Limiter, Rate, TokenBucket
 from paceapi.integrations.otel import OTelObserver
 from paceapi.observe import DecisionEvent, StoreErrorEvent
 from paceapi.ratelimit.headers import IETF_RATE_LIMIT
@@ -53,6 +53,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     names = sorted(path.stem for path in EXAMPLES.glob("*.py"))
     assert names == [
         "anonymous_or_user",
+        "cache_basics",
         "every_response",
         "fastapi_users",
         "from_slowapi",
@@ -75,7 +76,28 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     for name in names:
         module = load(name)
         assert isinstance(module.app, Starlette)  # which a FastAPI app is as well
-        assert isinstance(module.limiter, Limiter)
+        if name.startswith("cache"):
+            assert isinstance(module.cache, Cache)
+        else:
+            assert isinstance(module.limiter, Limiter)
+
+
+def test_cache_basics_loads_a_profile_once_and_again_when_it_has_changed() -> None:
+    module = load("cache_basics")
+    clock = FrozenClock()
+    with TestClient(module.create_app(Cache(clock=clock))) as client:
+        assert client.get("/users/1").json() == {"name": "Ada"}
+        assert client.get("/users/1").json() == {"name": "Ada"}
+        assert client.get("/users/2").json() == {"name": "Grace"}
+        assert module.LOADS == [1, 2]  # Ada's second request never reached the database
+        assert client.put("/users/1", params={"name": "Countess"}).status_code == 200
+        assert client.get("/users/1").json() == {"name": "Countess"}
+        assert client.get("/users/2").json() == {"name": "Grace"}
+        assert module.LOADS == [1, 2, 1]  # only Ada's was loaded again
+        clock.advance(600)  # ten minutes on, both have run out their time
+        assert client.get("/users/2").json() == {"name": "Grace"}
+        assert module.LOADS == [1, 2, 1, 2]
+        assert client.get("/users/3").status_code == 404
 
 
 def test_quickstart_limits_a_route_by_the_callers_address() -> None:

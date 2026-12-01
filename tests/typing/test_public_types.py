@@ -21,6 +21,7 @@ import paceapi
 from paceapi import (
     MINUTE,
     SECOND,
+    Cache,
     ClientIP,
     Decision,
     FixedWindow,
@@ -35,12 +36,20 @@ from paceapi import (
     combine,
     first_of,
 )
+from paceapi.cache.namespace import Namespace
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
 from paceapi.integrations.otel import OTelObserver
 from paceapi.integrations.starlette import PaceMiddleware, limited
 from paceapi.keys import ConnectionKey, Key, resolve, takes_connection
-from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent
+from paceapi.observe import (
+    CacheErrorEvent,
+    CacheEvent,
+    CacheObserver,
+    DecisionEvent,
+    Observer,
+    StoreErrorEvent,
+)
 from paceapi.ratelimit.headers import (
     IETF_RATE_LIMIT,
     X_RATE_LIMIT,
@@ -50,6 +59,7 @@ from paceapi.ratelimit.headers import (
 )
 from paceapi.ratelimit.limiter import MeterDependency, RateLimitDependency
 from paceapi.rates import as_rate
+from paceapi.stores.caching import CacheStore, Entry
 from paceapi.stores.limiting import (
     Algorithm,
     Bucket,
@@ -128,6 +138,10 @@ def _as_store(store: LimiterStore) -> LimiterStore:
     return store
 
 
+def _as_cache_store(store: CacheStore) -> CacheStore:
+    return store
+
+
 def _as_clock(clock: Clock) -> Clock:
     return clock
 
@@ -168,6 +182,71 @@ class Counter:
 
     def on_store_error(self, event: StoreErrorEvent) -> None:
         raise NotImplementedError
+
+
+@pytest.mark.anyio
+async def test_the_memory_store_keeps_a_caches_values_as_well() -> None:
+    store = MemoryStore(max_entries=10, max_cached=10)
+    assert _as_cache_store(store) is store
+    assert _as_store(store) is store
+    await store.write("key", b"value", tokens=["t"], ttl=60.0)
+    entry, tokens = await store.read("key", ["t"])
+    assert_type(entry, Entry | None)
+    assert_type(tokens, tuple[str, ...])
+    assert entry is not None
+    assert_type(entry.value, bytes)
+    assert_type(entry.tokens, tuple[str, ...])
+    assert_type(entry.expires_in, float)
+    assert_type(await store.sweep("k"), int)
+
+
+@pytest.mark.anyio
+async def test_a_cache_has_the_documented_types() -> None:
+    cache = Cache(MemoryStore(), ttl=60, clock=FrozenClock(), prefix="types")
+    assert_type(cache, Cache)
+    users = cache.namespace("user", ttl=30)
+    assert_type(users, Namespace)
+    assert_type(users.scope(42), Namespace)
+    assert_type(users.scope("42"), Namespace)
+    assert_type(await users.set("count", 3, ttl=10), None)
+    assert_type(await users.get("count"), object)
+    assert_type(await users.get("count", default=0), object)
+    assert_type(await users.delete("count"), None)
+
+    async def make() -> int:
+        return 3
+
+    assert_type(await users.get_or_set("count", make, ttl=10), object)
+    assert_type(await users.invalidate("count"), None)
+    assert_type(await users.scope(42).invalidate(), None)
+    assert_type(await users.purge(), int)
+    assert_type(await cache.invalidate(), None)
+    assert_type(await cache.purge(), int)
+
+
+class _CacheWatcher:
+    """A cache observer, written against nothing but the protocol's shape."""
+
+    def on_cache(self, event: CacheEvent) -> None: ...
+
+    def on_cache_error(self, event: CacheErrorEvent) -> None: ...
+
+
+def _as_cache_observer(observer: CacheObserver) -> CacheObserver:
+    return observer
+
+
+def test_cache_events_have_the_documented_types() -> None:
+    happened = CacheEvent("user", "42", "profile", "hit")
+    assert_type(happened.namespace, str | None)
+    assert_type(happened.entity, str | None)
+    assert_type(happened.resource, str | None)
+    assert_type(happened.outcome, Literal["hit", "miss", "set", "delete", "invalidate", "purge"])
+    failed = CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))
+    assert_type(failed.operation, Literal["get", "set", "delete", "invalidate", "purge"])
+    assert_type(failed.error, Exception)
+    watcher = _as_cache_observer(_CacheWatcher())
+    assert_type(Cache(observers=[watcher]), Cache)
 
 
 def test_third_party_parts_satisfy_the_protocols() -> None:
