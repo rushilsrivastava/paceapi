@@ -77,7 +77,15 @@ nav:
           - Failure modes: learn/rate-limiting/failure-modes.md
           - Testing your app: learn/rate-limiting/testing.md
       - Observability: learn/observability.md
+  - Recipes:
+      - A login throttle: recipes/login.md
+      - A token budget for an LLM endpoint: recipes/token-budget.md
+      - Limits on a WebSocket: recipes/websockets.md
+      - Limits with fastapi-users: recipes/fastapi-users.md
+  - Migrating:
+      - From slowapi: migrating/slowapi.md
   - Concepts:
       - Algorithms: concepts/algorithms.md
+      - What a limit costs: concepts/performance.md
   - API reference: reference.md
   - Contributing: contributing.md

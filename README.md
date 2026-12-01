@@ -128,6 +128,19 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
   never switched off without anyone noticing.
 - **Tests without sleeping:** `limiter.disabled()` and a clock you control.
 
+## Coming from slowapi
+
+| With slowapi | With paceapi |
+|---|---|
+| `@limiter.limit("5/minute")`, on an endpoint that takes `request: Request` | `dependencies=[Depends(limiter.limit("5/minute"))]` |
+| `key_func=` | `key=`, which can be a FastAPI dependency |
+| `default_limits=[...]` | A limit on a router or on the app |
+| `@limiter.shared_limit("10/minute", scope="reports")` | `limiter.limit("10/minute", scope="reports")` |
+| `storage_uri="redis://..."` | `Limiter(RedisStore(client))` |
+
+The [migration guide](https://rushilsrivastava.github.io/paceapi/migrating/slowapi/)
+has the rest, and what behaves differently.
+
 ## What is planned
 
 - **Caching** for functions and HTTP responses, organised by namespace so

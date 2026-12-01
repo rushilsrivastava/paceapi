@@ -107,6 +107,11 @@ ignore = [
     "D",       # the examples explain themselves in comments, as the docs show them
     "INP001",  # standalone scripts, not a package
 ]
+"benchmarks/**" = [
+    "D",       # a script, explained at its top
+    "INP001",  # standalone scripts, not a package
+    "T201",    # printing its results is what it is for
+]
 "tests/**" = [
     "ARG",     # test doubles must keep the parameter names of what they stand in for
     "D",       # test names say what they check
@@ -125,7 +130,7 @@ docstring-code-format = true
 exclude = ["docs/**/*.md"]
 
 [tool.pyright]
-include = ["src", "tests", "examples"]
+include = ["src", "tests", "examples", "benchmarks"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 # Only `# pyright: ignore[...]` silences pyright, and an ignore that silences
@@ -134,7 +139,7 @@ enableTypeIgnoreComments = false
 reportUnnecessaryTypeIgnoreComment = "error"
 
 [tool.mypy]
-files = ["src", "tests", "examples"]
+files = ["src", "tests", "examples", "benchmarks"]
 python_version = "3.12"
 strict = true
 warn_unreachable = true

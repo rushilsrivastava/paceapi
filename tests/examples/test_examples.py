@@ -54,6 +54,8 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     assert names == [
         "anonymous_or_user",
         "every_response",
+        "fastapi_users",
+        "from_slowapi",
         "logging_observer",
         "login_attempts",
         "openapi_429",
@@ -203,6 +205,61 @@ def test_openapi_429_documents_the_limited_routes_and_sends_the_drafts_headers()
         assert "ratelimit-policy" in client.get("/reports/2024").headers
 
 
+def test_fastapi_users_limits_each_signed_in_user_by_their_id() -> None:
+    app, _ = build("fastapi_users")
+    ada, grace = {"Authorization": "Bearer ada-token"}, {"Authorization": "Bearer grace-token"}
+    with TestClient(app) as client:
+        # Nobody signed in: the library's own 401, and nothing is counted against anyone.
+        assert codes(client, "/me", 5) == [401] * 5
+        assert codes(client, "/me", 4, ada) == [200, 200, 200, 429]
+        assert codes(client, "/me", 3, grace) == [200, 200, 200]  # from the same address
+        assert "Try again in 60 seconds" in client.get("/me", headers=grace).json()["detail"]
+
+
+def test_fastapi_users_counts_a_caller_who_is_not_signed_in_by_address() -> None:
+    app, _ = build("fastapi_users")
+    ada = {"Authorization": "Bearer ada-token"}
+    with TestClient(app) as client:
+        assert codes(client, "/articles", 4) == [200, 200, 200, 429]
+        # Signing in is a way out of the crowd at that address, into an allowance of one's own.
+        assert codes(client, "/articles", 4, ada) == [200, 200, 200, 429]
+
+
+def test_from_slowapi_gives_every_route_of_the_router_a_default_of_its_own() -> None:
+    app, _ = build("from_slowapi")
+    with TestClient(app) as client:
+        assert codes(client, "/items", 101) == [*[200] * 100, 429]
+        # Each route has the default to itself: the one above is used up, this one is not.
+        assert client.get("/reports/daily").status_code == 200
+
+
+def test_from_slowapi_limits_one_route_more_tightly_and_answers_as_paceapi_does() -> None:
+    app, _ = build("from_slowapi")
+    with TestClient(app) as client:
+        assert codes(client, "/search", 5) == [200] * 5
+        over = client.get("/search")
+    assert over.status_code == 429
+    assert over.json() == {"detail": "Rate limit exceeded. Try again in 60 seconds."}
+    assert over.headers["retry-after"] == "60"
+    assert (over.headers["x-ratelimit-limit"], over.headers["x-ratelimit-remaining"]) == ("5", "0")
+
+
+def test_from_slowapi_shares_one_allowance_between_two_routes() -> None:
+    app, _ = build("from_slowapi")
+    with TestClient(app) as client:
+        assert codes(client, "/reports/daily", 6) == [200] * 6
+        assert codes(client, "/reports/weekly", 5) == [200, 200, 200, 200, 429]
+        assert client.get("/reports/daily").status_code == 429
+
+
+def test_from_slowapi_leaves_a_route_off_the_router_without_any_limit() -> None:
+    app, _ = build("from_slowapi")
+    with TestClient(app) as client:
+        replies = [client.get("/health") for _ in range(150)]
+    assert {reply.status_code for reply in replies} == {200}
+    assert "x-ratelimit-limit" not in replies[0].headers
+
+
 def test_the_logging_observer_logs_requests_turned_away_and_not_who_sent_them(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -329,6 +386,32 @@ def test_login_attempts_counts_wrong_passwords_and_not_logins() -> None:
         assert client.post("/login", json=right).status_code == 200
 
 
+def guess(client: TestClient, username: str, attempt: str = "guess") -> int:
+    """Try to sign in, and say how it was answered. The password is wrong unless given."""
+    return client.post("/login", json={"username": username, "password": attempt}).status_code
+
+
+def test_login_attempts_counts_each_account_at_each_address_apart() -> None:
+    app, _ = build("login_attempts")
+    with TestClient(app, client=("203.0.113.7", 50000)) as here:
+        assert [guess(here, "ada") for _ in range(6)] == [*[401] * 5, 429]
+        # Another account has five guesses of its own from the same address.
+        assert guess(here, "grace") == 401
+        # The same account written another way is the same account.
+        assert guess(here, "  ADA ") == 429
+    with TestClient(app, client=("198.51.100.9", 50000)) as elsewhere:
+        # A stranger's guesses do not lock the account's owner out anywhere else.
+        assert guess(elsewhere, "ada", "correct horse") == 200
+
+
+def test_login_attempts_refuses_a_name_too_long_to_be_a_username() -> None:
+    # Refused before anything is counted for it or looked up.
+    app, _ = build("login_attempts")
+    with TestClient(app) as client:
+        assert guess(client, "a" * 256) == 422
+        assert guess(client, "a" * 255) == 401
+
+
 def test_login_attempts_caps_how_many_attempts_a_minute_can_hold() -> None:
     # Guesses sent at the same moment are all let in by a limit that counts failures, so an
     # ordinary limit in front caps them. It counts every attempt, whatever came of it.
@@ -374,6 +457,15 @@ def test_the_starlette_app_limits_the_whole_app_and_one_endpoint_more_tightly() 
         assert client.get("/").status_code == 200  # someone else still has theirs
     assert over.status_code == 429
     assert over.json() == {"detail": "Rate limit exceeded. Try again in 60 seconds."}
+
+
+def test_the_starlette_app_counts_only_the_logins_that_failed() -> None:
+    app = load("starlette_app").create_app(Limiter(clock=FrozenClock(), algorithm=FixedWindow()))
+    right, wrong = {"password": "correct horse"}, {"password": "guess"}
+    with TestClient(app) as client:
+        assert [client.post("/login", json=right).status_code for _ in range(5)] == [200] * 5
+        assert [client.post("/login", json=wrong).status_code for _ in range(3)] == [401] * 3
+        assert client.post("/login", json=right).status_code == 429
 
 
 # The tests from here on are shown on the "Testing your app" page of the documentation.

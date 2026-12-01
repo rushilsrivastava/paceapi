@@ -78,10 +78,9 @@ two keep separate counts because their rates differ. Two limits with the same
 rate on one route count against one allowance, unless each has a `scope` of its
 own.
 
-The example counts by address, which does not slow guesses at one account that
-come from many addresses, and which locks out everyone behind an address the
-wrong guesses came from. A [key](keys.md) made of the username and the address
-counts each account's guesses apart.
+The example counts wrong guesses for an account and an address together. The
+key that does it, and what to weigh when choosing one, are in the
+[login recipe](../../recipes/login.md).
 
 What counts as a failure:
 
@@ -116,9 +115,10 @@ an exception that passes through it, and about nothing else, so:
 On a WebSocket route, an exception that ends the connection counts as a 500,
 and the caller closing it counts as nothing.
 
-The Starlette [middleware and decorator](starlette.md) see the status of every
-response, and count a failure whether it is returned or raised. The middleware
-counts it before the response is sent. They take the same two options.
+The Starlette [middleware and decorator](starlette.md#counting-only-failures)
+see the status of every response, and count a failure whether it is returned or
+raised. The middleware counts it before the response is sent. They take the
+same two options.
 
 ## WebSockets
 
@@ -139,6 +139,7 @@ against one allowance. The message count follows the caller from one connection
 to the next. A caller who is out of messages is not let in on a new connection
 either, until one fits.
 
-The examples are in
-[`examples/`](https://github.com/rushilsrivastava/paceapi/tree/main/examples):
-`token_budget.py`, `login_attempts.py` and `websocket_messages.py`.
+Each of the three has a recipe with what to know before copying it:
+[a login throttle](../../recipes/login.md),
+[a token budget](../../recipes/token-budget.md) and
+[limits on a WebSocket](../../recipes/websockets.md).
