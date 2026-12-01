@@ -21,9 +21,12 @@ DAY: Final[float] = 86400.0
 """One day, in seconds."""
 
 _UNITS: Final = {"second": SECOND, "minute": MINUTE, "hour": HOUR, "day": DAY}
+# Each run of optional whitespace belongs to exactly one piece of the pattern.
+# Two such runs side by side would make a failed match try every way of
+# splitting the spaces between them, which takes time in the square of the length.
 _PATTERN: Final = re.compile(
-    r"\s*(?P<limit>\d+)\s*(?:/|\s+per\s+)\s*"
-    r"(?P<count>\d+(?:\.\d+)?)?\s*(?P<unit>second|minute|hour|day)s?\s*",
+    r"\s*(?P<limit>\d+)(?:\s*/\s*|\s+per\s+)"
+    r"(?:(?P<count>\d+(?:\.\d+)?)\s*)?(?P<unit>second|minute|hour|day)s?\s*",
     re.IGNORECASE,
 )
 
@@ -51,8 +54,15 @@ class Rate:
         if type(self.limit) is not int or self.limit < 1:
             msg = f"A rate's limit must be a whole number of at least 1, not {self.limit!r}."
             raise InvalidRateError(msg)
-        if not (math.isfinite(self.period) and self.period > 0):
-            msg = f"A rate's period must be a positive number of seconds, not {self.period!r}."
+        try:
+            usable = math.isfinite(self.period) and self.period > 0
+        except TypeError:  # not a number at all, such as the word "minute"
+            usable = False
+        if not usable:
+            msg = (
+                f"A rate's period must be a positive number of seconds, not {self.period!r}. "
+                "Use the unit constants, as in Rate(5, MINUTE), or text such as '5/minute'."
+            )
             raise InvalidRateError(msg)
 
     def __str__(self) -> str:

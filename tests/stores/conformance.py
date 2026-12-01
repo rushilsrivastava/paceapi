@@ -107,6 +107,13 @@ class LimiterStoreContract:
         assert not later.allowed
         assert later.remaining == 5
 
+    async def test_a_negative_cost_is_refused(self, store: LimiterStore) -> None:
+        bucket = Bucket("k", FW, Rate(3, 10.0))
+        with pytest.raises(ValueError, match="cost must not be negative"):
+            await store.apply([bucket], cost=-2, force=False, now=0.0)
+        (peek,) = await store.apply([bucket], cost=0, force=False, now=0.0)
+        assert peek.remaining == 3  # nothing was handed back
+
     async def test_the_store_has_a_clock_of_its_own(self, store: LimiterStore) -> None:
         bucket = Bucket("k", FW, Rate(1, 60.0))
         (decision,) = await store.apply([bucket], cost=1, force=False, now=None)

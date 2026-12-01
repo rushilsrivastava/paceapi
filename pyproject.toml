@@ -52,7 +52,6 @@ release = [
     "twine>=7.0.0",
 ]
 test = [
-    "anyio>=4.16.0",
     "coverage>=7.18.0",
     "hypothesis>=6.170.27",
     "pytest>=9.2.0",

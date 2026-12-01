@@ -70,7 +70,8 @@ class Algorithm(Protocol):
                 when there is nothing stored.
             rate: The rate to enforce.
             now: The current time in seconds.
-            cost: How much to consume. Zero inspects without consuming.
+            cost: How much to consume. Zero inspects without consuming. It is
+                never negative; stores refuse that before calling this.
             force: Apply the cost even if it does not fit.
 
         Returns:
@@ -107,6 +108,7 @@ class LimiterStore(Protocol):
       A `reset_after` of zero stores nothing and removes whatever was stored
       under that key.
     - `now=None` means the store's own clock.
+    - A negative `cost` raises `ValueError`. Nothing hands quota back.
 
     Callers pass each bucket key at most once per call.
     """
@@ -151,7 +153,13 @@ def evaluate(
     Returns:
         The new state for each bucket, or `None` if nothing may be stored
         because a bucket was denied; and one decision per bucket.
+
+    Raises:
+        ValueError: If `cost` is negative.
     """
+    if cost < 0:
+        msg = f"cost must not be negative; got {cost!r}."
+        raise ValueError(msg)
     steps = [
         bucket.algorithm.step(state, bucket.rate, now, cost, force=force)
         for bucket, state in zip(buckets, states, strict=True)

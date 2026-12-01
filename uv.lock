@@ -1143,7 +1143,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "anyio" },
     { name = "coverage" },
     { name = "hypothesis" },
     { name = "mkdocstrings-python" },
@@ -1170,7 +1169,6 @@ release = [
     { name = "twine" },
 ]
 test = [
-    { name = "anyio" },
     { name = "coverage" },
     { name = "hypothesis" },
     { name = "pytest" },
@@ -1186,7 +1184,6 @@ requires-dist = [{ name = "starlette", specifier = ">=1.0" }]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "anyio", specifier = ">=4.16.0" },
     { name = "coverage", specifier = ">=7.18.0" },
     { name = "hypothesis", specifier = ">=6.170.27" },
     { name = "mkdocstrings-python", specifier = ">=2.0.11" },
@@ -1211,7 +1208,6 @@ lint = [
 ]
 release = [{ name = "twine", specifier = ">=7.0.0" }]
 test = [
-    { name = "anyio", specifier = ">=4.16.0" },
     { name = "coverage", specifier = ">=7.18.0" },
     { name = "hypothesis", specifier = ">=6.170.27" },
     { name = "pytest", specifier = ">=9.2.0" },

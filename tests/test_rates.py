@@ -1,6 +1,8 @@
 """Rates: how much is allowed, over how long."""
 
 import math
+import time
+from typing import cast
 
 import pytest
 
@@ -63,3 +65,27 @@ def test_as_rate_passes_rates_through_and_parses_strings() -> None:
     rate = Rate(3, 10.0)
     assert as_rate(rate) is rate
     assert as_rate("3/10 seconds") == rate
+
+
+def test_a_period_given_as_a_word_says_what_to_write_instead() -> None:
+    # cast: the mistake an untyped caller makes, which the type checker would have caught.
+    with pytest.raises(InvalidRateError, match=r"MINUTE.*'5/minute'"):
+        Rate(5, cast("float", "minute"))
+
+
+def test_parsing_a_long_malformed_rate_does_not_take_long() -> None:
+    malformed = "1/" + " " * 20_000 + "x"
+    started = time.perf_counter()
+    with pytest.raises(InvalidRateError):
+        Rate.parse(malformed)
+    # The time must grow in step with the length. It used to grow with its square,
+    # which took seconds here; half a second leaves room for a slow machine.
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["10/ 30seconds", "10 /30 seconds", "5   per   2   minutes", "3 PER day", "8/1.25hours"],
+)
+def test_spacing_inside_a_rate_is_flexible(text: str) -> None:
+    assert Rate.parse(text).limit == int(text.split(maxsplit=1)[0].split("/", maxsplit=1)[0])
