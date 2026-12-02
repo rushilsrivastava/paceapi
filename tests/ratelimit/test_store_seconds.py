@@ -18,16 +18,17 @@ A_WHILE = 0.1
 
 
 class Slow:
-    """A store that takes a while over each call, and then answers or fails."""
+    """A store that takes a while, or a few, over each call, and then answers or fails."""
 
-    def __init__(self, *, fails: bool = False) -> None:
+    def __init__(self, *, fails: bool = False, whiles: int = 1) -> None:
         self.inner = MemoryStore()
         self.fails = fails
+        self.whiles = whiles
 
     async def apply(
         self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None
     ) -> list[Decision]:
-        await asyncio.sleep(A_WHILE)
+        await asyncio.sleep(A_WHILE * self.whiles)
         if self.fails:
             msg = "store is down"
             raise ConnectionError(msg)
@@ -36,6 +37,11 @@ class Slow:
 
 def about_a_while(seconds: float | None) -> bool:
     return seconds is not None and A_WHILE * 0.9 <= seconds < A_WHILE * 2
+
+
+def about(seconds: float | None, whiles: int) -> bool:
+    """Whether it is so many whiles, and neither one fewer nor one more."""
+    return seconds is not None and A_WHILE * (whiles - 0.5) <= seconds < A_WHILE * (whiles + 1)
 
 
 def test_an_event_does_not_say_how_long_unless_it_is_told() -> None:
@@ -96,12 +102,32 @@ async def test_a_request_that_did_not_ask_the_store_has_no_time_to_tell() -> Non
 async def test_what_the_fallback_counted_says_how_long_the_fallback_took() -> None:
     seen = Seen()
     limiter = Limiter(
-        Slow(fails=True), fallback=Slow(), observers=[seen], store_cooldown=None, store_timeout=5
+        Slow(fails=True),
+        fallback=Slow(whiles=3),
+        observers=[seen],
+        store_cooldown=None,
+        store_timeout=5,
     )
     await limiter.hit("user:1", "5/minute")
     (failed,), (counted,) = seen.errors, seen.decisions
     assert about_a_while(failed.store_seconds)
-    assert about_a_while(counted.store_seconds)  # its own call, and not the two together
+    # Its own call: not the first store's, and not the two together.
+    assert about(counted.store_seconds, 3)
+
+
+async def test_two_stores_that_both_failed_are_each_told_with_their_own_time() -> None:
+    seen = Seen()
+    limiter = Limiter(
+        Slow(fails=True),
+        fallback=Slow(fails=True, whiles=3),
+        observers=[seen],
+        store_cooldown=None,
+        store_timeout=5,
+    )
+    await limiter.hit("user:1", "5/minute")
+    first, second = seen.errors
+    assert about_a_while(first.store_seconds)
+    assert about(second.store_seconds, 3)
 
 
 async def test_a_call_stopped_by_its_requests_deadline_says_how_long_it_had() -> None:
@@ -117,3 +143,56 @@ async def test_a_call_stopped_by_its_requests_deadline_says_how_long_it_had() ->
         await request()
     (event,) = seen.errors
     assert about_a_while(event.store_seconds)
+
+
+async def test_a_call_stopped_by_a_deadline_says_how_long_the_store_had_and_not_the_request() -> (
+    None
+):
+    seen = Seen()
+    limiter = Limiter(HungStore(), store_timeout=30, observers=[seen])
+
+    async def request() -> None:
+        async with asyncio.timeout(A_WHILE * 5) as running:
+            with under(running):
+                await asyncio.sleep(A_WHILE * 2)  # the request's own work comes first
+                await limiter.hit("user:1", "5/minute")
+
+    with pytest.raises(TimeoutError):
+        await request()
+    (event,) = seen.errors
+    assert about(event.store_seconds, 3)  # of the five the request had
+
+
+class OnceThenHung:
+    """A store that answers its first call after two whiles, and no call after that."""
+
+    def __init__(self) -> None:
+        self.inner = MemoryStore()
+        self.calls = 0
+
+    async def apply(
+        self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None
+    ) -> list[Decision]:
+        self.calls += 1
+        if self.calls > 1:
+            await asyncio.Event().wait()
+        await asyncio.sleep(A_WHILE * 2)
+        return await self.inner.apply(buckets, cost=cost, force=force, now=now)
+
+
+async def test_a_call_stopped_by_a_deadline_does_not_count_its_wait_in_line() -> None:
+    seen = Seen()
+    limiter = Limiter(Queued(OnceThenHung(), room=1), store_timeout=30, observers=[seen])
+
+    async def stopped() -> None:
+        async with asyncio.timeout(A_WHILE * 5) as running:
+            with under(running):
+                await limiter.hit("user:2", "5/minute")
+
+    first = asyncio.ensure_future(limiter.hit("user:1", "5/minute"))
+    await asyncio.sleep(0)  # the first has the only place at the store
+    with pytest.raises(TimeoutError):
+        await stopped()
+    await first
+    (event,) = seen.errors
+    assert about(event.store_seconds, 3)  # at the store, after two in line

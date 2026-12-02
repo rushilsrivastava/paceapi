@@ -125,6 +125,13 @@ def test_a_part_is_what_it_always_was_however_it_is_worked_out(text: str) -> Non
     assert part(text) == as_first_written(text)  # and the same when it is asked for again
 
 
+def test_two_long_parts_that_are_no_text_do_not_share_a_digest() -> None:
+    # Halves of a pair cannot be written as UTF-8. Each is still told from the other.
+    high, low = "\ud800" * (LONGEST_PART + 1), "\udfff" * (LONGEST_PART + 1)
+    assert part(high) == as_first_written(high)
+    assert part(high) != part(low)
+
+
 def test_a_part_is_kept_whole_up_to_the_longest_and_is_a_digest_beyond_it() -> None:
     assert part("a" * LONGEST_PART) == "a" * LONGEST_PART
     assert part("a" * (LONGEST_PART + 1)) == as_first_written("a" * (LONGEST_PART + 1))
