@@ -4,6 +4,8 @@ On a loop whose clock the test moves by hand, so that nothing here depends on ho
 the machine is.
 """
 
+import threading
+
 import pytest
 
 from paceapi.traffic._lag import Lag
@@ -85,6 +87,39 @@ def test_each_loop_is_measured_for_itself() -> None:
     assert lag.ticks == 1
     run(scenario)  # another loop: what the first one saw says nothing about this one
     assert lag.ticks == 2
+
+
+def test_read_from_another_thread_it_is_what_the_loop_being_measured_would_say() -> None:
+    # A metrics exporter reads a shedder's load from a thread of its own. Told nothing
+    # there, a dashboard shows a process at rest while it turns requests away for lag.
+    async def scenario(loop: Stepped) -> None:
+        lag = Lag(every=0.1)
+        lag.read()
+        loop.now += 0.1
+        await turns()
+        loop.now += 0.35  # the loop is held up, as it is while the thread below reads
+
+        def from_a_thread() -> float:
+            seen: list[float] = []
+            reader = threading.Thread(target=lambda: seen.append(lag.read()))
+            reader.start()
+            reader.join()
+            return seen[0]
+
+        assert from_a_thread() == pytest.approx(0.25)
+        # And a reading from a thread is nobody asking. With nothing but an exporter
+        # reading for a second and a half, the timer is not kept going.
+        for _ in range(15):
+            loop.now += 0.1
+            await turns()
+            from_a_thread()
+        stopped_at = lag.ticks
+        loop.now += 0.1
+        await turns()
+        assert lag.ticks == stopped_at
+        assert from_a_thread() == 0.0
+
+    run(scenario)
 
 
 def test_where_no_loop_is_running_there_is_none_to_be_late() -> None:

@@ -37,12 +37,16 @@ class Lag:
     def read(self) -> float:
         """How many seconds late the loop is running, as far as is known.
 
-        Where no loop is running there is none to be late, and it is nothing.
+        Read where no loop is running, from a thread that gathers numbers
+        for a metric, it is what the loop being measured would say, and
+        does not count as anyone asking. Where none is being measured
+        there is none to be late, and it is nothing.
         """
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            return 0.0
+            measured = self._loop
+            return 0.0 if measured is None else max(self._late, measured.time() - self._due)
         now = loop.time()
         self._asked = now
         if self._loop is not loop:
