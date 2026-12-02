@@ -62,6 +62,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "cache_basics",
         "cache_functions",
         "cache_lock",
+        "cache_middleware",
         "cache_redis",
         "cache_responses",
         "cache_typed",
@@ -161,6 +162,37 @@ def test_cache_responses_keeps_each_users_response_and_drops_it_when_they_change
         assert client.get("/preferences", headers=ada).json() == dark
         assert client.get("/preferences", headers=grace).json() == first.json()
         assert db.reads == [1, 2, 1]  # hers was read again, and nobody else's
+
+
+def test_cache_middleware_keeps_what_is_for_anyone_in_front_and_what_is_someones_on_its_route() -> (
+    None
+):
+    module = load("cache_middleware")
+    db = module.Catalogue()
+    ada = {"Authorization": "Bearer ada"}
+    with TestClient(module.create_app(Cache(clock=FrozenClock()), db)) as client:
+        first = client.get("/products/1")
+        assert first.json() == {"id": 1, "name": "tea"}
+        assert first.headers["cache-status"] == "paceapi; fwd=miss; stored"
+        again = client.get("/products/1")
+        assert again.json() == first.json()
+        assert again.headers["cache-status"] == "paceapi; hit; ttl=60"
+        assert again.headers["cache-control"] == "max-age=30"
+        assert client.get("/products/9").status_code == 404
+        assert client.get("/products/9").status_code == 404  # not kept: it did not succeed
+        assert db.reads == ["product 1", "product 9", "product 9"]
+
+        # Signed in, a request is passed on to the app, and its route keeps what is hers.
+        assert client.get("/basket", headers=ada).json() == ["tea"]
+        hers = client.get("/basket", headers=ada)
+        assert hers.json() == ["tea"]
+        assert hers.headers["cache-status"] == "paceapi; hit; ttl=60, paceapi; fwd=bypass"
+        assert hers.headers["cache-control"] == "private"
+        assert client.get("/basket").status_code == 401
+        assert db.reads.count("basket of ada") == 1
+
+        assert client.put("/products/1", params={"name": "green tea"}).status_code == 200
+        assert client.get("/products/1").json() == {"id": 1, "name": "green tea"}
 
 
 def test_cache_redis_keeps_each_releases_values_apart_and_a_persistent_namespace_together() -> None:

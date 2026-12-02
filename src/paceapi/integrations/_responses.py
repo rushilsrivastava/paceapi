@@ -7,7 +7,7 @@ Starlette endpoint is handed the request anyway.
 
 import functools
 from collections.abc import Sequence
-from typing import cast
+from typing import Final, cast
 
 from starlette.responses import Response
 
@@ -17,7 +17,8 @@ from paceapi.cache._declared import Key, Scope, chosen, keyed, one_scope, return
 from paceapi.cache._handle import Handle
 from paceapi.cache._http import cache_control
 from paceapi.cache.decorators import AsyncFunction, EndpointDecorator
-from paceapi.integrations._kept_route import KeptRoute, Said
+from paceapi.integrations._kept_responses import Said
+from paceapi.integrations._kept_route import KeptRoute
 from paceapi.integrations._response_options import (
     a_function,
     an_endpoint,
@@ -26,6 +27,9 @@ from paceapi.integrations._response_options import (
     not_for_anyone,
     whole,
 )
+
+_ROUTE: Final = "__pace_route__"
+"""Where a decorated endpoint keeps the route that answers for it."""
 
 
 def response(  # noqa: PLR0913 - each option is independent and keyword-only
@@ -90,6 +94,12 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
             return await route.answer(args, kwargs)
 
         vars(wrapper)["__signature__"] = route.hidden.signature
+        vars(wrapper)[_ROUTE] = route
         return wrapper
 
     return cast("EndpointDecorator", decorate)
+
+
+def route_of(endpoint: object) -> KeptRoute:
+    """The route behind an endpoint that `response` decorated, for what answers in its place."""
+    return cast("KeptRoute", vars(endpoint)[_ROUTE])

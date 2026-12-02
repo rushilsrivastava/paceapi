@@ -5,8 +5,7 @@ import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import KW_ONLY, dataclass
-from typing import Final, cast, final
+from typing import Final, NamedTuple, cast, final
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -15,16 +14,18 @@ from starlette.responses import Response
 from paceapi.cache._checks import entity_text
 from paceapi.cache._declared import Chosen
 from paceapi.cache._handle import Handle
-from paceapi.cache._http import Come, asked, cache_status, directives, etag, not_modified, vary
+from paceapi.cache._http import Come, asked, cache_status, etag, not_modified
 from paceapi.cache._kept import Kept, KeptResponses
 from paceapi.cache._keys import arguments
+from paceapi.cache._names import Place
 from paceapi.cache._values import Codec
 from paceapi.integrations._endpoints import is_async_endpoint
 from paceapi.integrations._hidden import Hidden
 from paceapi.integrations._kept_responses import (
     Headers,
-    all_of,
+    Said,
     built,
+    dressed,
     headers_of,
     lasting,
     may_be_kept,
@@ -45,28 +46,22 @@ _SAID_OF_IT_ALL: Final = ("cache-control", "vary")
 _logger = logging.getLogger("paceapi")
 
 
-@final
-@dataclass(frozen=True, slots=True)
-class Said:
-    """What a route says of its responses, to the clients and caches they pass.
+class Asking(NamedTuple):
+    """A request nothing is kept for yet, and what it takes to keep what is made of it.
 
     Attributes:
-        cache_control: The `Cache-Control` of a response that is kept, if
-            nothing else has given it one.
-        private: Whether every response is for one user.
-        varying: The request headers the responses depend on.
-        allowed: The methods whose responses are kept.
-        outside: The request headers that put a request outside what the
-            route keeps: those that say who it is from, where nothing
-            tells one caller's response from another's.
+        target: The handle of whoever the request is about, or `None` if
+            nothing is to be read or kept for it.
+        where: Where its response would be kept.
+        seen: The tokens as they were when it was looked for, or `None` if
+            the store could not be read.
+        come: How the response will have been come by.
     """
 
-    cache_control: str | None
-    _: KW_ONLY
-    private: bool
-    varying: tuple[str, ...]
-    allowed: frozenset[str]
-    outside: tuple[str, ...]
+    target: Handle | None
+    where: Place | None
+    seen: tuple[str, ...] | None
+    come: Come
 
 
 @final
@@ -113,7 +108,28 @@ class KeptRoute:
         request, out = self.hidden.taken(args, kwargs)
         if request.method not in self._said.allowed:
             return await self._call(args, kwargs)
-        given = arguments(self._own, args, kwargs)
+        kept, asking = await self.look(request, out, arguments(self._own, args, kwargs))
+        if asking is None:
+            return kept
+        before = headers_of(out)
+        made = await self._call(args, kwargs)
+        return await self.keep(asking, made, request, out, before)
+
+    async def look(
+        self, request: Request, out: Response | None, given: dict[str, object]
+    ) -> tuple[object, "Asking | None"]:
+        """Look for what is kept for a request.
+
+        Args:
+            request: The request.
+            out: The response FastAPI made for headers to be put on.
+            given: The endpoint's arguments, by name.
+
+        Returns:
+            What answers the request from what is kept, and `None`; or
+            `None`, and what it takes to keep what the endpoint makes of
+            it, for [`keep`][paceapi.integrations._kept_route.KeptRoute.keep].
+        """
         target = self._for(request, given)
         if target is not None and not target.backend.enabled:
             # The cache is off: the endpoint answers, as for a request nothing is kept for.
@@ -121,29 +137,46 @@ class KeptRoute:
             target = None
         wants = asked(request.headers.getlist("cache-control"), request.headers.getlist("pragma"))
         if target is None or wants.unkept:
-            return self._passed_on(await self._call(args, kwargs), out, "bypass")
+            return None, Asking(None, None, None, "bypass")
         where = target.place(self._resource, route_scope(request), self._told_by(request, given))
         if wants.anew:
             # Read for the tokens alone: what is made now is kept under them.
             _, seen, _ = await target.backend.read(where)
             target.backend.tell(where.about, "miss")
-        else:
-            found = await target.look(where, self._codec)
-            if found.there:
-                there = cast("Kept", found.value)
-                return self._sent(there, request, out, "hit", ttl=found.fresh_for)
-            seen = found.seen
-        come: Come = "request" if wants.anew else "miss"
-        before = headers_of(out)
-        made = await self._call(args, kwargs)
-        kept = self._to_keep(made, out, before, target)
+            return None, Asking(target, where, seen, "request")
+        found = await target.look(where, self._codec)
+        if found.there:
+            there = cast("Kept", found.value)
+            return self._sent(there, request, out, "hit", ttl=found.fresh_for), None
+        return None, Asking(target, where, found.seen, "miss")
+
+    async def keep(
+        self,
+        asking: "Asking",
+        made: object,
+        request: Request,
+        out: Response | None,
+        before: Headers,
+    ) -> object:
+        """Keep what an endpoint made of a request, if it is to be kept, and answer with it.
+
+        Args:
+            asking: What `look` gave for the request.
+            made: What the endpoint returned.
+            request: The request.
+            out: The response FastAPI made for headers to be put on.
+            before: What was on `out` before the endpoint ran.
+        """
+        if asking.target is None or asking.where is None:
+            return self._passed_on(made, out, asking.come)
+        kept = self._to_keep(made, out, before, asking.target)
         if kept is None:
-            return self._passed_on(made, out, come)
-        life = target.how.spread(self._keep)
-        stored = seen is not None and await target.backend.write(
-            where, self._codec.pack(kept), seen=seen, ttl=life, must=False
+            return self._passed_on(made, out, asking.come)
+        life = asking.target.how.spread(self._keep)
+        stored = asking.seen is not None and await asking.target.backend.write(
+            asking.where, self._codec.pack(kept), seen=asking.seen, ttl=life, must=False
         )
-        return self._sent(kept, request, out, come, stored=stored, made=made)
+        return self._sent(kept, request, out, asking.come, stored=stored, made=made)
 
     def _for(self, request: Request, given: dict[str, object]) -> Handle | None:
         """The handle of whoever a request is about, or `None` for a request nothing is kept for.
@@ -255,12 +288,12 @@ class KeptRoute:
             # What was put on this request's response goes with it, as it would have.
             mine = [] if kept.built else headers_of(out)
             headers = without_a_body([*mine, *(kept.headers if again else ())])
-            return self._dressed(rebuilt(_NOT_MODIFIED, b"", headers), status, kept.etag)
+            return dressed(rebuilt(_NOT_MODIFIED, b"", headers), self._said, status, kept.etag)
         if isinstance(made, Response):
-            return self._dressed(made, status, kept.etag)
+            return dressed(made, self._said, status, kept.etag)
         if kept.built:
             sending = rebuilt(kept.status, kept.payload, kept.headers)
-            return self._dressed(sending, status, kept.etag)
+            return dressed(sending, self._said, status, kept.etag)
         # A value: FastAPI makes the response of it, with what is put on `out`.
         onto = cast("Response", out)
         if again:
@@ -268,43 +301,12 @@ class KeptRoute:
                 onto.headers.append(name, value)
             if kept.status:
                 onto.status_code = kept.status
-        self._dressed(onto, status, kept.etag)
+        dressed(onto, self._said, status, kept.etag)
         return kept.value if again else made
 
     def _passed_on(self, made: object, out: Response | None, come: Come) -> object:
         """Hand on what an endpoint returned and nothing is kept of, saying how it was come by."""
         onto = made if isinstance(made, Response) else out
         if onto is not None:
-            self._dressed(onto, cache_status(come), None)
+            dressed(onto, self._said, cache_status(come), None)
         return made
-
-    def _dressed(self, response: Response, status: str, tag: str | None) -> Response:
-        """Put on a response what the route says of it, and how this cache came by it.
-
-        A `Cache-Control` that is there already stands, with `private`
-        added if the route says so and it does not. A response that is
-        not kept is not said to be good for any length of time. What the
-        response varies by already is added to, never replaced.
-
-        Args:
-            response: The response.
-            status: Its `Cache-Status`, as far as this cache goes.
-            tag: Its entity tag, or `None` for a response that is not kept.
-        """
-        have = headers_of(response)
-        controls = all_of(have, "cache-control")
-        if not controls:
-            ours = self._said.cache_control if tag is not None else None
-            ours = ours or ("private" if self._said.private else None)
-            if ours is not None:
-                response.headers["cache-control"] = ours
-        elif self._said.private and "private" not in directives(controls):
-            response.headers["cache-control"] = ", ".join([*controls, "private"])
-        varied = vary(", ".join(all_of(have, "vary")) or None, self._said.varying)
-        if varied is not None:
-            response.headers["vary"] = varied
-        if tag is not None:
-            response.headers["etag"] = tag
-        theirs = all_of(have, "cache-status")
-        response.headers["cache-status"] = ", ".join([status, *theirs])
-        return response

@@ -11,8 +11,9 @@ from redis.asyncio import Redis, RedisCluster
 
 from paceapi import Cache, Limiter
 from paceapi.cache.serializers import PickleSerializer
+from paceapi.observe import CacheErrorEvent, CacheEvent
 from paceapi.stores.redis import RedisStore
-from tests.stores.conftest import cluster_client, prefix, redis_client
+from tests.stores.conftest import cluster_client, decoding, prefix, redis_client
 
 pytestmark = pytest.mark.anyio
 
@@ -213,3 +214,37 @@ async def test_a_purge_leaves_the_locks_alone(redis_client: Redis, prefix: str) 
     may_finish.set()
     assert await making == 1
     assert await locks_held(redis_client, prefix) == []
+
+
+async def test_through_a_client_that_decodes_replies_a_pickle_is_made_each_time_and_said_so(
+    prefix: str,
+) -> None:
+    # Such a client could never hand the pickle back. Kept, it would only take up room.
+    told: list[CacheErrorEvent] = []
+
+    class Listening:
+        def on_cache(self, event: CacheEvent) -> None: ...
+
+        def on_cache_error(self, event: CacheErrorEvent) -> None:
+            told.append(event)
+
+    async with decoding() as client:
+        cache = Cache(
+            RedisStore(client),
+            prefix=prefix,
+            ttl=60,
+            serializer=PickleSerializer(),
+            observers=[Listening()],
+        )
+        points = cache.namespace("point")
+        made: list[int] = []
+
+        async def point() -> Point:
+            made.append(1)
+            return Point(len(made), 0)
+
+        assert await points.get_or_set("origin", point) == Point(1, 0)
+        assert await points.get_or_set("origin", point) == Point(2, 0)  # not kept, and not broken
+        assert [(event.operation, type(event.error)) for event in told] == [("set", ValueError)] * 2
+        with pytest.raises(ValueError, match="decode_responses=True"):
+            await points.set("origin", Point(0, 0))  # asked for outright, it is refused out loud

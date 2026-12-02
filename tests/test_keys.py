@@ -13,6 +13,7 @@ from paceapi.keys import (
     ClientIP,
     Key,
     RequestHeader,
+    address_alone,
     authenticated_user,
     client_ip,
     combine,
@@ -514,3 +515,34 @@ async def test_signed_in_users_and_everyone_else_by_address() -> None:
     key = first_of(authenticated_user, client_ip)
     assert await resolve(key, signed_in(SimpleUser("ada"))) == "user:ada"
     assert await resolve(key, signed_in(UnauthenticatedUser())) == "ip:203.0.113.7"
+
+
+async def by_session(request: Request) -> str | None:
+    return request.cookies.get("session")
+
+
+API_KEY = RequestHeader("X-API-Key")
+
+
+@pytest.mark.parametrize(
+    ("key", "alone"),
+    [
+        (client_ip, True),
+        (ClientIP(trusted_proxies=["10.0.0.1"]), True),
+        (API_KEY, False),
+        (by_session, False),  # a function of your own is taken at its word
+        # Whoever the first names nobody for is named by their address.
+        (first_of(API_KEY, client_ip), True),
+        (first_of(client_ip, API_KEY), True),
+        (first_of(API_KEY, by_session), False),
+        (first_of(API_KEY, first_of(by_session, client_ip)), True),
+        # Joined to something that names the caller, an address is never alone.
+        (combine(API_KEY, client_ip), False),
+        (combine(client_ip, ClientIP(trusted_proxies=["10.0.0.1"])), True),
+        (combine(first_of(API_KEY, client_ip), by_session), False),
+        (first_of(combine(API_KEY, client_ip), by_session), False),
+        (first_of(combine(client_ip, client_ip), by_session), True),
+    ],
+)
+def test_whether_a_key_can_name_a_caller_by_an_address_alone(key: Key, *, alone: bool) -> None:
+    assert address_alone(key) is alone

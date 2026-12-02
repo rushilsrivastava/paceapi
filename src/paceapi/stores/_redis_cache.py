@@ -19,6 +19,13 @@ _BATCH: Final = 500
 _SPARE: Final = 60_000
 """How many milliseconds longer than a value its tokens are made to live."""
 
+_NOT_TEXT: Final = (
+    "This Redis client was made with decode_responses=True, so it reads every reply as text, "
+    "and this value is bytes that are not text: it would be written and could never be read "
+    "back. Give the cache's store a client made without decode_responses, or keep values a "
+    "serializer writes as text."
+)
+
 
 class Server(Protocol):
     """What the cache's side needs of a Redis client."""
@@ -26,6 +33,11 @@ class Server(Protocol):
     @property
     def cluster(self) -> bool:
         """Whether keys are spread over slots, so that one script reaches one slot only."""
+        ...
+
+    @property
+    def reads_as(self) -> str | None:
+        """The encoding the client reads replies as text in, or `None` if it hands back bytes."""
         ...
 
     async def script(self, name: str, keys: Sequence[str], args: Sequence[str | bytes]) -> object:
@@ -76,7 +88,8 @@ class RedisCache:
         if value is None:
             return None, current
         written_under = tuple(text(under).split("\n")) if text(under) else ()
-        return Entry(_bytes(value), written_under, float(text(left))), current
+        value = _bytes(value, self._server.reads_as)
+        return Entry(value, written_under, float(text(left))), current
 
     async def write(  # noqa: PLR0913 - the protocol's own arguments
         self,
@@ -91,6 +104,10 @@ class RedisCache:
     ) -> bool:
         if renew is not None and seen is not None:
             raise ValueError(RENEW_WITH_SEEN)
+        encoding = self._server.reads_as
+        # With no time to live a write is a removal: what it carries is never kept.
+        if ttl > 0 and encoding is not None and not _is_text(value, encoding):
+            raise ValueError(_NOT_TEXT)
         near = self._near(key, tokens)
         if renew is not None and not near[tokens.index(renew)]:
             await self.replace(renew)  # a token in another slot is renewed by itself, first
@@ -191,9 +208,30 @@ def _sequence(reply: object) -> Sequence[object]:
     return reply  # pyright: ignore[reportUnknownVariableType] - whatever the server sent
 
 
-def _bytes(value: object) -> bytes:
-    """A value as bytes: a client that decodes replies hands back text."""
-    return value if isinstance(value, bytes) else str(value).encode()
+def reads_as(client: object) -> str | None:
+    """The encoding a redis-py client reads every reply as text in: `decode_responses=True`.
+
+    `None` for a client that hands back bytes. Asked of the client as
+    redis-py's own code asks. Something that stands in for a client and
+    cannot say is taken to hand back bytes.
+    """
+    encoder: object = getattr(client, "get_encoder", lambda: None)()
+    if not getattr(encoder, "decode_responses", False):
+        return None
+    return str(getattr(encoder, "encoding", "utf-8"))
+
+
+def _is_text(value: bytes, encoding: str) -> bool:
+    """Whether a client that reads replies in an encoding could hand these bytes back."""
+    try:
+        return value.decode(encoding).encode(encoding) == value
+    except (UnicodeError, LookupError):
+        return False
+
+
+def _bytes(value: object, encoding: str | None) -> bytes:
+    """A value as bytes: a client that decodes replies hands back text, in its own encoding."""
+    return value if isinstance(value, bytes) else str(value).encode(encoding or "utf-8")
 
 
 def _escaped(prefix: str) -> str:
