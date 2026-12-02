@@ -53,10 +53,19 @@ fails each request and says why.
 
 Tell `ClientIP` that the socket is your proxy, with
 `key=ClientIP(trust_unix_socket=True)`. The caller is then read from
-`X-Forwarded-For`, as it is behind any proxy you trust. Only a process on the
-same machine can connect to a socket file, which is what makes this safe to
-say. If there are more proxies in front of that one, name them in
-`trusted_proxies` as well.
+`X-Forwarded-For`, as it is behind any proxy you trust. If there are more
+proxies in front of that one, name them in `trusted_proxies` as well.
+
+Only a process on the same machine can connect to a socket file, and every
+process that can is believed. So this is safe to say when two things hold:
+
+- Nothing but your proxy can open the socket. Its file permissions decide
+  that. Anything else on the machine that can open it can say who it is
+  counted as.
+- The proxy adds the address it saw to `X-Forwarded-For`, as nginx does with
+  `$proxy_add_x_forwarded_for`. A proxy that passes the header on as the
+  caller wrote it lets the caller choose the address, and with it the
+  bucket.
 
 ## IPv6 callers
 
