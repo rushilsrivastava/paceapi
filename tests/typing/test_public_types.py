@@ -721,3 +721,12 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
     sent = await page(request)
     assert_type(sent, Response)
     assert sent.body == b"hello"
+
+
+def test_a_cache_can_be_turned_off() -> None:
+    cache = Cache(ttl=60, enabled=False)
+    assert_type(cache.enabled, bool)
+    cache.enabled = True
+    with cache.disabled() as nothing:
+        assert_type(nothing, None)
+        assert not cache.enabled

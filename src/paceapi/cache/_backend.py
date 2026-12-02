@@ -53,6 +53,8 @@ class Backend:
         flight: What makes a missing value be loaded once for everyone who
             asks for it at the same moment.
         locks: The store's locks, for values made once across processes.
+        enabled: Whether the cache is on. Off, the store is never asked
+            anything: every read finds nothing, and no change is made.
         refreshing: The values that are being loaded again behind a call.
     """
 
@@ -66,8 +68,10 @@ class Backend:
         *,
         lock_ttl: float = 30.0,
         lock_wait: float = 5.0,
+        enabled: bool = True,
     ) -> None:
         self._store = store
+        self.enabled = enabled
         self._timeout = timeout
         self._clock = clock
         self.prefix = prefix
@@ -92,8 +96,8 @@ class Backend:
         )
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:
-        """Tell the observers what the cache did."""
-        event = CacheEvent(*about, outcome)
+        """Tell the observers what the cache did, or that it is off and did nothing."""
+        event = CacheEvent(*about, outcome if self.enabled else "skip")
         self._each(lambda observer: observer.on_cache(event))
 
     async def read(self, where: Place) -> tuple[bytes | None, tuple[str, ...] | None, float]:
@@ -104,6 +108,8 @@ class Backend:
             to hand back, or `None` if the store failed; and how many
             seconds the store will keep the value for.
         """
+        if not self.enabled:
+            return None, None, 0.0  # as from a store that cannot be read: made, and not kept
         try:
             async with asyncio.timeout(self._timeout):
                 entry, current = await self._store.read(where.key, where.tokens, now=self._now())
@@ -140,6 +146,9 @@ class Backend:
         Returns:
             Whether it was kept.
         """
+        if not self.enabled:
+            self.tell(where.about, "set")
+            return False
         try:
             async with asyncio.timeout(self._timeout):
                 kept = await self._store.write(
@@ -162,6 +171,9 @@ class Backend:
 
     async def remove(self, where: Place, renew: str) -> None:
         """Remove one value, and renew a token in the same step."""
+        if not self.enabled:
+            self.tell(where.about, "delete")
+            return
         try:
             async with asyncio.timeout(self._timeout):
                 await self._store.remove(where.key, renew=renew)
@@ -172,6 +184,8 @@ class Backend:
 
     async def replace(self, token: str, about: About, doing: CacheOperation) -> None:
         """Give a token a new value, which makes everything written under it stale."""
+        if not self.enabled:
+            return
         try:
             async with asyncio.timeout(self._timeout):
                 await self._store.replace(token)
@@ -185,6 +199,8 @@ class Backend:
         Returns:
             How many were removed.
         """
+        if not self.enabled:
+            return 0
         try:
             return await self._store.sweep(prefix)
         except Exception as error:

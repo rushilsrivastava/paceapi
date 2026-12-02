@@ -310,3 +310,23 @@ def test_what_was_added_to_the_endpoint_does_not_show_in_the_api() -> None:
         "$ref": "#/components/schemas/Profile"
     }
     assert me.__name__ == "me"
+
+
+def test_a_cache_that_is_off_keeps_no_response() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/count")
+    @kept.pages.response("count", client_ttl=30)
+    async def count() -> int:
+        return kept.called()
+
+    with TestClient(app) as client:
+        assert client.get("/count").json() == 1
+        with kept.cache.disabled():
+            off = client.get("/count")
+            assert off.json() == 2
+            assert off.headers["cache-status"] == BYPASSED
+            assert "etag" not in off.headers
+            assert client.get("/count").json() == 3
+        assert client.get("/count").json() == 1  # what was kept before is there again
+    assert kept.watching.told == ["miss", "set", "skip", "skip", "hit"]

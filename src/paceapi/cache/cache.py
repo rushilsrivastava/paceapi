@@ -1,6 +1,7 @@
 """A cache: where values are kept for a while."""
 
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from typing import final
 
 from paceapi.cache._backend import Backend
@@ -91,6 +92,14 @@ class Cache:
             caller waits for a value another process is making before it
             makes it as well. Shorter than your callers are themselves
             willing to wait: one that gives up first gets nothing.
+        enabled: Whether to cache at all. When false the store is never
+            touched: every value is made each time it is asked for, and
+            comes back as it would from the cache; nothing is kept, and
+            nothing is invalidated or removed. For running without the
+            store, and for tests. A cache turned on again while the app
+            runs serves what it kept before, whatever has changed since:
+            call [`invalidate`][paceapi.cache.cache.Cache.invalidate]
+            first if anything may have.
         observers: Told about everything the cache does, and every failure
             of its store. Their methods are called synchronously. One that
             raises is logged, and the call carries on.
@@ -119,6 +128,7 @@ class Cache:
         store_timeout: float | None = 1.0,
         lock_ttl: float = 30.0,
         lock_wait: float = 5.0,
+        enabled: bool = True,
         observers: Sequence[CacheObserver] = (),
     ) -> None:
         an_instance("store", store)
@@ -139,7 +149,31 @@ class Cache:
             timeout,
             lock_ttl=seconds("lock_ttl", lock_ttl),
             lock_wait=seconds("lock_wait", lock_wait),
+            enabled=yes_or_no("enabled", enabled),
         )
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the cache is on. It can be changed at any time."""
+        return self._backend.enabled
+
+    @enabled.setter
+    def enabled(self, enabled: bool) -> None:
+        self._backend.enabled = yes_or_no("enabled", enabled)
+
+    @contextmanager
+    def disabled(self) -> Generator[None, None, None]:
+        """Switch the cache off for the length of a `with` block.
+
+        Meant for tests that are not about caching. The earlier setting is
+        restored afterwards, even if the block raises.
+        """
+        before = self.enabled
+        self.enabled = False
+        try:
+            yield
+        finally:
+            self.enabled = before
 
     def namespace(  # noqa: PLR0913 - each option is independent and keyword-only
         self,
