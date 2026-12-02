@@ -117,7 +117,9 @@ def invalidates[**P, T](
                 # Whatever a call with no entity read was never kept either.
                 handle.backend.tell((handle.name, None, resource), "skip")
             else:
-                await target.invalidate(resource)
+                # The change has been made. A caller that is cancelled now must not
+                # take the invalidation with it, or the old value would be served on.
+                await handle.backend.finish(target.invalidate(resource))
             return result
 
         return wrapper

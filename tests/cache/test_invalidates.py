@@ -1,5 +1,6 @@
 """A function that makes what is cached out of date: `@ns.invalidates`."""
 
+import asyncio
 import inspect
 from collections.abc import Sequence
 
@@ -210,3 +211,40 @@ async def test_an_invalidation_that_fails_is_an_error_for_the_caller() -> None:
     with pytest.raises(ConnectionError, match="the store cannot replace"):
         await rename(1)
     assert done == [1]
+
+
+class WaitsToReplace(CannotReplace):
+    """A memory store whose invalidations wait to be let through, as a busy server's do."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked, self.go = asyncio.Event(), asyncio.Event()
+
+    async def replace(self, token: str) -> None:
+        self.asked.set()
+        await self.go.wait()
+        await self.inner.replace(token)
+
+
+async def test_a_caller_cancelled_after_the_change_does_not_take_the_invalidation_with_it() -> None:
+    # The function has made its change. If the invalidation were dropped with the
+    # caller, what is cached would be out of date and served for its whole time.
+    store = WaitsToReplace()
+    cache = Cache(store, ttl=60, store_timeout=None)
+    users = cache.namespace("user")
+    await users.scope(1).set("profile", "as it was")
+    done: list[int] = []
+
+    @users.invalidates("profile", scope="user_id")
+    async def rename(user_id: int) -> None:
+        done.append(user_id)
+
+    calling = asyncio.create_task(rename(1))
+    await store.asked.wait()  # the function has returned, and the store has not answered
+    calling.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await calling
+    store.go.set()
+    await cache.drain()
+    assert done == [1]
+    assert await users.scope(1).get("profile") is None

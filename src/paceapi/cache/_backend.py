@@ -182,6 +182,18 @@ class Backend:
         self._behind.add(task)
         task.add_done_callback(self._behind.discard)
 
+    async def finish(self, work: Coroutine[object, object, None]) -> None:
+        """Do something to the end, even if whoever asked for it is cancelled meanwhile.
+
+        For what must not be left half done: an invalidation that follows
+        a change which has already been made. A caller that is cancelled
+        stops waiting, and the work goes on.
+        """
+        task = asyncio.ensure_future(work)
+        self._behind.add(task)
+        task.add_done_callback(self._behind.discard)
+        await asyncio.shield(task)
+
     async def drain(self) -> None:
         """Wait for everything that is running behind."""
         while self._behind:
