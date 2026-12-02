@@ -1,27 +1,18 @@
 """What every handle of one cache shares: its store, its clock, its prefix and who is watching."""
 
 import asyncio
-import logging
-import math
 import time
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Coroutine, Sequence
 from typing import Final, final
 
 from paceapi.cache._locks import About, Locks
-from paceapi.cache._names import Place
+from paceapi.cache._names import Place, cache_token
+from paceapi.cache._switch import Switch
+from paceapi.cache._told import Told
 from paceapi.clock import Clock
 from paceapi.flight import Flight
-from paceapi.observe import (
-    CacheErrorEvent,
-    CacheEvent,
-    CacheObserver,
-    CacheOperation,
-    CacheOutcome,
-)
+from paceapi.observe import CacheObserver, CacheOperation, CacheOutcome
 from paceapi.stores.caching import CacheStore
-
-_LOG_EVERY: Final = 60.0
-"""A store that keeps failing is logged once in this many seconds, and so is an observer."""
 
 _RETRY_REFRESH: Final = 5.0
 """How many seconds a value is left alone after loading it again behind has failed,
@@ -30,7 +21,6 @@ or has been left to another process."""
 _REMEMBERED_FAILURES: Final = 1024
 """How many values' failed loads are remembered at once."""
 
-_logger = logging.getLogger("paceapi")
 monotonic = time.monotonic
 
 type Flying = tuple[str, bytes, tuple[str, ...] | None]
@@ -53,7 +43,7 @@ class Backend:
         flight: What makes a missing value be loaded once for everyone who
             asks for it at the same moment.
         locks: The store's locks, for values made once across processes.
-        enabled: Whether the cache is on. Off, the store is never asked
+        switch: Whether the cache is on. Off, the store is never asked
             anything: every read finds nothing, and no change is made.
         refreshing: The values that are being loaded again behind a call.
     """
@@ -71,17 +61,15 @@ class Backend:
         enabled: bool = True,
     ) -> None:
         self._store = store
-        self.enabled = enabled
+        self.switch: Switch = Switch(on=enabled)
         self._timeout = timeout
         self._clock = clock
         self.prefix = prefix
-        self._observers = tuple(observers)
-        self._logged = -math.inf
+        # The clock is looked up each time it is read, so that it is this module's.
+        self._told = Told(observers, lambda: monotonic())  # noqa: PLW0108 - looked up when called
         # Loads in flight, by the value's key, its stamp and the tokens its caller saw.
         self.flight: Flight[Flying, bytes] = Flight()
         self.refreshing: set[Flying] = set()
-        self._failure_logged = -math.inf
-        self._refresh_logged = -math.inf
         # When loading a value again behind last failed, by the value's key, oldest first.
         self._not_refreshed: dict[str, float] = {}
         # What is running behind the calls that began it, held so that it is not dropped.
@@ -96,9 +84,23 @@ class Backend:
         )
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:
-        """Tell the observers what the cache did, or that it is off and did nothing."""
-        event = CacheEvent(*about, outcome if self.enabled else "skip")
-        self._each(lambda observer: observer.on_cache(event))
+        """Tell the observers what the cache did."""
+        self._told.did(about, outcome)
+
+    def failed(
+        self, about: About, doing: CacheOperation, error: Exception, *, what: str = "store"
+    ) -> None:
+        """Tell the observers that the store, or a serializer, failed, and log it now and then."""
+        self._told.failed(about, doing, error, what=what)
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the cache is on."""
+        return self.switch.enabled
+
+    async def _settle(self) -> None:
+        """Make out of date what was kept before a change that was dropped while off."""
+        await self.switch.settle(lambda: self._store.replace(cache_token(self.prefix)))
 
     async def read(self, where: Place) -> tuple[bytes | None, tuple[str, ...] | None, float]:
         """Read a value, if it is there and nothing it was written under has changed.
@@ -112,6 +114,7 @@ class Backend:
             return None, None, 0.0  # as from a store that cannot be read: made, and not kept
         try:
             async with asyncio.timeout(self._timeout):
+                await self._settle()
                 entry, current = await self._store.read(where.key, where.tokens, now=self._now())
         except Exception as error:  # noqa: BLE001 - a store that fails, or is too slow, is a miss
             self.failed(where.about, "get", error)
@@ -147,10 +150,13 @@ class Backend:
             Whether it was kept.
         """
         if not self.enabled:
-            self.tell(where.about, "set")
+            if must:
+                self.switch.dropped()  # asked for outright: a change, and not a value made
+            self.tell(where.about, "skip")
             return False
         try:
             async with asyncio.timeout(self._timeout):
+                await self._settle()
                 kept = await self._store.write(
                     where.key,
                     value,
@@ -172,26 +178,35 @@ class Backend:
     async def remove(self, where: Place, renew: str) -> None:
         """Remove one value, and renew a token in the same step."""
         if not self.enabled:
-            self.tell(where.about, "delete")
+            self.switch.dropped()
+            self.tell(where.about, "skip")
             return
         try:
             async with asyncio.timeout(self._timeout):
+                await self._settle()
                 await self._store.remove(where.key, renew=renew)
         except Exception as error:
             self.failed(where.about, "delete", error)
             raise
         self.tell(where.about, "delete")
 
-    async def replace(self, token: str, about: About, doing: CacheOperation) -> None:
-        """Give a token a new value, which makes everything written under it stale."""
+    async def replace(self, token: str, about: About, doing: CacheOperation) -> bool:
+        """Give a token a new value, which makes everything written under it stale.
+
+        Returns:
+            Whether it was done: not while the cache is off.
+        """
         if not self.enabled:
-            return
+            self.switch.dropped()
+            return False
         try:
             async with asyncio.timeout(self._timeout):
+                await self._settle()
                 await self._store.replace(token)
         except Exception as error:
             self.failed(about, doing, error)
             raise
+        return True
 
     async def sweep(self, prefix: str, about: About) -> int:
         """Remove every value whose key starts with a prefix.
@@ -199,8 +214,6 @@ class Backend:
         Returns:
             How many were removed.
         """
-        if not self.enabled:
-            return 0
         try:
             return await self._store.sweep(prefix)
         except Exception as error:
@@ -273,55 +286,7 @@ class Backend:
     def not_refreshed(self, where: Place, error: Exception) -> None:
         """Note that a value could not be loaded again, tell observers, and log it now and then."""
         self.put_off(where.key)
-        now = monotonic()
-        event = CacheErrorEvent(*where.about, "refresh", error)
-        self._each(lambda observer: observer.on_cache_error(event))
-        if now - self._refresh_logged >= _LOG_EVERY:
-            self._refresh_logged = now
-            _logger.error(
-                "A cached value (namespace %r, entity %r, resource %r) could not be loaded again "
-                "behind the one that is running out, which goes on being served until its time "
-                "is up. It is not tried again for %d seconds. "
-                "This is logged at most once every %d seconds while it lasts.",
-                *where.about,
-                _RETRY_REFRESH,
-                _LOG_EVERY,
-                exc_info=error,
-            )
-
-    def failed(
-        self, about: About, doing: CacheOperation, error: Exception, *, what: str = "store"
-    ) -> None:
-        """Tell the observers that the store, or a serializer, failed, and log it now and then."""
-        event = CacheErrorEvent(*about, doing, error)
-        self._each(lambda observer: observer.on_cache_error(event))
-        now = monotonic()
-        if now - self._failure_logged >= _LOG_EVERY:
-            self._failure_logged = now
-            _logger.error(
-                "The cache's %s failed on %s. A read that fails is a miss, and a change "
-                "that fails is raised to its caller. "
-                "This is logged at most once every %d seconds while it lasts.",
-                what,
-                doing,
-                _LOG_EVERY,
-                exc_info=error,
-            )
-
-    def _each(self, send: Callable[[CacheObserver], None]) -> None:
-        for observer in self._observers:
-            try:
-                send(observer)
-            except Exception:
-                # An observer must never break a call.
-                now = monotonic()
-                if now - self._logged >= _LOG_EVERY:
-                    self._logged = now
-                    _logger.exception(
-                        "A cache observer raised; the call carries on without it. "
-                        "This is logged at most once every %d seconds.",
-                        _LOG_EVERY,
-                    )
+        self._told.not_loaded(where.about, error, _RETRY_REFRESH)
 
     def _now(self) -> float | None:
         return None if self._clock is None else self._clock.now()

@@ -51,10 +51,12 @@ class Watching:
 
     def __init__(self) -> None:
         self.told: list[str] = []
+        self.events: list[CacheEvent] = []
         self.errors: list[CacheErrorEvent] = []
 
     def on_cache(self, event: CacheEvent) -> None:
         self.told.append(event.outcome)
+        self.events.append(event)
 
     def on_cache_error(self, event: CacheErrorEvent) -> None:
         self.errors.append(event)
