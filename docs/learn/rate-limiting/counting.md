@@ -11,7 +11,7 @@ Standard limits charge `1` unit before the endpoint runs. Three APIs handle case
 ```
 
 - `await meter.charge(n)` records `n` units unconditionally (forced charge), allowing callers to go slightly into debt on their final or concurrent requests.
-- `await meter.take(n)` records `n` units only if they fit, returning a `Decision`.
+- `await meter.hit(n)` records `n` units only if they fit, returning a `Decision`.
 - Response headers reflect the balance checked on entry.
 - Requests that fail before calling `charge()` consume nothing.
 
@@ -58,13 +58,13 @@ FastAPI dependencies only observe exceptions propagating through them, not retur
 - On FastAPI 0.118+, validation errors (`422`) and post-response errors (streaming/background task exceptions as `500`) also propagate through dependencies—specify explicit `failures={...}` to exclude them.
 - On WebSockets, unhandled exceptions count as `500`; normal disconnects count as nothing.
 
-Starlette's [`PaceMiddleware` and `@limited`](starlette.md#counting-only-failures) inspect the actual HTTP response status directly and count both raised and returned error responses.
+Starlette's [`RateLimitMiddleware` and `@limited`](starlette.md#counting-only-failures) inspect the actual HTTP response status directly and count both raised and returned error responses.
 
 For full trade-offs on key selection and credential-stuffing protection, see the [Login throttle recipe](../../recipes/login.md).
 
 ## WebSockets
 
-Attach `limiter.limit(...)` to a WebSocket route to limit connections at handshake time, and inject `limiter.meter(...)` to limit messages with `await meter.take()` inside the receive loop:
+Attach `limiter.limit(...)` to a WebSocket route to limit connections at handshake time, and inject `limiter.meter(...)` to limit messages with `await meter.hit()` inside the receive loop:
 
 ```python
 --8<-- "examples/websocket_messages.py:route"

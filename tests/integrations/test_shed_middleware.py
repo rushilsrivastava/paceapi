@@ -46,7 +46,7 @@ def a_site(door: Door, **options: object) -> Starlette:
 
 
 async def test_the_class_that_matters_least_is_turned_away_and_the_rest_are_answered() -> None:
-    shedder, door = LoadShedder(CLASSES, in_flight=4, retry_after=7), Door()
+    shedder, door = LoadShedder(CLASSES, max_in_flight=4, retry_after=7), Door()
     app = a_site(door, shedder=shedder, priority=plan)
     paid = asyncio.create_task(asking(app, "/", "/", **{"X-Plan": "paid"}))
     await until(lambda: door.inside == 2)
@@ -72,7 +72,7 @@ async def test_the_class_that_matters_least_is_turned_away_and_the_rest_are_answ
 
 
 async def test_a_request_is_in_flight_until_the_app_is_done_with_it_however_that_ends() -> None:
-    shedder = LoadShedder(CLASSES, in_flight=4)
+    shedder = LoadShedder(CLASSES, max_in_flight=4)
 
     async def broken(request: Request) -> Response:
         msg = f"it broke with {shedder.in_flight} in flight"
@@ -89,7 +89,7 @@ async def test_a_request_is_in_flight_until_the_app_is_done_with_it_however_that
 
 
 def test_what_is_not_a_request_is_not_counted_and_switched_off_nothing_is() -> None:
-    shedder, door = LoadShedder(CLASSES, in_flight=1), Door()
+    shedder, door = LoadShedder(CLASSES, max_in_flight=1), Door()
     door.open.set()
     with TestClient(a_site(door, shedder=shedder, priority=plan)) as client:
         with client.websocket_connect("/ws") as websocket:
@@ -103,7 +103,7 @@ def test_what_is_not_a_request_is_not_counted_and_switched_off_nothing_is() -> N
 async def test_a_header_can_say_what_class_a_request_is() -> None:
     # A digest of the header's value is what the key gives, so the classes are named by
     # a function of one's own: this shows the key is asked, and what it gives is used.
-    shedder, door = LoadShedder({"internal": 0.5}, in_flight=2), Door()
+    shedder, door = LoadShedder({"internal": 0.5}, max_in_flight=2), Door()
 
     async def kind(connection: HTTPConnection) -> str | None:
         return "internal" if await RequestHeader("X-Internal")(connection) else None
@@ -118,7 +118,7 @@ async def test_a_header_can_say_what_class_a_request_is() -> None:
 
 
 def test_the_error_is_a_503_that_says_when_to_try_again() -> None:
-    shedder = LoadShedder(CLASSES, in_flight=1, retry_after=0.5)
+    shedder = LoadShedder(CLASSES, max_in_flight=1, retry_after=0.5)
     error = Overloaded(shedder)
     assert isinstance(error, PaceError)
     assert (error.status_code, error.headers) == (503, {"Retry-After": "1"})
@@ -139,7 +139,7 @@ def numbered(connection: HTTPConnection) -> int:
 
 
 async def test_a_class_that_is_not_text_is_an_error_for_the_request() -> None:
-    shedder, door = LoadShedder(CLASSES, in_flight=1), Door()
+    shedder, door = LoadShedder(CLASSES, max_in_flight=1), Door()
     with pytest.raises(
         TypeError, match="priority gave 7 for LoadSheddingMiddleware, and a class is named by text"
     ):
@@ -152,9 +152,12 @@ async def test_a_class_that_is_not_text_is_an_error_for_the_request() -> None:
     [
         ({"shedder": 10, "priority": plan}, "shedder must be a LoadShedder"),
         ({"shedder": LoadShedder, "priority": plan}, "shedder must be a LoadShedder"),
-        ({"shedder": LoadShedder(CLASSES, lag=1), "priority": "plan"}, "priority must be a key"),
         (
-            {"shedder": LoadShedder(CLASSES, lag=1), "priority": by_tenant},
+            {"shedder": LoadShedder(CLASSES, max_lag=1), "priority": "plan"},
+            "priority must be a key",
+        ),
+        (
+            {"shedder": LoadShedder(CLASSES, max_lag=1), "priority": by_tenant},
             "by_tenant needs more than the connection",
         ),
     ],

@@ -21,9 +21,9 @@ from paceapi.stores.limiting import Decision
 from paceapi.stores.memory import MemoryStore
 from paceapi.stores.tiered import TieredStore
 from paceapi.traffic.concurrency import ConcurrencyLimit
+from paceapi.traffic.deadline import Deadline
 from paceapi.traffic.exceeded import ConcurrencyLimitExceeded, DeadlineExceeded, Overloaded
 from paceapi.traffic.shed import LoadShedder
-from paceapi.traffic.timeout import Deadline
 
 __all__ = [
     "DAY",

@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import pytest
 
 from paceapi import Decision, FixedWindow, Limiter, SlidingWindow, TokenBucket
-from paceapi.observe import StoreErrorPolicy
+from paceapi.policies import StoreErrorPolicy
 from paceapi.ratelimit._peek import look
 from paceapi.stores.limiting import Algorithm, Bucket
 from paceapi.testing import FrozenClock

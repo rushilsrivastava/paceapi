@@ -9,17 +9,18 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from paceapi.errors import MissingKeyError
 from paceapi.integrations._places import named, nobody, skips
 from paceapi.keys import Key, resolve, takes_connection
-from paceapi.traffic.concurrency import ConcurrencyLimit, MissingKeyPolicy
+from paceapi.policies import MissingKeyPolicy
+from paceapi.traffic.concurrency import ConcurrencyLimit
 from paceapi.traffic.exceeded import ConcurrencyLimitExceeded
 
 
 @final
-class ConcurrencyMiddleware:
+class ConcurrencyLimitMiddleware:
     """Allow only so many HTTP requests in flight across a whole app.
 
     ```python
     busy = ConcurrencyLimit(100, wait=0.5)
-    app.add_middleware(ConcurrencyMiddleware, limit=busy)
+    app.add_middleware(ConcurrencyLimitMiddleware, limit=busy)
     ```
 
     A place is taken before the app is reached and let go when the app is
@@ -41,7 +42,7 @@ class ConcurrencyMiddleware:
             `None` means one lot of places for everyone.
         on_missing_key: What to do with a request the key names nobody
             for, as [`client_ip`][paceapi.keys.client_ip] does behind a
-            Unix socket. `"error"` fails it with
+            Unix socket. `"raise"` fails it with
             [`MissingKeyError`][paceapi.errors.MissingKeyError], so that
             the limit is never switched off unnoticed. `"skip"` lets it
             by, with no place taken.
@@ -58,7 +59,7 @@ class ConcurrencyMiddleware:
         *,
         limit: ConcurrencyLimit,
         key: Key | None = None,
-        on_missing_key: MissingKeyPolicy = "error",
+        on_missing_key: MissingKeyPolicy = "raise",
     ) -> None:
         self._app = app
         self._limit = _a_limit(limit)
@@ -73,14 +74,14 @@ class ConcurrencyMiddleware:
         whose: str | None = None
         if self._key is not None:
             found = cast("object", await resolve(self._key, HTTPConnection(scope)))
-            whose = named(found, "ConcurrencyMiddleware")
+            whose = named(found, "ConcurrencyLimitMiddleware")
             if whose is None:
                 # About nobody: a place of nobody's would be shared by all of them.
                 if not self._skip:
-                    raise MissingKeyError(nobody("ConcurrencyMiddleware"))
+                    raise MissingKeyError(nobody("ConcurrencyLimitMiddleware"))
                 await self._app(scope, receive, send)
                 return
-        place = await self._limit.take(whose)
+        place = await self._limit.acquire(whose)
         if place is None:
             # The app's own error handlers sit inside this middleware and never see
             # this, so the response is made here. It is the one FastAPI makes of the

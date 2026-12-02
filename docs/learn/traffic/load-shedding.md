@@ -36,12 +36,12 @@ Full example: [`examples/load_shedding.py`](https://github.com/rushilsrivastava/
 
 Load is a normalized value where `1.0` represents full capacity, computed as the maximum of:
 
-- **In-flight ratio (`in_flight=`):** active HTTP requests inside [`LoadSheddingMiddleware`][paceapi.integrations.starlette.LoadSheddingMiddleware] divided by `in_flight`.
-- **Event-loop lag (`lag=`):** timer delay (sampled every 100ms while traffic is active) divided by `lag`. Catches CPU-heavy or blocking requests even when concurrency is low.
+- **In-flight ratio (`max_in_flight=`):** active HTTP requests inside [`LoadSheddingMiddleware`][paceapi.integrations.starlette.LoadSheddingMiddleware] divided by `max_in_flight`.
+- **Event-loop lag (`max_lag=`):** timer delay (sampled every 100ms while traffic is active) divided by `max_lag`. Catches CPU-heavy or blocking requests even when concurrency is low.
 
 Specify either or both. Inspect live metrics via `shedder.load` and `shedder.in_flight`; both are safe to read from another thread (such as a metrics exporter), where `load` uses the lag the event loop last measured.
 
-Note: `lag=` requires a continuously running event loop (standard ASGI servers). For environments that stop the loop between requests (or single-loop test harnesses), use `in_flight=` alone or `shedder.disabled()` in tests. A script that drives the app in-process in a tight loop never yields to the event loop, which reads as sustained lag and sheds within a second—`await asyncio.sleep(0)` between requests, as the repository's benchmarks do.
+Note: `max_lag=` requires a continuously running event loop (standard ASGI servers). For environments that stop the loop between requests (or single-loop test harnesses), use `max_in_flight=` alone or `shedder.disabled()` in tests. A script that drives the app in-process in a tight loop never yields to the event loop, which reads as sustained lag and sheds within a second—`await asyncio.sleep(0)` between requests, as the repository's benchmarks do.
 
 ## Shedding response (503)
 
@@ -54,8 +54,8 @@ Shed requests receive HTTP 503 with `Retry-After` (configurable via `retry_after
 ## Tuning thresholds
 
 - Set `in_flight` to the maximum concurrency a single worker handles comfortably (e.g., `200`). A threshold of `0.5` starts shedding `"anonymous"` at 100 in-flight requests, reserving half of worker capacity for higher-priority traffic.
-- Healthy event-loop lag is a few milliseconds; `lag=0.25` (250ms) is a sensible starting ceiling. Avoid `lag` below 10ms (too noisy).
-- Lag reflects the latest sample unsmoothed, so a single long event-loop stall sheds all configured classes briefly (~100ms), whereas `in_flight` sheds progressively by tier.
+- Healthy event-loop lag is a few milliseconds; `max_lag=0.25` (250ms) is a sensible starting ceiling. Avoid `max_lag` below 10ms (too noisy).
+- Lag reflects the latest sample unsmoothed, so a single long event-loop stall sheds all configured classes briefly (~100ms), whereas `max_in_flight` sheds progressively by tier.
 
 ## Placement and limitations
 

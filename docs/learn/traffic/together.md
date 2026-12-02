@@ -22,11 +22,11 @@ Client
   → Auth middleware (if LoadShedding priority reads authenticated user)
   → LoadSheddingMiddleware
   → DeadlineMiddleware
-  → PaceMiddleware
+  → RateLimitMiddleware
   → CoalescingMiddleware
   → ResponseCacheMiddleware (if used)
   → Session / cookie-setting middleware (if used)
-  → ConcurrencyMiddleware
+  → ConcurrencyLimitMiddleware
   → App & route decorators
 ```
 
@@ -36,16 +36,16 @@ Full example: [`examples/traffic_together.py`](https://github.com/rushilsrivasta
 
 1. **`LoadSheddingMiddleware` outermost** (inside only CORS and any auth middleware needed by `priority`): shed traffic fails cheaply before consuming rate limits or concurrency slots, while `in_flight` accounts for every request held anywhere in the stack.
 2. **`DeadlineMiddleware` outside all waiting layers:** covers time spent waiting on rate-limit stores, coalescing leaders, and concurrency queues so queued requests still time out with `504` on schedule.
-3. **`PaceMiddleware` outside coalescing and response caching:** ensures every inbound request is counted against the caller's rate limit, even when served from cache or coalesced.
-4. **`CoalescingMiddleware` outside `ResponseCacheMiddleware` and `ConcurrencyMiddleware`:** coalesced callers never consume concurrency slots, and concurrent cache misses perform a single cache lookup, app execution, and cache write.
+3. **`RateLimitMiddleware` outside coalescing and response caching:** ensures every inbound request is counted against the caller's rate limit, even when served from cache or coalesced.
+4. **`CoalescingMiddleware` outside `ResponseCacheMiddleware` and `ConcurrencyLimitMiddleware`:** coalesced callers never consume concurrency slots, and concurrent cache misses perform a single cache lookup, app execution, and cache write.
 5. **Session / cookie middleware inside `CoalescingMiddleware`:** ensures `Set-Cookie` is visible to coalescing, so a response that sets a cookie is never shared. Callers identified by any header other than `Authorization` or `Cookie` must be listed in [`credentials=`](coalescing.md#request-matching-rules).
-6. **`ConcurrencyMiddleware` innermost:** protects downstream resources (DB pools, worker capacity) directly in front of the app.
+6. **`ConcurrencyLimitMiddleware` innermost:** protects downstream resources (DB pools, worker capacity) directly in front of the app.
 
 ## Always-answered routes
 
 With the stack above, a load balancer's health check is rejected with `503` when every concurrency slot is held, and with `429` once it polls faster than the rate limit allows a single address—removing the instance from rotation exactly when capacity is tight.
 
-Each rejecting layer has an exemption: `LoadShedder` never sheds a request whose `priority` is `None`, and `ConcurrencyMiddleware` and `PaceMiddleware` skip requests whose `key` returns `None` when `on_missing_key="skip"`:
+Each rejecting layer has an exemption: `LoadShedder` never sheds a request whose `priority` is `None`, and `ConcurrencyLimitMiddleware` and `RateLimitMiddleware` skip requests whose `key` returns `None` when `on_missing_key="skip"`:
 
 ```python
 --8<-- "examples/traffic_health_check.py:keys"

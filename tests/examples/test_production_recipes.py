@@ -29,7 +29,7 @@ def test_production_api_coalesces_and_caches_public_catalog() -> None:
     app = module.create_app(
         limiter=Limiter(clock=clock, algorithm=FixedWindow()),
         cache=Cache(clock=clock),
-        shedder=LoadShedder({"anonymous": 0.5}, in_flight=100),
+        shedder=LoadShedder({"anonymous": 0.5}, max_in_flight=100),
         app_deadline=Deadline(30),
         app_concurrency=ConcurrencyLimit(50),
         export_concurrency=ConcurrencyLimit(2),
@@ -57,7 +57,7 @@ def test_production_api_isolates_user_cache_invalidates_on_write_and_rate_limits
     app = module.create_app(
         limiter=Limiter(clock=clock, algorithm=FixedWindow()),
         cache=Cache(clock=clock),
-        shedder=LoadShedder({"anonymous": 0.5}, in_flight=100),
+        shedder=LoadShedder({"anonymous": 0.5}, max_in_flight=100),
         app_deadline=Deadline(30),
         app_concurrency=ConcurrencyLimit(50),
         export_concurrency=ConcurrencyLimit(2),
@@ -92,7 +92,7 @@ def test_production_api_enforces_export_concurrency_and_deadline() -> None:
     app = module.create_app(
         limiter=Limiter(clock=FrozenClock(), algorithm=FixedWindow()),
         cache=Cache(),
-        shedder=LoadShedder({"anonymous": 0.5}, in_flight=100),
+        shedder=LoadShedder({"anonymous": 0.5}, max_in_flight=100),
         app_deadline=Deadline(30),
         app_concurrency=ConcurrencyLimit(50),
         export_concurrency=ConcurrencyLimit(1, retry_after=5),
@@ -120,7 +120,7 @@ def test_production_api_sheds_anonymous_without_consuming_quota_and_keeps_health
     app = module.create_app(
         limiter=Limiter(clock=FrozenClock(), algorithm=FixedWindow()),
         cache=Cache(),
-        shedder=LoadShedder({"anonymous": 0.5}, in_flight=2),
+        shedder=LoadShedder({"anonymous": 0.5}, max_in_flight=2),
         app_deadline=Deadline(30),
         app_concurrency=ConcurrencyLimit(50),
         export_concurrency=ConcurrencyLimit(5),

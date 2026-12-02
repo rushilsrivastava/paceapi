@@ -5,58 +5,58 @@ import random
 
 import pytest
 
-from paceapi.traffic.concurrency import ConcurrencyLimit, Place
+from paceapi.traffic.concurrency import ConcurrencyLimit, Slot
 
 pytestmark = pytest.mark.anyio
 
 
-async def waiting(limit: ConcurrencyLimit, key: str | None = None) -> "asyncio.Task[Place | None]":
+async def waiting(limit: ConcurrencyLimit, key: str | None = None) -> "asyncio.Task[Slot | None]":
     """Start someone waiting for a place, and come back once they are in line."""
-    task = asyncio.create_task(limit.take(key))
+    task = asyncio.create_task(limit.acquire(key))
     await asyncio.sleep(0)
     return task
 
 
 async def test_there_are_as_many_places_as_the_limit_says_and_no_more() -> None:
     limit = ConcurrencyLimit(2)
-    first, second = await limit.take(), await limit.take()
+    first, second = await limit.acquire(), await limit.acquire()
     assert first is not None
     assert second is not None
-    assert await limit.take() is None
+    assert await limit.acquire() is None
     assert limit.in_flight == 2
     first.release()
     assert limit.in_flight == 1
-    assert await limit.take() is not None
-    assert await limit.take() is None
+    assert await limit.acquire() is not None
+    assert await limit.acquire() is None
 
 
 async def test_each_key_has_places_of_its_own() -> None:
     limit = ConcurrencyLimit(1)
-    ada, grace = await limit.take("ada"), await limit.take("grace")
+    ada, grace = await limit.acquire("ada"), await limit.acquire("grace")
     assert ada is not None
     assert grace is not None
-    assert await limit.take("ada") is None
-    assert await limit.take() is not None  # and so has a request that is nobody's
+    assert await limit.acquire("ada") is None
+    assert await limit.acquire() is not None  # and so has a request that is nobody's
     assert limit.in_flight == 3
     ada.release()
-    assert await limit.take("ada") is not None
-    assert await limit.take("grace") is None
+    assert await limit.acquire("ada") is not None
+    assert await limit.acquire("grace") is None
 
 
 async def test_a_place_let_go_twice_is_let_go_once() -> None:
     limit = ConcurrencyLimit(1)
-    place = await limit.take()
+    place = await limit.acquire()
     assert place is not None
     place.release()
     place.release()
     assert limit.in_flight == 0
-    assert await limit.take() is not None
-    assert await limit.take() is None  # the second release did not make a place of its own
+    assert await limit.acquire() is not None
+    assert await limit.acquire() is None  # the second release did not make a place of its own
 
 
 async def test_whoever_waits_is_given_the_next_place_in_the_order_they_came() -> None:
     limit = ConcurrencyLimit(1, wait=30)
-    held = await limit.take()
+    held = await limit.acquire()
     assert held is not None
     first, second = await waiting(limit), await waiting(limit)
     assert not first.done()
@@ -71,7 +71,7 @@ async def test_whoever_waits_is_given_the_next_place_in_the_order_they_came() ->
 
 async def test_someone_who_arrives_does_not_go_ahead_of_those_who_wait() -> None:
     limit = ConcurrencyLimit(1, wait=30)
-    held = await limit.take()
+    held = await limit.acquire()
     assert held is not None
     in_line = await waiting(limit)
     held.release()  # handed to whoever is in line, before they have run
@@ -83,18 +83,18 @@ async def test_someone_who_arrives_does_not_go_ahead_of_those_who_wait() -> None
 
 async def test_a_wait_is_only_so_long() -> None:
     limit = ConcurrencyLimit(1, wait=0.01)
-    held = await limit.take()
+    held = await limit.acquire()
     assert held is not None
-    assert await limit.take() is None  # waited, and there was none
+    assert await limit.acquire() is None  # waited, and there was none
     assert limit.in_flight == 1
     held.release()
     assert limit.in_flight == 0
-    assert await limit.take() is not None  # whoever gave up took no place with them
+    assert await limit.acquire() is not None  # whoever gave up took no place with them
 
 
 async def test_someone_who_stops_waiting_takes_no_place_with_them() -> None:
     limit = ConcurrencyLimit(1, wait=30)
-    held = await limit.take()
+    held = await limit.acquire()
     assert held is not None
     gone = await waiting(limit)
     gone.cancel()
@@ -102,14 +102,14 @@ async def test_someone_who_stops_waiting_takes_no_place_with_them() -> None:
         await gone
     held.release()
     assert limit.in_flight == 0
-    assert await limit.take() is not None
+    assert await limit.acquire() is not None
 
 
 async def test_a_place_handed_to_someone_as_they_stop_waiting_is_given_back() -> None:
     # The place is theirs from the moment it is let go, before they have run again. If
     # they are cancelled in between, nobody else knows it was ever handed over.
     limit = ConcurrencyLimit(1, wait=30)
-    held = await limit.take()
+    held = await limit.acquire()
     assert held is not None
     gone, next_in_line = await waiting(limit), await waiting(limit)
     held.release()
@@ -126,7 +126,7 @@ async def test_a_place_handed_to_someone_as_they_stop_waiting_is_given_back() ->
 async def test_a_place_handed_over_as_the_wait_runs_out_is_kept() -> None:
     # Timed out and handed a place in the same moment: the place is there, so it is used.
     limit = ConcurrencyLimit(1, wait=0.01)
-    held = await limit.take()
+    held = await limit.acquire()
     assert held is not None
     late = await waiting(limit)
     await asyncio.sleep(0.01)  # the wait is up, and its end is waiting to run
@@ -135,16 +135,16 @@ async def test_a_place_handed_over_as_the_wait_runs_out_is_kept() -> None:
     if place is not None:
         place.release()
     assert limit.in_flight == 0
-    assert await limit.take() is not None
+    assert await limit.acquire() is not None
 
 
 async def test_whoever_stops_waiting_leaves_the_line_at_once() -> None:
     # One place held for a long while, and callers who give up one after another. Left
     # in line until the place is let go, they would be remembered without end.
     hurried, patient = ConcurrencyLimit(1, wait=0.001), ConcurrencyLimit(1, wait=30)
-    held = [await hurried.take(), await patient.take()]
+    held = [await hurried.acquire(), await patient.acquire()]
     for _ in range(5):
-        assert await hurried.take() is None  # gave up when the wait ran out
+        assert await hurried.acquire() is None  # gave up when the wait ran out
         gone = await waiting(patient)
         gone.cancel()  # and gave up for a reason of their own
         with pytest.raises(asyncio.CancelledError):
@@ -159,9 +159,9 @@ async def test_whoever_stops_waiting_leaves_the_line_at_once() -> None:
 async def test_nothing_is_remembered_of_a_key_that_nobody_holds_or_waits_for() -> None:
     limit = ConcurrencyLimit(1, wait=0.001)
     for number in range(200):
-        place = await limit.take(f"caller-{number}")
+        place = await limit.acquire(f"caller-{number}")
         assert place is not None
-        assert await limit.take(f"caller-{number}") is None  # someone waited, and gave up
+        assert await limit.acquire(f"caller-{number}") is None  # someone waited, and gave up
         place.release()
     assert limit.in_flight == 0
     assert vars(limit)["_pools"] == {}
@@ -176,7 +176,7 @@ async def test_never_more_in_flight_than_the_limit_and_never_a_place_lost(seed: 
 
     async def request(key: str | None, work: float) -> None:
         nonlocal most
-        place = await limit.take(key)
+        place = await limit.acquire(key)
         if place is None:
             return
         try:
@@ -199,18 +199,18 @@ async def test_never_more_in_flight_than_the_limit_and_never_a_place_lost(seed: 
     assert limit.in_flight == 0
     assert vars(limit)["_pools"] == {}
     for key in (None, "ada", "grace"):
-        places = [await limit.take(key) for _ in range(4)]
+        places = [await limit.acquire(key) for _ in range(4)]
         assert [place is not None for place in places] == [True, True, True, False]
 
 
 async def test_switched_off_everyone_has_a_place_and_nothing_is_counted() -> None:
     limit = ConcurrencyLimit(1)
     on = [limit.enabled]
-    held = await limit.take()
+    held = await limit.acquire()
     assert held is not None
     with limit.disabled():
         on.append(limit.enabled)
-        free = [await limit.take() for _ in range(3)]
+        free = [await limit.acquire() for _ in range(3)]
         assert all(place is not None for place in free)
         assert limit.in_flight == 1  # the one taken while it was on
     on.append(limit.enabled)
@@ -219,12 +219,12 @@ async def test_switched_off_everyone_has_a_place_and_nothing_is_counted() -> Non
         assert place is not None
         place.release()  # which holds nothing, and frees nothing
     assert limit.in_flight == 1
-    assert await limit.take() is None
+    assert await limit.acquire() is None
     off = ConcurrencyLimit(1, enabled=False)
-    assert [await off.take() is not None for _ in range(2)] == [True, True]
+    assert [await off.acquire() is not None for _ in range(2)] == [True, True]
     off.enabled = True
-    assert await off.take() is not None
-    assert await off.take() is None
+    assert await off.acquire() is not None
+    assert await off.acquire() is None
 
 
 def test_a_limit_says_what_it_was_given() -> None:
@@ -260,7 +260,7 @@ def test_options_that_make_no_sense_are_refused(
 async def test_a_key_is_text() -> None:
     limit = ConcurrencyLimit(1)
     with pytest.raises(TypeError, match="A key must be text or None"):
-        await limit.take(42)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        await limit.acquire(42)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize("given", ["10", 1.5, True])

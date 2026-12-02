@@ -127,12 +127,11 @@ def test_the_built_wheel_is_type_checked_with_every_extra_installed() -> None:
 def test_the_starlette_integration_exports_exactly_what_it_declares() -> None:
     assert sorted(starlette.__all__) == [
         "CoalescingMiddleware",
-        "ConcurrencyMiddleware",
+        "ConcurrencyLimitMiddleware",
         "DeadlineMiddleware",
         "LoadSheddingMiddleware",
-        "PaceMiddleware",
+        "RateLimitMiddleware",
         "ResponseCacheMiddleware",
-        "limited",
     ]
     assert all(hasattr(starlette, name) for name in starlette.__all__)
 

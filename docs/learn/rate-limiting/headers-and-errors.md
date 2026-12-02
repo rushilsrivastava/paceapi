@@ -15,7 +15,7 @@ When multiple limits apply to a request, headers report the limit closest to exh
 
 A route-level FastAPI dependency attaches headers to responses that FastAPI constructs from return values, but FastAPI bypasses dependency response headers when an endpoint returns a `Response` instance directly or raises an error. The limit still runs; only the headers are omitted.
 
-Add [`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] (with or without a global `limit`) to attach rate limit headers to all responses except unhandled 500s:
+Add [`RateLimitMiddleware`][paceapi.integrations.starlette.RateLimitMiddleware] (with or without a global `limit`) to attach rate limit headers to all responses except unhandled 500s:
 
 ```python
 --8<-- "examples/every_response.py:middleware"
@@ -23,13 +23,13 @@ Add [`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] (with or w
 
 ## Disabling or customizing headers
 
-Pass `Limiter(headers=None)` to omit `X-RateLimit-*` headers (`429` responses still send `Retry-After`).
+Pass `Limiter(header_style=None)` to omit `X-RateLimit-*` headers (`429` responses still send `Retry-After`).
 
-To emit a custom header format, implement [`HeaderStyle`][paceapi.ratelimit.headers.HeaderStyle] (a `headers(decision)` method) and pass it to `Limiter(headers=...)`.
+To emit a custom header format, implement [`HeaderStyle`][paceapi.ratelimit.headers.HeaderStyle] (a `headers(decision)` method) and pass it to `Limiter(header_style=...)`.
 
 ## IETF `RateLimit` headers
 
-To send the IETF draft headers instead of `X-RateLimit-*`, pass `IETF_RATE_LIMIT` from `paceapi.ratelimit.headers`:
+To send the IETF draft headers instead of `X-RateLimit-*`, pass `IETFRateLimitHeaders()`:
 
 ```python
 --8<-- "examples/openapi_429.py:ietf"
@@ -50,7 +50,7 @@ The `w` parameter in `RateLimit` is `retry_after` on `429` responses, `reset_aft
 
 Exceeded limits raise [`RateLimitExceeded`][paceapi.ratelimit.exceeded.RateLimitExceeded], a subclass of `starlette.exceptions.HTTPException`.
 
-Register an exception handler on `RateLimitExceeded` (note: handlers registered for `fastapi.HTTPException` will not catch it because `paceapi` does not depend on FastAPI; middleware-level 429s from `PaceMiddleware` also bypass app exception handlers):
+Register an exception handler on `RateLimitExceeded` (note: handlers registered for `fastapi.HTTPException` will not catch it because `paceapi` does not depend on FastAPI; middleware-level 429s from `RateLimitMiddleware` also bypass app exception handlers):
 
 ```python
 --8<-- "examples/per_user.py:handler"

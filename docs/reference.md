@@ -8,6 +8,8 @@ Core symbols are re-exported directly from `paceapi`: `Limiter`, `Cache`, `Concu
 
 ::: paceapi.ratelimit.meter
 
+::: paceapi.policies
+
 ## Cache
 
 ::: paceapi.cache.cache
@@ -24,7 +26,7 @@ Core symbols are re-exported directly from `paceapi`: `Limiter`, `Cache`, `Concu
 
 ::: paceapi.traffic.concurrency
 
-::: paceapi.traffic.timeout
+::: paceapi.traffic.deadline
 
 ::: paceapi.traffic.shed
 

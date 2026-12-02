@@ -38,7 +38,7 @@ Observer contract:
 
 To count rejected requests, count `count` events (`cost > 0 and not forced`) where `not decision.allowed`. Notes:
 
-- Denied [`Meter.take`][paceapi.ratelimit.meter.Meter.take] calls (e.g., WebSocket messages) are included.
+- Denied [`Meter.hit`][paceapi.ratelimit.meter.Meter.hit] calls (e.g., WebSocket messages) are included.
 - Zero-cost limits that deny a caller in debt emit `look`, not `count`.
 - Disabled limiters and requests skipped via `on_missing_key="skip"` emit no events.
 

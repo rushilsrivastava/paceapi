@@ -19,7 +19,7 @@ def create_app(limiter: Limiter) -> FastAPI:
     async def chat(websocket: WebSocket, meter: Annotated[Meter, Depends(messages)]) -> None:
         await websocket.accept()
         async for text in websocket.iter_text():
-            decision = await meter.take()
+            decision = await meter.hit()
             if decision.allowed:
                 await websocket.send_text(text.upper())
             else:

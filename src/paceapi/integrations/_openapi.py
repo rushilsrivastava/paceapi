@@ -57,7 +57,7 @@ def too_many(limiters: Sequence[Limiter]) -> dict[str, object]:
 
 def _sample(limiter: Limiter) -> Mapping[str, object]:
     """The headers a limiter's style sends for a request that was turned away."""
-    style = limiter.headers
+    style = limiter.header_style
     if style is None:
         return {}
     try:

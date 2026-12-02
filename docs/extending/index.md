@@ -8,7 +8,7 @@
 | [`Algorithm`][paceapi.stores.limiting.Algorithm] | How a rate such as `5/minute` is enforced | [Custom algorithms](algorithm.md) |
 | Key function | Which caller a request is attributed to | [Keys](../learn/rate-limiting/keys.md#custom-key-functions) |
 | [`Serializer`][paceapi.cache.serializers.Serializer] | How cached values become bytes | [Custom serializers](serializer.md) |
-| Observer ([`Observer`][paceapi.observe.Observer], [`CacheObserver`][paceapi.observe.CacheObserver]) | What happens with each decision, cache event, and failure | [Observability](../learn/observability.md#custom-limiter-observers) |
+| Observer ([`LimiterObserver`][paceapi.observe.LimiterObserver], [`CacheObserver`][paceapi.observe.CacheObserver]) | What happens with each decision, cache event, and failure | [Observability](../learn/observability.md#custom-limiter-observers) |
 | [`HeaderStyle`][paceapi.ratelimit.headers.HeaderStyle] | Which rate limit headers a response carries | [Custom header styles](headers.md) |
 | [`Clock`][paceapi.clock.Clock] | The current time | [Testing](../learn/rate-limiting/testing.md#controlling-time-with-frozenclock) |
 

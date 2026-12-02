@@ -2,7 +2,7 @@
 
 import pytest
 
-from paceapi.traffic.timeout import Deadline
+from paceapi.traffic.deadline import Deadline
 
 
 def test_a_deadline_says_what_it_was_given() -> None:

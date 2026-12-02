@@ -7,7 +7,7 @@ A stored value is `p1 <expires_at> <state numbers…>`. The step script in
 import math
 from typing import Final
 
-from paceapi.stores.limiting import State
+from paceapi.stores.limiting import BucketState
 
 FORMAT: Final = "p1"
 """What every stored value starts with."""
@@ -33,7 +33,7 @@ has the same number.
 
 
 def change(
-    digest: str, state: State, moment: float, keep: float, grace: int
+    digest: str, state: BucketState, moment: float, keep: float, grace: int
 ) -> tuple[str, str, str]:
     """The three arguments the write script takes for one key."""
     if keep <= 0:
@@ -43,7 +43,7 @@ def change(
     return digest, value, str(min(max(1, math.ceil(keep * 1000)) + grace, LONGEST_LIFE))
 
 
-def decode(stored: object, moment: float) -> State | None:
+def decode(stored: object, moment: float) -> BucketState | None:
     """Read a stored value: when its state stops meaning anything, then the state.
 
     The expiry travels with the state because the caller's clock decides when

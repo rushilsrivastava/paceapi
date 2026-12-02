@@ -7,7 +7,8 @@ from typing import Final, final
 
 from paceapi.clock import Clock
 from paceapi.errors import StoreUnavailableError
-from paceapi.observe import StoreErrorEvent, StoreErrorOutcome, StoreErrorPolicy
+from paceapi.observe import StoreErrorEvent, StoreErrorOutcome
+from paceapi.policies import StoreErrorPolicy
 from paceapi.ratelimit._options import seconds
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit._watched import LeftAlone, Timed, Watched

@@ -43,6 +43,6 @@ def create_app(limiter: Limiter) -> FastAPI:
 
 
 # --8<-- [start:limiter]
-limiter = Limiter(headers=ResetAtAClockTime())
+limiter = Limiter(header_style=ResetAtAClockTime())
 # --8<-- [end:limiter]
 app = create_app(limiter)

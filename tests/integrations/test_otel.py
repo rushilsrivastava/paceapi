@@ -98,7 +98,7 @@ async def test_decisions_are_counted_by_scope_rate_and_outcome() -> None:
 async def test_a_look_and_a_charge_are_told_apart_from_a_request() -> None:
     limiter, reader = watched()
     meter = Meter(limiter, CALLER, "2/minute", scope="chat")
-    await meter.take(0)  # a look
+    await meter.hit(0)  # a look
     await meter.charge(5)  # work already done, counted though it does not fit
     await meter.charge(0)  # nothing to count, forced or not: a look as well
     decisions = points(reader)[DECISIONS]

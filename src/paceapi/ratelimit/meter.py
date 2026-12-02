@@ -68,7 +68,7 @@ class Meter:
         rates = tuple(str(rate) for rate in self._rates)
         return f"Meter(key={self._key!r}, rates={rates!r}, scope={self._scope!r})"
 
-    async def take(self, cost: int = 1) -> Decision:
+    async def hit(self, cost: int = 1) -> Decision:
         """Count a cost if it fits, and say whether it did.
 
         Use it before doing something, such as handling one more message.

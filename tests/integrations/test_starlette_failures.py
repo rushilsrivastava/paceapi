@@ -15,7 +15,7 @@ from starlette.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
 from paceapi import FixedWindow, Limiter, TokenBucket
-from paceapi.integrations.starlette import PaceMiddleware, limited
+from paceapi.integrations.starlette import RateLimitMiddleware
 from paceapi.testing import FrozenClock
 from tests.integrations.moments import ADDRESS, CrossesTheMinute, give_up, served
 
@@ -75,7 +75,7 @@ def decorated(
     endpoint: Endpoint = answer,
     cost: int = 1,
 ) -> Starlette:
-    counting = limited(limiter, rate, count="failures", failures=failures, cost=cost, scope=SCOPE)
+    counting = limiter.limited(rate, count="failures", failures=failures, cost=cost, scope=SCOPE)
     return Starlette(routes=[Route("/login", counting(endpoint), methods=["POST"])])
 
 
@@ -88,9 +88,9 @@ def behind_middleware(
     cost: int = 1,
 ) -> Starlette:
     counting = Middleware(
-        PaceMiddleware,
+        RateLimitMiddleware,
         limiter=limiter,
-        limit=rate,
+        rates=rate,
         count="failures",
         failures=failures,
         cost=cost,
@@ -277,7 +277,7 @@ def test_a_unit_counted_while_looking_is_not_counted_again(
 def test_an_error_passes_through_a_middleware_that_counts_nothing() -> None:
     app = Starlette(
         routes=[Route("/login", answer, methods=["POST"])],
-        middleware=[Middleware(PaceMiddleware, limiter=new_limiter())],
+        middleware=[Middleware(RateLimitMiddleware, limiter=new_limiter())],
     )
     with TestClient(app) as client, pytest.raises(RuntimeError, match="on fire"):
         attempt(client, "broken")
@@ -300,8 +300,8 @@ def test_a_limit_on_everything_and_one_on_failures_can_sit_on_one_endpoint(
     failures: set[int] | None,
 ) -> None:
     limiter = new_limiter()
-    everything = limited(limiter, "3/minute", scope="everything")
-    failed = limited(limiter, "2/minute", count="failures", failures=failures, scope=SCOPE)
+    everything = limiter.limited("3/minute", scope="everything")
+    failed = limiter.limited("2/minute", count="failures", failures=failures, scope=SCOPE)
     login = failed(everything(answer))
     with TestClient(Starlette(routes=[Route("/login", login, methods=["POST"])])) as client:
         codes = [attempt(client) for _ in range(6)]
@@ -314,10 +314,16 @@ def test_a_limit_on_everything_and_one_on_failures_can_sit_on_one_endpoint(
 def test_mistakes_in_the_option_are_refused_when_the_limit_is_made() -> None:
     limiter = new_limiter()
     with pytest.raises(ValueError, match="count must be 'all' or 'failures'"):
-        limited(limiter, "3/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.limited("3/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     with pytest.raises(ValueError, match="failures only means something"):
-        limited(limiter, "3/minute", failures={401})
+        limiter.limited("3/minute", failures={401})
     with pytest.raises(ValueError, match="400 to 599"):
-        PaceMiddleware(answer, limiter=limiter, limit="3/minute", count="failures", failures={302})  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        RateLimitMiddleware(
+            answer,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+            limiter=limiter,
+            rates="3/minute",
+            count="failures",
+            failures={302},
+        )
     with pytest.raises(TypeError, match="count='failures' needs a limit"):
-        PaceMiddleware(answer, limiter=limiter, count="failures")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        RateLimitMiddleware(answer, limiter=limiter, count="failures")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

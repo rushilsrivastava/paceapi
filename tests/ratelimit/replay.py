@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from hypothesis import strategies as st
 
 from paceapi.rates import Rate
-from paceapi.stores.limiting import Algorithm, Decision, State
+from paceapi.stores.limiting import Algorithm, BucketState, Decision
 
 PERIODS = (1.0, 2.0, 10.0, 60.0)
 
@@ -24,7 +24,7 @@ def replay(
     state is also dropped once its ``reset_after`` has passed, as a store's
     time-to-live would drop it.
     """
-    state: State | None = None
+    state: BucketState | None = None
     expires_at = 0.0
     decisions: list[Decision] = []
     for now, cost in events:

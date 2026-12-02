@@ -12,7 +12,7 @@ NO_CLASSES: dict[str, float] = {}
 
 
 async def test_the_class_that_matters_least_is_turned_away_first() -> None:
-    shedder = LoadShedder(CLASSES, in_flight=10)
+    shedder = LoadShedder(CLASSES, max_in_flight=10)
     admitted = [shedder.admit("paid") for _ in range(4)]
     assert all(admitted)
     assert shedder.load == pytest.approx(0.4)
@@ -27,7 +27,7 @@ async def test_the_class_that_matters_least_is_turned_away_first() -> None:
 
 
 async def test_a_request_that_is_over_makes_room() -> None:
-    shedder = LoadShedder(CLASSES, in_flight=2)
+    shedder = LoadShedder(CLASSES, max_in_flight=2)
     first = shedder.admit("anonymous")
     assert first is not None
     assert shedder.in_flight == 1
@@ -41,7 +41,7 @@ async def test_a_request_that_is_over_makes_room() -> None:
 
 def test_a_loop_that_runs_late_is_load_as_well() -> None:
     async def scenario(loop: Stepped) -> None:
-        shedder = LoadShedder(CLASSES, lag=0.2)
+        shedder = LoadShedder(CLASSES, max_lag=0.2)
         assert shedder.admit("anonymous") is not None  # nothing has been measured yet
         loop.now += 0.1
         await turns()
@@ -64,7 +64,7 @@ def test_a_loop_that_runs_late_is_load_as_well() -> None:
 
 def test_load_is_the_greater_of_the_two_measures() -> None:
     async def scenario(loop: Stepped) -> None:
-        shedder = LoadShedder(CLASSES, in_flight=10, lag=1.0)
+        shedder = LoadShedder(CLASSES, max_in_flight=10, max_lag=1.0)
         for _ in range(3):
             assert shedder.admit("paid") is not None
         assert shedder.load == pytest.approx(0.3)  # three of ten, and a loop that keeps up
@@ -78,13 +78,13 @@ def test_load_is_the_greater_of_the_two_measures() -> None:
 
 
 async def test_lag_is_not_measured_unless_it_is_asked_to_be() -> None:
-    shedder = LoadShedder(CLASSES, in_flight=10)
+    shedder = LoadShedder(CLASSES, max_in_flight=10)
     shedder.admit("anonymous")
     assert vars(shedder)["_lag"] is None  # no timer is ever set
 
 
 async def test_switched_off_nobody_is_turned_away_and_nothing_is_counted() -> None:
-    shedder = LoadShedder(CLASSES, in_flight=1)
+    shedder = LoadShedder(CLASSES, max_in_flight=1)
     on = [shedder.enabled]
     held = shedder.admit("paid")
     assert held is not None
@@ -98,7 +98,7 @@ async def test_switched_off_nobody_is_turned_away_and_nothing_is_counted() -> No
     assert on == [True, False, True]
     free.release()  # which held nothing
     assert shedder.in_flight == 1
-    off = LoadShedder(CLASSES, in_flight=1, enabled=False)
+    off = LoadShedder(CLASSES, max_in_flight=1, enabled=False)
     assert off.admit("anonymous") is not None
     assert off.admit("anonymous") is not None
     off.enabled = True
@@ -109,33 +109,45 @@ async def test_switched_off_nobody_is_turned_away_and_nothing_is_counted() -> No
 
 
 def test_a_shedder_says_what_it_was_given() -> None:
-    shedder = LoadShedder(CLASSES, in_flight=200, lag=0.25, retry_after=5)
+    shedder = LoadShedder(CLASSES, max_in_flight=200, max_lag=0.25, retry_after=5)
     assert shedder.retry_after == 5.0
-    assert repr(shedder) == "LoadShedder({'anonymous': 0.5, 'free': 0.8}, in_flight=200, lag=0.25)"
     assert (
-        repr(LoadShedder({"anonymous": 1}, lag=0.5)) == "LoadShedder({'anonymous': 1.0}, lag=0.5)"
+        repr(shedder)
+        == "LoadShedder({'anonymous': 0.5, 'free': 0.8}, max_in_flight=200, max_lag=0.25)"
+    )
+    assert (
+        repr(LoadShedder({"anonymous": 1}, max_lag=0.5))
+        == "LoadShedder({'anonymous': 1.0}, max_lag=0.5)"
     )
 
 
 @pytest.mark.parametrize(
     ("args", "options", "message"),
     [
-        ((CLASSES,), {}, "Give in_flight, lag or both"),
-        ((NO_CLASSES,), {"in_flight": 10}, "classes must name at least one class"),
-        ((["anonymous"],), {"in_flight": 10}, "classes must be a mapping of a class's name"),
-        (({"anonymous": 0},), {"in_flight": 10}, "more than 0 and no more than 1"),
-        (({"anonymous": 1.5},), {"in_flight": 10}, "more than 0 and no more than 1"),
-        (({"anonymous": "half"},), {"in_flight": 10}, "more than 0 and no more than 1"),
-        (({"anonymous": True},), {"in_flight": 10}, "more than 0 and no more than 1"),
-        (({1: 0.5},), {"in_flight": 10}, "classes must be a mapping of a class's name"),
-        ((CLASSES,), {"in_flight": 0}, "in_flight must be a whole number, at least 1"),
-        ((CLASSES,), {"in_flight": 1.5}, "in_flight must be a whole number, at least 1"),
-        ((CLASSES,), {"in_flight": True}, "in_flight must be a whole number, at least 1"),
-        ((CLASSES,), {"lag": 0}, "lag must be a number of seconds, more than zero and finite"),
-        ((CLASSES,), {"lag": float("inf")}, "lag must be a number of seconds, more than zero"),
-        ((CLASSES,), {"lag": "1"}, "lag must be a number of seconds, more than zero"),
-        ((CLASSES,), {"lag": 1, "retry_after": 0}, "retry_after must be a number of seconds"),
-        ((CLASSES,), {"lag": 1, "enabled": "yes"}, "enabled must be True or False"),
+        ((CLASSES,), {}, "Give max_in_flight, max_lag or both"),
+        ((NO_CLASSES,), {"max_in_flight": 10}, "priorities must name at least one class"),
+        ((["anonymous"],), {"max_in_flight": 10}, "priorities must be a mapping of a class's name"),
+        (({"anonymous": 0},), {"max_in_flight": 10}, "more than 0 and no more than 1"),
+        (({"anonymous": 1.5},), {"max_in_flight": 10}, "more than 0 and no more than 1"),
+        (({"anonymous": "half"},), {"max_in_flight": 10}, "more than 0 and no more than 1"),
+        (({"anonymous": True},), {"max_in_flight": 10}, "more than 0 and no more than 1"),
+        (({1: 0.5},), {"max_in_flight": 10}, "priorities must be a mapping of a class's name"),
+        ((CLASSES,), {"max_in_flight": 0}, "max_in_flight must be a whole number, at least 1"),
+        ((CLASSES,), {"max_in_flight": 1.5}, "max_in_flight must be a whole number, at least 1"),
+        ((CLASSES,), {"max_in_flight": True}, "max_in_flight must be a whole number, at least 1"),
+        (
+            (CLASSES,),
+            {"max_lag": 0},
+            "max_lag must be a number of seconds, more than zero and finite",
+        ),
+        (
+            (CLASSES,),
+            {"max_lag": float("inf")},
+            "max_lag must be a number of seconds, more than zero",
+        ),
+        ((CLASSES,), {"max_lag": "1"}, "max_lag must be a number of seconds, more than zero"),
+        ((CLASSES,), {"max_lag": 1, "retry_after": 0}, "retry_after must be a number of seconds"),
+        ((CLASSES,), {"max_lag": 1, "enabled": "yes"}, "enabled must be True or False"),
     ],
 )
 def test_options_that_make_no_sense_are_refused(
@@ -146,6 +158,6 @@ def test_options_that_make_no_sense_are_refused(
 
 
 async def test_a_class_is_text() -> None:
-    shedder = LoadShedder(CLASSES, in_flight=1)
+    shedder = LoadShedder(CLASSES, max_in_flight=1)
     with pytest.raises(TypeError, match="A class must be text or None"):
         shedder.admit(7)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

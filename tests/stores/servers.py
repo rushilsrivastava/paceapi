@@ -15,7 +15,7 @@ from redis.asyncio import Redis, RedisCluster
 
 from paceapi.rates import Rate
 from paceapi.stores.caching import CacheStore, Entry, LockingStore
-from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore, State
+from paceapi.stores.limiting import Algorithm, Bucket, BucketState, Decision, LimiterStore
 
 SERVERS = {
     "redis7": "redis://127.0.0.1:6390",
@@ -94,8 +94,8 @@ class Plain:
         return self._inner.name
 
     def step(
-        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
-    ) -> tuple[State, Decision]:
+        self, state: BucketState | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[BucketState, Decision]:
         return self._inner.step(state, rate, now, cost, force=force)
 
 

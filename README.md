@@ -165,12 +165,12 @@ from starlette.requests import HTTPConnection
 from paceapi import ConcurrencyLimit, Deadline, LoadShedder
 from paceapi.integrations.starlette import (
     CoalescingMiddleware,
-    ConcurrencyMiddleware,
+    ConcurrencyLimitMiddleware,
     DeadlineMiddleware,
     LoadSheddingMiddleware,
 )
 
-shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, in_flight=200, lag=0.25)
+shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, max_in_flight=200, max_lag=0.25)
 deadline = Deadline(30)
 concurrency = ConcurrencyLimit(50, wait=0.5)
 
@@ -187,7 +187,7 @@ def priority(conn: HTTPConnection) -> str | None:
 
 app = FastAPI()
 # Added inner-to-outer: requests pass through shedding -> deadline -> coalescing -> concurrency
-app.add_middleware(ConcurrencyMiddleware, limit=concurrency)
+app.add_middleware(ConcurrencyLimitMiddleware, limit=concurrency)
 app.add_middleware(CoalescingMiddleware)
 app.add_middleware(DeadlineMiddleware, deadline=deadline)
 app.add_middleware(LoadSheddingMiddleware, shedder=shedder, priority=priority)

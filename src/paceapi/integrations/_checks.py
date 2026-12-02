@@ -11,7 +11,7 @@ from paceapi._signatures import unread
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.rates import Rate
 
-_MISSING_KEY_POLICIES: Final[frozenset[object]] = frozenset({"error", "skip"})
+_MISSING_KEY_POLICIES: Final[frozenset[object]] = frozenset({"raise", "skip"})
 _FIRST_ERROR: Final = 400
 _TOO_MANY_REQUESTS: Final = 429
 
@@ -57,7 +57,8 @@ def check_limit(
             "rates. Have it return every rate that applies."
         )
         raise TypeError(msg)
-    if key is not None and not callable(key):
+    check_key(key)
+    if not callable(key):
         msg = f"key must be a callable that names the caller, such as client_ip; got {key!r}."
         raise TypeError(msg)
     check_cost(cost)
@@ -72,10 +73,24 @@ def check_limit(
             _check_parameters(what, dependency)
 
 
+def check_key(key: object) -> None:
+    """Refuse `None` as a rate limit's key: a rate limit counts against someone.
+
+    Raises:
+        TypeError: If the key is `None`.
+    """
+    if key is None:
+        msg = (
+            "key cannot be None: a rate limit counts each request against a caller. Leave key "
+            "out to count by the caller's address, or pass a key of your own."
+        )
+        raise TypeError(msg)
+
+
 def check_missing_key_policy(on_missing_key: object) -> None:
     """Refuse a policy for a missing key that is not one of the two there are."""
     if on_missing_key not in _MISSING_KEY_POLICIES:
-        msg = f"on_missing_key must be 'error' or 'skip', not {on_missing_key!r}."
+        msg = f"on_missing_key must be 'raise' or 'skip', not {on_missing_key!r}."
         raise ValueError(msg)
 
 

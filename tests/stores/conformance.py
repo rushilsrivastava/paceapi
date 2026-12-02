@@ -11,7 +11,7 @@ import pytest
 
 from paceapi.ratelimit.algorithms import FixedWindow, TokenBucket
 from paceapi.rates import Rate
-from paceapi.stores.limiting import Bucket, Decision, LimiterStore, State
+from paceapi.stores.limiting import Bucket, BucketState, Decision, LimiterStore
 
 FW = FixedWindow()
 
@@ -31,8 +31,8 @@ class Probe:
         return "probe"
 
     def step(
-        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
-    ) -> tuple[State, Decision]:
+        self, state: BucketState | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[BucketState, Decision]:
         decision = Decision(
             allowed=True,
             rate=rate,
@@ -52,8 +52,8 @@ class Once:
         return "once"
 
     def step(
-        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
-    ) -> tuple[State, Decision]:
+        self, state: BucketState | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[BucketState, Decision]:
         fresh = state is None
         decision = Decision(
             allowed=fresh,

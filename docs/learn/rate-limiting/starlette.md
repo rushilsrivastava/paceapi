@@ -1,6 +1,6 @@
 # Starlette (without FastAPI)
 
-`paceapi` depends only on Starlette. For plain Starlette apps—or for app-wide limits in FastAPI—import [`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] and [`limited`][paceapi.integrations.starlette.limited] from `paceapi.integrations.starlette`:
+`paceapi` depends only on Starlette. For plain Starlette apps—or for app-wide limits in FastAPI—import [`RateLimitMiddleware`][paceapi.integrations.starlette.RateLimitMiddleware] from `paceapi.integrations.starlette` and decorate endpoints with [`limiter.limited`][paceapi.ratelimit.limiter.Limiter.limited]:
 
 ```python
 --8<-- "examples/starlette_app.py:imports"
@@ -10,23 +10,23 @@ For individual FastAPI routes, prefer `Depends(limiter.limit(...))`.
 
 ## App-wide middleware
 
-[`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] enforces a shared HTTP limit before routing:
+[`RateLimitMiddleware`][paceapi.integrations.starlette.RateLimitMiddleware] enforces a shared HTTP limit before routing:
 
 ```python
 --8<-- "examples/starlette_app.py:app"
 ```
 
-Pass a list for multiple rates (`limit=["10/second", "1000/day"]`). If you mount multiple `PaceMiddleware` instances with the same rate and key, give each a distinct `scope` to avoid double-counting.
+Pass a list for multiple rates (`rates=["10/second", "1000/day"]`). If you mount multiple `RateLimitMiddleware` instances with the same rate and key, give each a distinct `scope` to avoid double-counting.
 
 Middleware behavior to account for:
 
 - **Runs outside app exception handlers:** Middleware `429` responses and `MissingKeyError` do not pass through Starlette exception handlers. Keys used in middleware should return `None` rather than raising HTTP errors.
-- **Ordering:** In `Starlette(middleware=[...])`, the first item is outermost; with `app.add_middleware(...)`, the last call is outermost. Place `CORSMiddleware` outside `PaceMiddleware` so browsers can read `429` responses.
+- **Ordering:** In `Starlette(middleware=[...])`, the first item is outermost; with `app.add_middleware(...)`, the last call is outermost. Place `CORSMiddleware` outside `RateLimitMiddleware` so browsers can read `429` responses.
 - **Lazy initialization:** Starlette builds its middleware stack on first startup/request, so invalid rate strings fail at lifespan startup (`uvicorn --lifespan on` or `with TestClient(app):`) rather than import time.
 
 ## Endpoint decorator
 
-[`limited`][paceapi.integrations.starlette.limited] wraps an individual Starlette endpoint function (sync or async) or `HTTPEndpoint` method:
+[`limiter.limited`][paceapi.ratelimit.limiter.Limiter.limited] wraps an individual Starlette endpoint function (sync or async) or `HTTPEndpoint` method:
 
 ```python
 --8<-- "examples/starlette_app.py:endpoint"
@@ -36,7 +36,7 @@ Each endpoint gets a bucket named after the function. Pass `scope=` to share a b
 
 ## Counting only failures
 
-Both `PaceMiddleware` and `@limited` support `count="failures"` and `failures={...}`:
+Both `RateLimitMiddleware` and `@limited` support `count="failures"` and `failures={...}`:
 
 ```python
 --8<-- "examples/starlette_app.py:failures"
@@ -52,10 +52,10 @@ Outside FastAPI, key functions receive only the `HTTPConnection` / `Request`:
 --8<-- "examples/starlette_app.py:key"
 ```
 
-[`authenticated_user`][paceapi.keys.authenticated_user] reads the user set by Starlette's `AuthenticationMiddleware` (using `identity`, falling back to `display_name`). Place `AuthenticationMiddleware` outside `PaceMiddleware`. Keys that rely on FastAPI `Depends(...)` parameters are rejected when constructing `PaceMiddleware` or `@limited`.
+[`authenticated_user`][paceapi.keys.authenticated_user] reads the user set by Starlette's `AuthenticationMiddleware` (using `identity`, falling back to `display_name`). Place `AuthenticationMiddleware` outside `RateLimitMiddleware`. Keys that rely on FastAPI `Depends(...)` parameters are rejected when constructing `RateLimitMiddleware` or `@limited`.
 
-## Using `PaceMiddleware` with FastAPI
+## Using `RateLimitMiddleware` with FastAPI
 
-In FastAPI apps, `PaceMiddleware` provides both pre-routing app-wide limits and consistent rate limit headers on custom `Response` and error objects (see [Headers and errors](headers-and-errors.md#headers-on-custom-response-and-error-responses)).
+In FastAPI apps, `RateLimitMiddleware` provides both pre-routing app-wide limits and consistent rate limit headers on custom `Response` and error objects (see [Headers and errors](headers-and-errors.md#headers-on-custom-response-and-error-responses)).
 
 Full example: [`examples/starlette_app.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/starlette_app.py).

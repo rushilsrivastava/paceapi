@@ -7,8 +7,8 @@ from starlette.exceptions import HTTPException
 
 from paceapi.errors import PaceError
 from paceapi.traffic.concurrency import ConcurrencyLimit
+from paceapi.traffic.deadline import Deadline
 from paceapi.traffic.shed import LoadShedder
-from paceapi.traffic.timeout import Deadline
 
 
 class ConcurrencyLimitExceeded(HTTPException, PaceError):  # noqa: N818 - as RateLimitExceeded is

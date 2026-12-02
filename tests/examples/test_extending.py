@@ -223,7 +223,7 @@ async def test_what_another_serializer_kept_is_a_miss_and_not_an_error() -> None
 def test_the_example_header_style_says_when_by_the_clock() -> None:
     now = 1_700_000_040.0  # the first second of a minute
     style = own_headers.ResetAtAClockTime(clock=lambda: now)
-    limiter = Limiter(clock=FrozenClock(start=now), algorithm=FixedWindow(), headers=style)
+    limiter = Limiter(clock=FrozenClock(start=now), algorithm=FixedWindow(), header_style=style)
     with TestClient(own_headers.create_app(limiter)) as client:
         answer = client.get("/")
     assert answer.headers["x-ratelimit-limit"] == "5"

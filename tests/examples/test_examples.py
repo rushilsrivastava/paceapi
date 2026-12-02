@@ -39,7 +39,7 @@ from paceapi import (
 from paceapi.integrations.otel import OTelObserver
 from paceapi.integrations.starlette import CoalescingMiddleware
 from paceapi.observe import DecisionEvent, StoreErrorEvent
-from paceapi.ratelimit.headers import IETF_RATE_LIMIT
+from paceapi.ratelimit.headers import IETFRateLimitHeaders
 from paceapi.testing import FrozenClock
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -388,7 +388,7 @@ def test_coalescing_answers_everyone_who_asks_together_with_one_call() -> None:
 def test_load_shedding_turns_away_the_anonymous_first_and_never_who_pays() -> None:
     module = load("load_shedding")
     kitchen = module.Kitchen()
-    app = module.create_app(LoadShedder({"anonymous": 0.5, "free": 1.0}, in_flight=4), kitchen)
+    app = module.create_app(LoadShedder({"anonymous": 0.5, "free": 1.0}, max_in_flight=4), kitchen)
     paid, free = {"X-API-Key": "key-paid"}, {"X-API-Key": "key-free"}
 
     async def at_work(count: int) -> None:
@@ -603,7 +603,7 @@ def test_every_response_carries_the_headers_even_one_the_endpoint_built_itself()
 def test_openapi_429_documents_the_limited_routes_and_sends_the_drafts_headers() -> None:
     module = load("openapi_429")
     app = module.create_app(
-        Limiter(clock=FrozenClock(), algorithm=FixedWindow(), headers=IETF_RATE_LIMIT)
+        Limiter(clock=FrozenClock(), algorithm=FixedWindow(), header_style=IETFRateLimitHeaders())
     )
     paths = app.openapi()["paths"]
     documented = paths["/reports/{year}"]["get"]["responses"]["429"]

@@ -5,12 +5,12 @@ import time
 from collections.abc import Coroutine, Sequence
 from typing import Final, final
 
+from paceapi._flight import Flight
 from paceapi.cache._locks import About, Locks
 from paceapi.cache._names import Place, cache_token
 from paceapi.cache._switch import Switch
 from paceapi.cache._told import Told
 from paceapi.clock import Clock
-from paceapi.flight import Flight
 from paceapi.observe import CacheObserver, CacheOperation, CacheOutcome
 from paceapi.stores.caching import CacheStore
 

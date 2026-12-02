@@ -12,15 +12,17 @@ from starlette.routing import Route
 
 from paceapi import FixedWindow, Limiter
 from paceapi.integrations.fastapi import too_many_requests
-from paceapi.integrations.starlette import PaceMiddleware, limited
-from paceapi.ratelimit.headers import IETF_RATE_LIMIT
+from paceapi.integrations.starlette import RateLimitMiddleware
+from paceapi.ratelimit.headers import IETFRateLimitHeaders
 from paceapi.testing import FrozenClock
 
 POLICY = '"2/60s";q=2;w=60'
 
 
 def new_limiter() -> Limiter:
-    return Limiter(clock=FrozenClock(), algorithm=FixedWindow(), headers=IETF_RATE_LIMIT)
+    return Limiter(
+        clock=FrozenClock(), algorithm=FixedWindow(), header_style=IETFRateLimitHeaders()
+    )
 
 
 def draft_headers(client: TestClient, path: str = "/") -> list[tuple[int, str, str, str | None]]:
@@ -65,13 +67,13 @@ def test_a_fastapi_limit_sends_them() -> None:
 
 
 def test_the_middleware_sends_them() -> None:
-    counting = Middleware(PaceMiddleware, limiter=new_limiter(), limit="2/minute")
+    counting = Middleware(RateLimitMiddleware, limiter=new_limiter(), rates="2/minute")
     with TestClient(Starlette(routes=[Route("/", hello)], middleware=[counting])) as client:
         assert draft_headers(client) == EXPECTED
 
 
 def test_the_decorator_sends_them() -> None:
-    index = limited(new_limiter(), "2/minute")(hello)
+    index = new_limiter().limited("2/minute")(hello)
     with TestClient(Starlette(routes=[Route("/", index)])) as client:
         assert draft_headers(client) == EXPECTED
 

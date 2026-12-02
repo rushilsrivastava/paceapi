@@ -6,10 +6,10 @@ from starlette.requests import HTTPConnection
 from paceapi import ConcurrencyLimit, Deadline, Limiter, LoadShedder, client_ip
 from paceapi.integrations.starlette import (
     CoalescingMiddleware,
-    ConcurrencyMiddleware,
+    ConcurrencyLimitMiddleware,
     DeadlineMiddleware,
     LoadSheddingMiddleware,
-    PaceMiddleware,
+    RateLimitMiddleware,
 )
 
 PLANS = {"key-paid": "paid", "key-free": "free"}  # a stand-in for your API keys
@@ -45,10 +45,10 @@ def create_app(
 
     # --8<-- [start:order]
     # A `None` key plus `on_missing_key="skip"` exempts the health check from each limit.
-    app.add_middleware(ConcurrencyMiddleware, limit=busy, key=everyone, on_missing_key="skip")
+    app.add_middleware(ConcurrencyLimitMiddleware, limit=busy, key=everyone, on_missing_key="skip")
     app.add_middleware(CoalescingMiddleware)
     app.add_middleware(
-        PaceMiddleware, limiter=limiter, limit=rate, key=caller, on_missing_key="skip"
+        RateLimitMiddleware, limiter=limiter, rates=rate, key=caller, on_missing_key="skip"
     )
     app.add_middleware(DeadlineMiddleware, deadline=deadline)
     app.add_middleware(LoadSheddingMiddleware, shedder=shedder, priority=plan)
@@ -65,7 +65,7 @@ def create_app(
     return app
 
 
-shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, in_flight=200, lag=0.25)
+shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, max_in_flight=200, max_lag=0.25)
 limiter = Limiter()
 app = create_app(
     shedder=shedder,

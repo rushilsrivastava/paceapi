@@ -31,7 +31,7 @@ def test_a_shedder_sheds_after_a_long_hold_as_it_does_after_a_short_one() -> Non
         told: list[bool] = []
 
         async def scenario(loop: Stepped) -> None:
-            shedder = LoadShedder(CLASSES, lag=0.25)
+            shedder = LoadShedder(CLASSES, max_lag=0.25)
             assert shedder.admit("anonymous") is not None
             loop.now += 0.1
             await turns()
@@ -77,7 +77,7 @@ def test_one_timer_runs_however_many_loops_have_asked() -> None:
 def test_requests_of_a_class_that_is_never_shed_keep_the_lag_measured() -> None:
     # Finding 7. "It is measured only while requests come", and paying requests are requests.
     async def scenario(loop: Stepped) -> None:
-        shedder = LoadShedder(CLASSES, lag=0.25)
+        shedder = LoadShedder(CLASSES, max_lag=0.25)
         assert shedder.admit("anonymous") is not None
         for _ in range(30):  # three seconds of paying traffic, on a loop that keeps up
             loop.now += 0.1
@@ -165,7 +165,7 @@ def test_a_loop_that_is_stopped_between_requests_reads_the_gaps_as_lag() -> None
     # Not wanted, and not to be told from a loop that was held up: from inside, both are
     # a timer that ran late. The docs say that lag needs a loop that runs without pause,
     # and this pins what happens without one, so that it changes only on purpose.
-    shedder = LoadShedder(CLASSES, lag=0.25)
+    shedder = LoadShedder(CLASSES, max_lag=0.25)
     loop = Stepped()
     answered: list[bool] = []
 

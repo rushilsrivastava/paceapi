@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Final, final
 
 from paceapi.rates import Rate
-from paceapi.stores.limiting import Decision, State
+from paceapi.stores.limiting import BucketState, Decision
 
 _TOLERANCE: Final = 1e-9
 """Amounts closer together than this count as equal.
@@ -44,8 +44,8 @@ class FixedWindow:
         return "fixed-window"
 
     def step(
-        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
-    ) -> tuple[State, Decision]:
+        self, state: BucketState | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[BucketState, Decision]:
         """Apply a cost. See [`Algorithm.step`][paceapi.stores.limiting.Algorithm.step]."""
         window, used = float(math.floor(now / rate.period)), 0.0
         if state is not None and window <= state[0] <= window + 1:
@@ -84,8 +84,8 @@ class TokenBucket:
         return "token-bucket"
 
     def step(
-        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
-    ) -> tuple[State, Decision]:
+        self, state: BucketState | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[BucketState, Decision]:
         """Apply a cost. See [`Algorithm.step`][paceapi.stores.limiting.Algorithm.step]."""
         refill = rate.limit / rate.period
         tokens, updated = float(rate.limit), now
@@ -134,8 +134,8 @@ class SlidingWindow:
         return "sliding-window"
 
     def step(
-        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
-    ) -> tuple[State, Decision]:
+        self, state: BucketState | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[BucketState, Decision]:
         """Apply a cost. See [`Algorithm.step`][paceapi.stores.limiting.Algorithm.step]."""
         window, current, previous = _roll(state, float(math.floor(now / rate.period)))
         # How far through the window the clock is. It is negative after a
@@ -171,7 +171,7 @@ class SlidingWindow:
         return (window, current, previous), decision
 
 
-def _roll(state: State | None, natural: float) -> tuple[float, float, float]:
+def _roll(state: BucketState | None, natural: float) -> tuple[float, float, float]:
     """Bring a sliding-window state forward to the window the clock is in."""
     if state is None or state[0] > natural + 1:
         return natural, 0.0, 0.0

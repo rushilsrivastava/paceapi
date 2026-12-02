@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, FastAPI
 
 from paceapi import Limiter
 from paceapi.integrations.fastapi import too_many_requests
-from paceapi.ratelimit.headers import IETF_RATE_LIMIT
+from paceapi.ratelimit.headers import IETFRateLimitHeaders
 
 
 def create_app(limiter: Limiter) -> FastAPI:
@@ -32,6 +32,6 @@ def create_app(limiter: Limiter) -> FastAPI:
 
 
 # --8<-- [start:ietf]
-limiter = Limiter(headers=IETF_RATE_LIMIT)
+limiter = Limiter(header_style=IETFRateLimitHeaders())
 # --8<-- [end:ietf]
 app = create_app(limiter)

@@ -23,7 +23,7 @@ from starlette.websockets import WebSocket
 from paceapi import Limiter
 from paceapi._deadlines import under
 from paceapi.integrations.starlette import DeadlineMiddleware
-from paceapi.traffic.timeout import Deadline
+from paceapi.traffic.deadline import Deadline
 from tests.integrations.test_held_places import asking
 from tests.ratelimit.failing import HungStore, Seen
 from tests.ratelimit.test_deadlines import stopped_at_the_store

@@ -9,15 +9,16 @@ from fastapi.testclient import TestClient
 
 from paceapi import Decision, FixedWindow, Limiter
 from paceapi.integrations.fastapi import too_many_requests
-from paceapi.integrations.starlette import PaceMiddleware
-from paceapi.ratelimit.headers import IETF_RATE_LIMIT, X_RATE_LIMIT, HeaderStyle
+from paceapi.integrations.starlette import RateLimitMiddleware
+from paceapi.ratelimit.headers import HeaderStyle, IETFRateLimitHeaders, XRateLimitHeaders
 from paceapi.testing import FrozenClock
 
 X_HEADERS = {"X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"}
+X_RATE_LIMIT = XRateLimitHeaders()
 
 
 def new_limiter(headers: HeaderStyle | None = X_RATE_LIMIT) -> Limiter:
-    return Limiter(clock=FrozenClock(), algorithm=FixedWindow(), headers=headers)
+    return Limiter(clock=FrozenClock(), algorithm=FixedWindow(), header_style=headers)
 
 
 def responses(app: FastAPI, path: str, method: str = "get") -> dict[str, dict[str, object]]:
@@ -111,7 +112,7 @@ def test_a_router_documents_it_for_all_of_its_routes() -> None:
 def test_the_app_documents_it_for_every_route_as_a_limit_in_the_middleware_needs() -> None:
     limiter = new_limiter()
     app = FastAPI(responses=too_many_requests(limiter))
-    app.add_middleware(PaceMiddleware, limiter=limiter, limit="100/minute")
+    app.add_middleware(RateLimitMiddleware, limiter=limiter, rates="100/minute")
 
     @app.get("/a")
     async def a() -> dict[str, str]:
@@ -157,13 +158,13 @@ def test_every_header_paceapi_sends_itself_is_described_in_its_own_words() -> No
         headers = cast("dict[str, dict[str, object]]", documented[429]["headers"])
         return {name: header["description"] for name, header in headers.items()}
 
-    assert described(X_RATE_LIMIT) == {
+    assert described(XRateLimitHeaders()) == {
         "Retry-After": "Whole seconds to wait before trying again.",
         "X-RateLimit-Limit": "How many requests the rate allows in one period.",
         "X-RateLimit-Remaining": "How many requests are left right now.",
         "X-RateLimit-Reset": "Whole seconds until the full allowance is back.",
     }
-    assert described(IETF_RATE_LIMIT) == {
+    assert described(IETFRateLimitHeaders()) == {
         "Retry-After": "Whole seconds to wait before trying again.",
         "RateLimit-Policy": "The rate that applies: its quota, and its window in seconds.",
         "RateLimit": "How much of the quota is available, and for how many seconds.",

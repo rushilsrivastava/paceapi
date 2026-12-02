@@ -14,14 +14,14 @@ from starlette.websockets import WebSocket
 
 from paceapi import Decision, FixedWindow, InvalidRateError, Limiter, RequestHeader, client_ip
 from paceapi.errors import MissingKeyError
-from paceapi.integrations.starlette import PaceMiddleware
-from paceapi.observe import StoreErrorPolicy
+from paceapi.integrations.starlette import RateLimitMiddleware
+from paceapi.policies import StoreErrorPolicy
 from paceapi.stores.limiting import Bucket
 from paceapi.testing import FrozenClock
 
 if TYPE_CHECKING:
     from paceapi.keys import Key
-    from paceapi.ratelimit.limiter import MissingKeyPolicy
+    from paceapi.policies import MissingKeyPolicy
     from paceapi.rates import RateLike
 
 
@@ -60,12 +60,12 @@ def limited_by(  # noqa: PLR0913 - the middleware's own options, one for one
     key: "Key" = client_ip,
     cost: int = 1,
     scope: str = "app",
-    on_missing_key: "MissingKeyPolicy" = "error",
+    on_missing_key: "MissingKeyPolicy" = "raise",
 ) -> Middleware:
     return Middleware(
-        PaceMiddleware,
+        RateLimitMiddleware,
         limiter=limiter,
-        limit=limit,
+        rates=limit,
         key=key,
         cost=cost,
         scope=scope,
@@ -241,25 +241,25 @@ def needs_fastapi(connection: HTTPConnection, user: str) -> str:
     return user
 
 
-def make(**options: object) -> PaceMiddleware:
+def make(**options: object) -> RateLimitMiddleware:
     limiter = cast("Limiter", options.pop("limiter", new_limiter()))
-    return PaceMiddleware(
+    return RateLimitMiddleware(
         app_with(),
         limiter=limiter,
-        limit=cast("RateLike | Sequence[RateLike] | None", options.get("limit", "3/minute")),
+        rates=cast("RateLike | Sequence[RateLike] | None", options.get("limit", "3/minute")),
         key=cast("Key", options.get("key", RequestHeader("X-Tenant"))),
         cost=cast("int", options.get("cost", 1)),
         scope=cast("str", options.get("scope", "app")),
-        on_missing_key=cast("MissingKeyPolicy", options.get("on_missing_key", "error")),
+        on_missing_key=cast("MissingKeyPolicy", options.get("on_missing_key", "raise")),
     )
 
 
 def test_a_rate_that_cannot_be_read_is_refused() -> None:
     with pytest.raises(InvalidRateError):
         make(limit="three a minute")
-    with pytest.raises(TypeError, match="limit must be a rate"):
+    with pytest.raises(TypeError, match="rates must be a rate"):
         make(limit=3)
-    with pytest.raises(TypeError, match="limit must be a rate"):
+    with pytest.raises(TypeError, match="rates must be a rate"):
         make(limit=[])
 
 
@@ -280,7 +280,7 @@ def test_a_key_that_needs_fastapi_is_refused_with_the_reason() -> None:
         ({"cost": 5}, ValueError, "A cost of 5 could never fit the rate 3/"),
         ({"scope": ""}, ValueError, "scope must not be empty"),
         ({"scope": None}, TypeError, "scope must be text"),
-        ({"on_missing_key": "ignore"}, ValueError, "on_missing_key must be 'error' or 'skip'"),
+        ({"on_missing_key": "ignore"}, ValueError, "on_missing_key must be 'raise' or 'skip'"),
     ],
 )
 def test_other_mistakes_are_refused_too(

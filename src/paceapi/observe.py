@@ -9,10 +9,6 @@ from typing import Literal, Protocol
 
 from paceapi.stores.limiting import Decision
 
-type StoreErrorPolicy = Literal["allow", "deny", "raise"]
-"""What a limiter does when its store fails: let the request through, turn it
-away, or raise the store's error."""
-
 type StoreErrorOutcome = Literal["allow", "deny", "raise", "fallback"]
 """What happened to the request whose store failed: one of the policies, or it
 was counted in the fallback store instead. `raise` is also what is said of a
@@ -83,7 +79,7 @@ class StoreErrorEvent:
     store_seconds: float | None = None
 
 
-class Observer(Protocol):
+class LimiterObserver(Protocol):
     """Something that wants to know what a limiter is doing.
 
     The methods are called inline on the request path, so they should return
@@ -166,7 +162,7 @@ class CacheObserver(Protocol):
 
     The methods are called inline, so they should return quickly and must
     not raise. Their names differ from an
-    [`Observer`][paceapi.observe.Observer]'s, so one object can watch a
+    [`LimiterObserver`][paceapi.observe.LimiterObserver]'s, so one object can watch a
     limiter and a cache.
     """
 

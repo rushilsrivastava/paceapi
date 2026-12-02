@@ -20,7 +20,7 @@ from paceapi.testing import FrozenClock
 from tests.integrations.moments import ADDRESS, CrossesTheMinute, give_up
 
 if TYPE_CHECKING:
-    from paceapi.ratelimit.limiter import CountPolicy
+    from paceapi.policies import CountPolicy
 
 SCOPE = "logins"
 

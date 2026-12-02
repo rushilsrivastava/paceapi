@@ -3,7 +3,7 @@
 from fastapi import Depends, FastAPI, HTTPException, Response
 
 from paceapi import Limiter
-from paceapi.integrations.starlette import PaceMiddleware
+from paceapi.integrations.starlette import RateLimitMiddleware
 
 
 def create_app(limiter: Limiter) -> FastAPI:
@@ -13,7 +13,7 @@ def create_app(limiter: Limiter) -> FastAPI:
     # FastAPI sends a response that an endpoint returns exactly as it is, and
     # builds an error response somewhere else again. The middleware sees them
     # all, and puts the headers on.
-    app.add_middleware(PaceMiddleware, limiter=limiter)
+    app.add_middleware(RateLimitMiddleware, limiter=limiter)
     reports = [Depends(limiter.limit("2/minute", scope="reports"))]
 
     @app.get("/report.csv", dependencies=reports)

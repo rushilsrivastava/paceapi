@@ -11,13 +11,12 @@ from typing import cast
 from paceapi.integrations._checks import check_fits, check_limit, failure_statuses
 from paceapi.integrations._dependencies import Metered, OnlyFailures, RateLimit, key_parameters
 from paceapi.integrations._openapi import too_many
-from paceapi.keys import Key, client_ip
+from paceapi.keys import Key
+from paceapi.policies import CountPolicy, MissingKeyPolicy
 from paceapi.ratelimit.limiter import (
     CostSource,
-    CountPolicy,
     Limiter,
     MeterDependency,
-    MissingKeyPolicy,
     RateLimitDependency,
     RateSource,
 )
@@ -28,7 +27,7 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
     limiter: Limiter,
     rates: Sequence[RateLike | RateSource],
     *,
-    key: Key | None,
+    key: Key,
     cost: int | CostSource,
     scope: str | None,
     on_missing_key: MissingKeyPolicy,
@@ -43,7 +42,7 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
     Args:
         limiter: The limiter that counts.
         rates: The rates to enforce, or one dependency that returns them.
-        key: Who each request is counted against. `None` means the caller's address.
+        key: Who each request is counted against.
         cost: How much each request counts for, or a dependency that returns it.
         scope: A name for one bucket shared by every route this limit is
             attached to, or `None` for a bucket per route.
@@ -73,7 +72,7 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
     return kind(
         limiter,
         sources[0] if sources else fixed,
-        key=client_ip if key is None else key,
+        key=key,
         cost=cost,
         scope=scope,
         skip_missing_key=on_missing_key == "skip",
@@ -85,7 +84,7 @@ def meter(
     limiter: Limiter,
     rates: Sequence[RateLike | RateSource],
     *,
-    key: Key | None,
+    key: Key,
     scope: str | None,
     on_missing_key: MissingKeyPolicy,
 ) -> MeterDependency:
@@ -94,7 +93,7 @@ def meter(
     Args:
         limiter: The limiter that counts.
         rates: The rates to count against, or one dependency that returns them.
-        key: Who is counted. `None` means the caller's address.
+        key: Who is counted.
         scope: A name for one bucket shared across routes, or `None` for a
             bucket per route.
         on_missing_key: What to do when the key returns `None`.
@@ -113,7 +112,7 @@ def meter(
     return Metered(
         limiter,
         sources[0] if sources else fixed,
-        key=client_ip if key is None else key,
+        key=key,
         scope=scope,
         skip_missing_key=on_missing_key == "skip",
     )
@@ -132,7 +131,7 @@ def too_many_requests(*limiters: Limiter) -> dict[int | str, dict[str, object]]:
 
     It works the same on one route and on the app. On the app it documents
     every route, which is what a limit in
-    [`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] needs.
+    [`RateLimitMiddleware`][paceapi.integrations.starlette.RateLimitMiddleware] needs.
 
     Args:
         *limiters: The limiters whose limits can turn a request away. The
