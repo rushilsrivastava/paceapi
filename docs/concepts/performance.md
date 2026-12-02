@@ -34,13 +34,13 @@ which are in the repository so that you can run them on your own machine.
 
 | What was measured | Microseconds a call, median of three runs | Range over every round |
 |---|---|---|
-| A value read from memory, where it was kept | 9.6 | 9.1 to 11.4 |
-| A value loaded and kept in memory | 67 | 66 to 69 |
-| A value read from Redis, where it was kept | 175 | 170 to 259 |
-| A value loaded and kept in Redis | 382 | 375 to 399 |
-| A FastAPI route with nothing kept | 106 | 103 to 107 |
-| The same route, its response kept on the route | 138 | 134 to 154 |
-| The same route, its response kept in front of the app | 125 | 123 to 131 |
+| A value read from memory, where it was kept | 9.7 | 9.4 to 10.6 |
+| A value loaded and kept in memory | 69 | 68 to 71 |
+| A value read from Redis, where it was kept | 182 | 172 to 189 |
+| A value loaded and kept in Redis | 404 | 393 to 419 |
+| A FastAPI route with nothing kept | 112 | 111 to 113 |
+| The same route, its response kept on the route | 146 | 144 to 149 |
+| The same route, its response kept in front of the app | 133 | 130 to 142 |
 
 - **A hit in memory takes about ten microseconds.** A hit in Redis is one
   round trip, as a count is.
@@ -50,7 +50,7 @@ which are in the repository so that you can run them on your own machine.
   what it gives is turned into bytes and written. In Redis that is a read
   and then a write: two round trips.
 - **A response that is kept is not free.** The route here does no work, so
-  the cache has almost nothing to save. Kept on the route, it adds about 30
+  the cache has almost nothing to save. Kept on the route, it adds about 35
   microseconds, all of them its own cost. Kept in front of the app, where
   FastAPI is not reached at all, the request takes about 20 longer than the
   bare route: the cache's cost, less the little it saved. A cache pays for
@@ -88,6 +88,10 @@ The route cases were driven in the same process, with no server and no
 network between the client and the app. The hundred or so microseconds of a
 route with nothing on it is mostly that client and FastAPI itself, and is
 there to subtract.
+
+Each table is from a sitting of its own, and the machine was not equally busy
+in each: the route with nothing on it took 106 microseconds in one and 112 in
+another. Compare a row with the bare route of its own table.
 
 ## Where they come from
 
