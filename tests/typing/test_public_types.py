@@ -753,3 +753,12 @@ def test_a_middleware_that_keeps_responses_takes_a_namespace() -> None:
     assert_type(kept, ResponseCacheMiddleware)
     Starlette(middleware=[Middleware(ResponseCacheMiddleware, namespace=pages, resource="public")])
     FastAPI().add_middleware(ResponseCacheMiddleware, namespace=pages, resource="public")
+
+
+def test_a_tiered_store_is_a_cache_store_over_another() -> None:
+    store = paceapi.TieredStore(MemoryStore(), local_ttl=2.0, max_entries=100)
+    assert_type(store, paceapi.TieredStore)
+    cache = Cache(store, ttl=60)
+    assert_type(cache.namespace("page"), Namespace)
+    # A limiter's store counts, and this one does not.
+    Limiter(store)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
