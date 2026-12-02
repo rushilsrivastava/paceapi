@@ -268,6 +268,11 @@ class AClass:
     ("endpoint", "message"),
     [
         (a_sync_endpoint, "a_sync_endpoint\\(\\) is not async, and work in a thread cannot be"),
+        # Behind a decorator that runs it in a thread it looks async, and is not stopped either.
+        (
+            ConcurrencyLimit(1).held()(a_sync_endpoint),
+            "a_sync_endpoint\\(\\) is not async, and work in a thread cannot be",
+        ),
         (an_async_generator, "an_async_generator\\(\\) yields its response"),
         (a_websocket, "a_websocket\\(\\) is a WebSocket endpoint"),
         (AClass, "enforced\\(\\) goes on a function, the endpoint itself"),

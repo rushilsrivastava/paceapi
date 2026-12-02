@@ -59,7 +59,9 @@ def _an_endpoint(endpoint: object) -> Callable[..., object]:
                 "endpoint returning. Return a StreamingResponse instead."
             )
             raise TypeError(msg)
-    if not is_async_endpoint(endpoint):
+    # What a decorator below made of an endpoint is async whatever the endpoint is: a held
+    # place, or a kept response, runs one that is not in a thread.
+    if not (is_async_endpoint(endpoint) and is_async_endpoint(inspect.unwrap(endpoint))):
         msg = (
             f"{owner}() is not async, and work in a thread cannot be stopped: its caller "
             "would be answered 504 while it ran on. Make it async, or leave the deadline off."
