@@ -473,6 +473,10 @@ class Counted(BaseModel):
     name: str
     _seen: int = PrivateAttr(default=0)
 
+    def see(self) -> None:
+        """Count one more look, where no field shows it."""
+        self._seen += 1
+
 
 @dataclasses.dataclass(eq=False)
 class Unequal:
@@ -485,7 +489,7 @@ async def test_the_refusal_names_what_is_not_written_and_what_is_never_equal() -
     # Two causes the message did not name: both look like a value that should be kept.
     users = Cache(ttl=60).namespace("user")
     seen = Counted(name="Ada")
-    seen._seen = 3  # noqa: SLF001 - what a model's own method would do
+    seen.see()
     with pytest.raises(TypeError, match="a model's private attributes are not written"):
         await users.set("counted", seen, type=Counted)
     with pytest.raises(TypeError, match="a class with no `__eq__` of its own is equal only"):
