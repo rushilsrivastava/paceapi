@@ -292,3 +292,47 @@ def test_an_opentelemetry_missing_one_of_its_own_dependencies_says_which(
 ) -> None:
     with pytest.raises(ModuleNotFoundError, match="typing_extensions"):
         without(monkeypatch, "typing_extensions")
+
+
+async def test_the_rate_can_be_left_off_what_is_recorded() -> None:
+    # Where every customer has a rate of their own, the attribute has as many values as
+    # there are customers, and a metric with a series for each grows without end.
+    reader = InMemoryMetricReader()
+    observer = OTelObserver(meter_provider=MeterProvider(metric_readers=[reader]), rate=False)
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow(), observers=[observer])
+    exporter = InMemorySpanExporter()
+    tracing = TracerProvider()
+    tracing.add_span_processor(SimpleSpanProcessor(exporter))
+    with tracing.get_tracer("test").start_as_current_span("turned away"):
+        for _ in range(3):
+            await limiter.hit(CALLER, "2/minute", scope="search")
+    found = points(reader)[DECISIONS]
+    assert sorted(found, key=lambda point: str(point[0])) == [
+        (
+            {
+                "paceapi.rate_limit.scope": "search",
+                "paceapi.rate_limit.result": "allowed",
+                "paceapi.rate_limit.kind": "count",
+            },
+            2,
+        ),
+        (
+            {
+                "paceapi.rate_limit.scope": "search",
+                "paceapi.rate_limit.result": "denied",
+                "paceapi.rate_limit.kind": "count",
+            },
+            1,
+        ),
+    ]
+    (span,) = exporter.get_finished_spans()
+    assert dict(span.attributes or {}) == {
+        "paceapi.rate_limit.result": "denied",
+        "paceapi.rate_limit.scope": "search",
+    }
+
+
+@pytest.mark.parametrize("rate", [None, 1, "no"])
+def test_whether_the_rate_is_recorded_is_true_or_false(rate: object) -> None:
+    with pytest.raises(TypeError, match=r"rate must be True or False; got "):
+        OTelObserver(rate=rate)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - what a typo gives

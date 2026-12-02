@@ -111,9 +111,10 @@ Things to know:
   path that was requested. A `scope` you pass yourself should not hold an id.
 - **The rate is an attribute too.** A rate that comes from a dependency should
   be one of a few plans. If every customer has a rate of their own, the metric
-  has a series for each and the rate says who they are: drop the attribute with
-  a view in your SDK. With several rates on one limit, a decision is counted
-  under the rate the caller is closest to using up.
+  has a series for each and the rate says who they are: leave the attribute
+  off with `OTelObserver(rate=False)`, which leaves it off the span of a
+  request turned away as well. With several rates on one limit, a decision is
+  counted under the rate the caller is closest to using up.
 - **The errors counter counts failed calls to the store**, as above. It tells
   you that a store is failing and what is being done about it, not how many
   requests went uncounted.

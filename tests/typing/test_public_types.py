@@ -428,6 +428,7 @@ def test_the_opentelemetry_observer_has_the_documented_types() -> None:
     observer = OTelObserver(meter_provider=MeterProvider())
     assert_type(observer, OTelObserver)
     assert_type(OTelObserver(), OTelObserver)
+    assert_type(OTelObserver(rate=False), OTelObserver)
     assert_type(observer.on_decision(DecisionEvent("user:1", "search", 1, decision)), None)
     assert_type(observer.on_store_error(StoreErrorEvent(RuntimeError("down"), "allow")), None)
     assert_type(Limiter(observers=[_as_observer(observer)]), Limiter)

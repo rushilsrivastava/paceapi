@@ -5,7 +5,7 @@ This module needs OpenTelemetry's API, which a recent FastAPI installs and
 imports it.
 """
 
-from typing import final
+from typing import cast, final
 
 from paceapi import __version__
 from paceapi.observe import DecisionEvent, StoreErrorEvent
@@ -58,14 +58,24 @@ class OTelObserver:
 
     Who the caller was is never an attribute: a metric with a series for
     each caller is one that grows without end. The scope and the rate are,
-    so keep both to a few values.
+    so keep both to a few values. Where the rate is each customer's own,
+    it has as many values as there are customers: leave it off with
+    `rate=False`.
 
     Args:
         meter_provider: Where the counters are made. `None` uses the one
             your app set up for the whole process.
+        rate: Whether the rate is an attribute of what is recorded.
+
+    Raises:
+        TypeError: If `rate` is not `True` or `False`.
     """
 
-    def __init__(self, meter_provider: MeterProvider | None = None) -> None:
+    def __init__(self, meter_provider: MeterProvider | None = None, *, rate: bool = True) -> None:
+        if not isinstance(cast("object", rate), bool):
+            msg = f"rate must be True or False; got {rate!r}."
+            raise TypeError(msg)
+        self._rate = rate
         meter = get_meter("paceapi", __version__, meter_provider=meter_provider)
         self._decisions = meter.create_counter(
             "paceapi.rate_limit.decisions",
@@ -84,9 +94,10 @@ class OTelObserver:
         kind = "look" if event.cost == 0 else "charge" if event.forced else "count"
         told = {
             "paceapi.rate_limit.scope": event.scope,
-            "paceapi.rate_limit.rate": str(decision.rate),
             "paceapi.rate_limit.result": "allowed" if decision.allowed else "denied",
         }
+        if self._rate:
+            told["paceapi.rate_limit.rate"] = str(decision.rate)
         self._decisions.add(1, {**told, "paceapi.rate_limit.kind": kind})
         if kind == "count" and not decision.allowed:
             span = get_current_span()

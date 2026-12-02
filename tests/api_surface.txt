@@ -337,7 +337,7 @@ paceapi.observe
 
 paceapi.integrations.otel
   class OTelObserver
-    __init__(self, meter_provider=…)
+    __init__(self, meter_provider=…, *, rate=…)
     on_decision(self, event)
     on_store_error(self, event)
 
