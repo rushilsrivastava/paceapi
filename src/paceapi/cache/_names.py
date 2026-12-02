@@ -7,6 +7,7 @@ be reading what this one wrote.
     <prefix>:c:{<namespace>:-}:<resource>            a value with no entity
     <prefix>:c:{<namespace>:e=<entity>}:<resource>   a value of one entity
     <...>:<resource>:<function>:<arguments>          a cached function's, for some arguments
+    <...>}:r=<release>:<resource>                    any of those, kept for one release
 
     <prefix>:t                                       the cache's token
     <prefix>:t:<namespace>                           a namespace's
@@ -71,10 +72,20 @@ def resource_token(prefix: str, namespace: str, entity: str | None, resource: st
     return f"{prefix}:t:{_home(namespace, entity)}:{part(resource)}"
 
 
-def place(
-    prefix: str, namespace: str, entity: str | None, resource: str, within: Sequence[str] = ()
+def place(  # noqa: PLR0913 - the parts of a name
+    prefix: str,
+    namespace: str,
+    entity: str | None,
+    resource: str,
+    within: Sequence[str] = (),
+    *,
+    release: str | None = None,
 ) -> Place:
     """Work out where a value lives. `prefix` is already escaped.
+
+    With a release, the value's key holds it: another release of the app
+    works out other keys, and never reads this one's values. The tokens do
+    not hold it, so an invalidation by any release reaches them all.
 
     A cached function's values live further down than a plain value of the
     same resource: under the function's own name, and then under what its
@@ -86,7 +97,10 @@ def place(
     if entity is not None:
         tokens.append(entity_token(prefix, namespace, entity))
     tokens.append(resource_token(prefix, namespace, entity, resource))
-    key = f"{prefix}:c:{_home(namespace, entity)}:{part(resource)}"
+    key = f"{prefix}:c:{_home(namespace, entity)}"
+    if release is not None:
+        key = f"{key}:r={part(release)}"  # an escaped part never holds "=", as with "e="
+    key = f"{key}:{part(resource)}"
     for further in within:
         key = f"{key}:{part(further)}"
     return Place(namespace, entity, resource, key, tuple(tokens))

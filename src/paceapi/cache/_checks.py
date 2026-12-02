@@ -71,6 +71,18 @@ def whole(what: str, number: object) -> int:
     return number
 
 
+def yes_or_no(what: str, value: object) -> bool:
+    """Check a switch.
+
+    Raises:
+        TypeError: If it is not `True` or `False`.
+    """
+    if not isinstance(value, bool):
+        msg = f"{what} must be True or False; got {value!r}."
+        raise TypeError(msg)
+    return value
+
+
 def _missing(value: object, names: tuple[str, ...]) -> str:
     """Which of these names a value has not got, as words, or nothing if it has them all."""
     missing = [name for name in names if not hasattr(value, name)]

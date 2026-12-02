@@ -43,7 +43,8 @@ class Backend:
     """A cache's store, asked on behalf of its namespaces.
 
     Every call to the store goes through here, which is where a failure is
-    told to the observers and logged. A read that fails is a miss. A change that fails
+    told to the observers and logged, and where a call that takes longer
+    than the cache allows is given up as one. A read that fails is a miss. A change that fails
     is raised again, because a change that did not happen leaves an old
     value to be served.
 
@@ -61,8 +62,10 @@ class Backend:
         clock: Clock | None,
         prefix: str,
         observers: Sequence[CacheObserver],
+        timeout: float | None = None,
     ) -> None:
         self._store = store
+        self._timeout = timeout
         self._clock = clock
         self.prefix = prefix
         self._observers = tuple(observers)
@@ -91,8 +94,9 @@ class Backend:
             seconds the store will keep the value for.
         """
         try:
-            entry, current = await self._store.read(where.key, where.tokens, now=self._now())
-        except Exception as error:  # noqa: BLE001 - a store that fails is a miss
+            async with asyncio.timeout(self._timeout):
+                entry, current = await self._store.read(where.key, where.tokens, now=self._now())
+        except Exception as error:  # noqa: BLE001 - a store that fails, or is too slow, is a miss
             self.failed(where.about, "get", error)
             return None, None, 0.0
         if entry is None or entry.tokens != current:
@@ -123,15 +127,16 @@ class Backend:
             renew: A token to renew in the same step.
         """
         try:
-            kept = await self._store.write(
-                where.key,
-                value,
-                tokens=where.tokens,
-                seen=seen,
-                ttl=ttl,
-                now=self._now(),
-                renew=renew,
-            )
+            async with asyncio.timeout(self._timeout):
+                kept = await self._store.write(
+                    where.key,
+                    value,
+                    tokens=where.tokens,
+                    seen=seen,
+                    ttl=ttl,
+                    now=self._now(),
+                    renew=renew,
+                )
         except Exception as error:
             self.failed(where.about, "set", error)
             if must:
@@ -143,7 +148,8 @@ class Backend:
     async def remove(self, where: Place, renew: str) -> None:
         """Remove one value, and renew a token in the same step."""
         try:
-            await self._store.remove(where.key, renew=renew)
+            async with asyncio.timeout(self._timeout):
+                await self._store.remove(where.key, renew=renew)
         except Exception as error:
             self.failed(where.about, "delete", error)
             raise
@@ -152,7 +158,8 @@ class Backend:
     async def replace(self, token: str, about: About, doing: CacheOperation) -> None:
         """Give a token a new value, which makes everything written under it stale."""
         try:
-            await self._store.replace(token)
+            async with asyncio.timeout(self._timeout):
+                await self._store.replace(token)
         except Exception as error:
             self.failed(about, doing, error)
             raise

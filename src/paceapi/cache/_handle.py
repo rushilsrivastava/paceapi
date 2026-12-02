@@ -98,8 +98,9 @@ class Handle:
 
     def place(self, resource: str, *within: str) -> Place:
         """Where a resource's value lives, or one of a cached function's for some arguments."""
+        about = named("resource", resource)
         return place(
-            self.backend.prefix, self.name, self.entity, named("resource", resource), within
+            self.backend.prefix, self.name, self.entity, about, within, release=self.how.release
         )
 
     def keep(self, what: str, ttl: float | None) -> float:
