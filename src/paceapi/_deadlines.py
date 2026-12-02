@@ -46,6 +46,9 @@ def given() -> tuple[float, float] | None:
     what the task was waiting on: the loop was held up for longer than the
     request had, or the deadline passed long ago and was not heeded, or
     this is a task that was begun under a deadline and went on after it.
+    What a stopped call takes to let go, before the cancellation is seen
+    by whoever asks here, is part of that wait: one that takes longer to
+    unwind is not told from the others.
 
     A task begun under a deadline is under it for as long as the deadline
     runs, and is counted here. Whatever sits between a deadline and the

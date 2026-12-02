@@ -150,9 +150,9 @@ async def test_what_a_store_takes_to_let_go_is_not_time_it_had() -> None:
     assert seen.errors == []
 
 
-async def test_a_store_that_had_its_time_is_held_to_account_however_long_it_takes_to_let_go() -> (
-    None
-):
+async def test_a_store_that_had_its_time_and_is_a_moment_letting_go_is_held_to_account() -> None:
+    # A moment: within the tenth of a second in which a cancellation is still taken to
+    # be the deadline's doing.
     seen = Seen()
     limiter = Limiter(SlowToLetGo(0.05), store_timeout=30, observers=[seen])
 
