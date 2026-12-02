@@ -35,20 +35,21 @@ class SQLiteStore:
     async def apply(
         self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None
     ) -> list[Decision]:
-        # `now=None` means the store's own clock. Processes on one host share it; a
-        # store shared across hosts should read time from a single source instead.
-        moment = time.time() if now is None else now
         # sqlite3 is blocking, so run the step in a worker thread.
-        return await asyncio.to_thread(self._step, buckets, moment, cost=cost, force=force)
+        return await asyncio.to_thread(self._step, buckets, now, cost=cost, force=force)
 
     def _step(
-        self, buckets: Sequence[Bucket], moment: float, *, cost: int, force: bool
+        self, buckets: Sequence[Bucket], now: float | None, *, cost: int, force: bool
     ) -> list[Decision]:
         # One connection per call: SQLite's write lock is the only lock, shared by
         # every thread and process using the file.
         with closing(self._open()) as db:
             db.execute("BEGIN IMMEDIATE")  # take the write lock before reading
             try:
+                # `now=None` means the store's own clock. Read it once the lock is held,
+                # so steps are timed in the order they are applied. Processes on one host
+                # share it; a store shared across hosts should read time from one source.
+                moment = time.time() if now is None else now
                 db.execute("DELETE FROM buckets WHERE expires <= ?", (moment,))
                 states = [self._read(db, bucket.key) for bucket in buckets]
                 # `evaluate` applies the all-or-nothing rule: it returns new states

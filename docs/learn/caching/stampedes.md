@@ -4,7 +4,7 @@ Prevent thundering herds on cache misses and serve warm responses without blocki
 
 ## In-process single-flight (always on)
 
-`get_or_set` and `@ns.cached` coalesce concurrent misses for the same key within a process into a single loader execution.
+`get_or_set` and `@ns.cached` coalesce concurrent misses for the same key within a process into a single loader execution. If the store cannot be read, or the cache is disabled, every caller runs the loader itself.
 
 The loader runs in a detached task so one caller disconnecting does not abort peers; it is only cancelled if *all* waiters disconnect. If the loader raises, nothing is cached and the exception propagates to all waiters.
 
@@ -22,7 +22,7 @@ One worker acquires the store lock and computes the value while other workers wa
 - **Bounded wait (`lock_wait=5`s):** Waiters fall back to computing the value themselves after `lock_wait`, so a slow loader (e.g., 10s with default `lock_wait=5`) may still run in multiple workers.
 - **Fail-open on store error:** If lock acquisition fails, the caller computes the value immediately.
 
-`lock=True` adds 3 store round trips per miss, so reserve it for expensive computations.
+`lock=True` adds 3 store round trips to a miss for the worker that takes the lock. A worker that waits polls instead (one read and one lock attempt every 20–200 ms) until the value appears or `lock_wait` passes. Reserve it for expensive computations.
 
 Note on Redis `token_ttl`: on a miss, `RedisStore` creates generation tokens with `token_ttl=300`s (5 minutes). If a loader takes longer than `token_ttl`, its tokens expire before write-back and the result won't be stored—increase `RedisStore(client, token_ttl=...)` for multi-minute computations.
 

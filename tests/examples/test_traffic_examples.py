@@ -71,6 +71,24 @@ def test_requests_answered_by_another_take_no_place_and_are_all_counted() -> Non
     assert one_more.status_code == 429  # and all five were counted by the limit
 
 
+def test_callers_with_different_api_keys_are_not_answered_by_one_another() -> None:
+    # The example tells its callers apart by X-API-Key, which coalescing has to be told.
+    site = Site()
+
+    async def two_callers(client: httpx.AsyncClient) -> list[httpx.Response]:
+        asks = [
+            asyncio.create_task(client.get("/reports/2026-11", headers={"x-api-key": key}))
+            for key in ("key-paid", "key-free")
+        ]
+        await asyncio.sleep(0.02)
+        site.db.answer.set()
+        return [await each for each in asks]
+
+    replies = site.run(two_callers)
+    assert [reply.status_code for reply in replies] == [200, 200]
+    assert site.db.asked == ["2026-11", "2026-11"]  # each reached the app
+
+
 def test_the_wait_for_a_place_counts_toward_the_deadline() -> None:
     site = Site(busy=ConcurrencyLimit(1, wait=30), deadline=Deadline(0.05))
 

@@ -58,7 +58,8 @@ def create_app(  # noqa: PLR0913 - one of each, to show them together
     # --8<-- [end:concurrency]
 
     # 4. Coalesce concurrent identical GETs so followers do not consume concurrency slots.
-    app.add_middleware(CoalescingMiddleware)
+    # Callers are identified by X-API-Key here, so it is listed with the default headers.
+    app.add_middleware(CoalescingMiddleware, credentials=["Authorization", "Cookie", "X-API-Key"])
 
     # 3. Rate-limit outside coalescing so every inbound request is counted.
     app.add_middleware(PaceMiddleware, limiter=limiter, limit=rate)

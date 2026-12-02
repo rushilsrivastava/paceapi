@@ -43,6 +43,7 @@ See [Middleware order](../learn/traffic/together.md) for why each layer sits whe
 
 - **Shed requests never consume rate limits.** Because `LoadSheddingMiddleware` runs outside `PaceMiddleware`, shedding anonymous callers under load does not burn their quota.
 - **Coalescing wraps the response cache.** Concurrent requests on a cold `/catalog` cache trigger one cache read, one app call, and one cache write.
+- **Coalesced requests count once against route limits.** Concurrent identical `GET /me/projects` requests from one token share one response, so the route's per-user limit counts the burst once. `PaceMiddleware` sits outside coalescing and counts every request.
 - **Authenticated requests bypass the public cache.** `ResponseCacheMiddleware` skips requests with `Authorization` or `Cookie` headers by default, leaving `/me/projects` to route-level auth and per-user `@users.cached`.
 - **Route decorators stack inner-to-outer.** `@export_concurrency.held(key="user")` sits outside `@export_deadline.enforced()`, so the slot is always released when the deadline cancels the endpoint.
 

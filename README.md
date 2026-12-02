@@ -9,7 +9,7 @@
 
 Async-native, strictly typed (pyright and mypy), zero global state, and one required dependency: **Starlette**.
 
-> **Status: alpha.** Rate limiting, caching, and traffic management are ready to try. Public APIs may change until `1.0` (see [stability policy](https://rushilsrivastava.github.io/paceapi/concepts/stability/)).
+> **Status: alpha.** Rate limiting, caching, and traffic management are ready to try. Public APIs may change until `1.0`.
 
 ## Why paceapi?
 
@@ -175,10 +175,14 @@ deadline = Deadline(30)
 concurrency = ConcurrencyLimit(50, wait=0.5)
 
 
+PLANS = {"key-free": "free", "key-paid": "paid"}  # stand-in for your API-key lookup
+
+
 def priority(conn: HTTPConnection) -> str | None:
     if conn.url.path == "/healthz":
         return None
-    return conn.headers.get("x-plan", "anonymous")
+    # Classify by a credential you verify. A class named by the caller is never shed.
+    return PLANS.get(conn.headers.get("x-api-key", ""), "anonymous")
 
 
 app = FastAPI()

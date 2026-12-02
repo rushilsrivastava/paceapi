@@ -64,7 +64,7 @@ Full example: [`examples/from_slowapi.py`](https://github.com/rushilsrivastava/p
 - **Default algorithm is `SlidingWindow`:** `slowapi` defaults to fixed window. Pass `Limiter(algorithm=FixedWindow())` for fixed-window behavior. Note that `paceapi`'s sliding window is a constant-memory counter approximation, not a per-request timestamp log.
 - **Route templates, not concrete paths:** `/items/1` and `/items/2` share one route bucket by default.
 - **Multiple rates are separate args:** `"5/minute;100/hour"` becomes `limiter.limit("5/minute", "100/hour")`. Supported units are seconds, minutes, hours, and days (express months/years in days).
-- **Runs before body validation:** As a FastAPI dependency, limits run before endpoint body validation and count invalid-body requests too.
+- **Runs before body validation:** As a FastAPI dependency, a limit runs before the body is validated against the endpoint's model, so a request whose body fails validation is still counted. A body that is not parseable JSON is rejected before any dependency runs and is not counted.
 - **429 payload format:** `paceapi` returns `{"detail": "Rate limit exceeded. Try again in N seconds."}` instead of `{"error": ...}`. Register a custom `RateLimitExceeded` handler if clients expect the old format.
 - **Header semantics:** `X-RateLimit-Reset` is relative seconds (not a Unix timestamp). `Retry-After` is only sent on `429` responses and is always integer seconds (no HTTP-date format).
 - **Fail-open default:** Store errors fail open (`on_store_error="allow"`) instead of raising. Pass `on_store_error="raise"` to match `slowapi`'s default.

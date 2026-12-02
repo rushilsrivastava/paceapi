@@ -16,8 +16,10 @@ class Database:
         self.names = {1: "Ada", 2: "Grace"}
         self.answering = asyncio.Event()  # cleared by a test, to make a commit take its time
         self.answering.set()
+        self.committing = asyncio.Event()  # set when a commit begins, for a test to wait on
 
     async def write(self, names: dict[int, str]) -> None:
+        self.committing.set()
         await self.answering.wait()
         self.names.update(names)
 

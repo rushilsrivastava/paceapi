@@ -33,7 +33,7 @@ Single-call microbenchmarks measured with the scripts in [`benchmarks/`](https:/
 
 - **Hit:** ~10 µs in memory; 1 round trip in Redis.
 - **Miss:** ~7x a hit in memory and ~2x in Redis (a read followed by a write: 2 round trips), excluding the loader itself, which is a no-op here. Misses run through single-flight and serialize the result.
-- **Response caching:** The benchmarked route does no work, so these rows show overhead rather than savings: ~35 µs for `@ns.response`, and ~20 µs for `ResponseCacheMiddleware` (its overhead net of skipping FastAPI routing). Caching pays off for any endpoint that costs more than that.
+- **Response caching:** The benchmarked route does no work, so these rows show overhead rather than savings: ~35 µs for `@ns.response`, and ~20 µs for `ResponseCacheMiddleware` (its overhead net of skipping FastAPI routing). Caching pays off when an endpoint costs more than that and requests repeat: a miss still runs the endpoint and adds a read and a write.
 
 ## Traffic management
 

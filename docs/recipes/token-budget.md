@@ -30,7 +30,7 @@ Charge tokens in a `finally:` block so clients who disconnect mid-stream are sti
 --8<-- "examples/token_budget.py:stream"
 ```
 
-`meter.charge()` is shielded from task cancellation, so the store write completes even when the ASGI server cancels the streaming generator on client disconnect.
+`meter.charge()` is shielded from task cancellation, so a client disconnect that cancels the streaming generator does not stop the charge. It is still one store call: if the store fails or exceeds `store_timeout`, the charge is not counted and [`on_store_error`](../learn/rate-limiting/failure-modes.md) decides the outcome.
 
 ## Production considerations
 

@@ -95,7 +95,7 @@ Disable caching for unrelated tests with `cache.disabled()` (or `Cache(enabled=F
 --8<-- "tests/examples/test_cache_examples.py:disabled"
 ```
 
-Mutations (`set`, `delete`, `invalidate`) called while disabled still bump invalidation state so previously cached entries cannot resurface once caching is re-enabled.
+Mutations (`set`, `delete`, `invalidate`) called while disabled do not reach the store. The cache records that one happened and, once re-enabled, invalidates everything cached before its next store call, so earlier entries cannot resurface. Other processes sharing the store are not told until then.
 
 For deterministic TTL tests, inject [`FrozenClock`][paceapi.testing.FrozenClock]:
 

@@ -38,7 +38,7 @@ Full example: [`examples/traffic_together.py`](https://github.com/rushilsrivasta
 2. **`DeadlineMiddleware` outside all waiting layers:** covers time spent waiting on rate-limit stores, coalescing leaders, and concurrency queues so queued requests still time out with `504` on schedule.
 3. **`PaceMiddleware` outside coalescing and response caching:** ensures every inbound request is counted against the caller's rate limit, even when served from cache or coalesced.
 4. **`CoalescingMiddleware` outside `ResponseCacheMiddleware` and `ConcurrencyMiddleware`:** coalesced callers never consume concurrency slots, and concurrent cache misses perform a single cache lookup, app execution, and cache write.
-5. **Session / cookie middleware inside `CoalescingMiddleware`:** ensures `Set-Cookie` is visible to coalescing so personalized responses are never shared across callers.
+5. **Session / cookie middleware inside `CoalescingMiddleware`:** ensures `Set-Cookie` is visible to coalescing, so a response that sets a cookie is never shared. Callers identified by any header other than `Authorization` or `Cookie` must be listed in [`credentials=`](coalescing.md#request-matching-rules).
 6. **`ConcurrencyMiddleware` innermost:** protects downstream resources (DB pools, worker capacity) directly in front of the app.
 
 ## Always-answered routes

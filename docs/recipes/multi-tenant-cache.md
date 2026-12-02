@@ -38,6 +38,8 @@ Writes invalidate only what changed—a single resource (`settings`) or every ca
 --8<-- "examples/multi_tenant_cache.py:routes"
 ```
 
+The routes omit authentication to stay on caching. `scope=` separates cache entries and is not access control: check that the caller may act on `tenant_id` before reading or writing.
+
 ## Key details
 
 - **Background refreshes cannot use request-scoped resources.** Functions decorated with `stale=` or `refresh_after=` may run after the HTTP request finishes, so they must open any DB sessions or clients they need rather than reusing a closed request dependency.

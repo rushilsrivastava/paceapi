@@ -68,7 +68,8 @@ class RedisCache:
     read at one moment. On a cluster a script reaches one slot: the tokens
     that share the value's hash tag are read with it, and any other is read
     first, by a command of its own. A token read a moment early can make a
-    value look stale and can never make a stale one look fresh.
+    value written since look stale, and lets a read that overlaps an
+    invalidation give the value as it was just before.
     """
 
     def __init__(self, server: Server, token_ttl: float) -> None:

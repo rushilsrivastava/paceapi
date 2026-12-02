@@ -25,6 +25,8 @@ Two requests coalesce only when both are `GET` requests (without a body) matchin
 
 If your app identifies callers by another header (e.g., `X-API-Key` or `X-Forwarded-For`), pass the complete list in `credentials=` (replaces the default). Routes that vary on non-header identity (client TLS certificates or peer IP) should not be coalesced.
 
+A `GET` that announces a body (`Content-Length` or `Transfer-Encoding`) always reaches the app. A body sent with neither header, which HTTP/2 allows, is not detected: do not coalesce `GET` routes whose response depends on the request body.
+
 If the downstream response includes its own `Vary` header, it is only shared with waiters whose matching request headers equal the leader's.
 
 ## Which responses are shared

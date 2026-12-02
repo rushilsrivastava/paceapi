@@ -27,7 +27,7 @@ See [Failure modes](../learn/rate-limiting/failure-modes.md) and [Memory limits]
 - **Limits only count requests that reach them:** Requests answered or rejected by outer middleware are never counted.
 - **Missing keys:** A key that returns `None` fails the request unless `on_missing_key="skip"`. Skipped requests are not counted.
 - **Separate `limit()` dependencies are separate steps:** A request admitted by one and rejected by a later one stays counted by the first. Rates passed to a single `limit()` are all-or-nothing (see [Combining multiple `limit()` dependencies](../learn/rate-limiting/several-limits.md#combining-multiple-limit-dependencies)).
-- **Post-execution charges are not exact:** Meters and `count="failures"` check on entry and charge afterwards, so concurrent in-flight requests are all admitted and a caller can overshoot by the number in flight (see [Meters, failure counting, and WebSockets](../learn/rate-limiting/counting.md)).
+- **Post-execution charges are not exact:** Meters and `count="failures"` check on entry and charge afterwards, so concurrent in-flight requests are all admitted and a caller can overshoot by what those requests go on to charge (see [Meters, failure counting, and WebSockets](../learn/rate-limiting/counting.md)).
 
 ## Caching
 

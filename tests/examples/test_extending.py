@@ -1,7 +1,9 @@
 """The examples for Extending, each held to what the project holds its own to."""
 
 import asyncio
+import json
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 from typing import cast
@@ -70,6 +72,28 @@ class TestTheSQLiteStore(LimiterStoreContract):
             [Bucket("k", Probe(keep=5.0), rate)], cost=1, force=False, now=9.0
         )
         assert earlier.remaining == 0  # it was handed no state
+
+    async def test_a_count_that_waited_for_the_lock_is_timed_from_when_it_was_made(
+        self, tmp_path: Path
+    ) -> None:
+        # Timed from before the wait, a count could be written with an earlier time than
+        # one another process made meanwhile, and that later count thrown away as a clock
+        # set back.
+        path = tmp_path / "limits.db"
+        store = sqlite_store.SQLiteStore(path)
+        bucket = Bucket("k", own_window.WindowFromFirstUse(), Rate(1, 60.0))
+        await store.apply([bucket], cost=0, force=False, now=None)  # the table is made
+        with closing(sqlite3.connect(path, isolation_level=None)) as other:
+            other.execute("BEGIN IMMEDIATE")  # another process holds the write lock
+            waiting = asyncio.create_task(store.apply([bucket], cost=1, force=False, now=None))
+            await asyncio.sleep(0.2)
+            let_go = time.time()
+            other.execute("COMMIT")
+            await asyncio.wait_for(waiting, 5)
+        with closing(sqlite3.connect(path)) as db:
+            (state,) = db.execute("SELECT state FROM buckets WHERE key = 'k'").fetchone()
+        started, _used = json.loads(state)
+        assert started >= let_go
 
 
 def test_the_example_store_opens_nothing_until_it_is_asked(tmp_path: Path) -> None:

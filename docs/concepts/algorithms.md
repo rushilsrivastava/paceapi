@@ -42,4 +42,4 @@ Guarantees:
 - **Zero cost (`cost=0`):** Reads remaining balance without consuming quota.
 - **Oversized cost (`cost > limit`):** Always denied; `retry_after` equals one full period.
 - **Forced cost (`force=True`):** Recorded even when exceeding remaining quota (used by `Meter.charge()` and failure limits). In `TokenBucket`, this creates negative balance (debt) repaid by refill before future requests succeed.
-- **Clock regressions:** Backward clock jumps never trigger early resets or refills.
+- **Clock regressions:** A backward clock jump of up to one period never resets or refills a bucket early. State more than one period ahead of the clock is discarded, so a larger jump cannot lock callers out.

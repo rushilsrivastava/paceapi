@@ -47,7 +47,7 @@ The suite does not exercise cancellation. Test that separately: cancel a call mi
 
 A [`CacheStore`][paceapi.stores.caching.CacheStore] has five methods. It stores values under keys and *tokens* under names. A token is a random value meaning "nothing under this name has been invalidated since"; every entry records the tokens it was written under and is stale once any of them changes. This is what makes [invalidation a single write](../learn/caching/invalidation.md#how-o1-invalidation-works).
 
-- **`read` is a consistent snapshot:** Return the value and the current tokens as of one moment. A token read *before* the value can make a fresh value look stale (a harmless miss); one read *after* it could make a stale value look fresh, which must never happen.
+- **`read` is a consistent snapshot:** Return the value and the current tokens as of one moment. A store that cannot read them together reads the tokens first, as `RedisStore` does on a cluster for tokens in another slot. A value written in between then looks stale (a harmless miss), and a read that overlaps an invalidation can return the value from just before it. A read that starts after an invalidation must never return what it invalidated.
 - **`write(seen=...)` is compare-and-set:** Keep the value only if every token still has the value the writer saw. This is what stops a value computed during an invalidation from being cached afterwards.
 - **Missing tokens are created on demand,** with a value never used before. A store may evict a token at any time: entries written under it become misses, never stale hits.
 - **`ttl <= 0` stores nothing** and removes any existing entry.
