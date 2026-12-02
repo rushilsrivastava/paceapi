@@ -76,6 +76,13 @@ nav:
           - Stores: learn/rate-limiting/stores.md
           - Failure modes: learn/rate-limiting/failure-modes.md
           - Testing your app: learn/rate-limiting/testing.md
+      - Caching:
+          - First steps: learn/caching/first-steps.md
+          - Caching functions: learn/caching/functions.md
+          - Caching responses: learn/caching/responses.md
+          - Invalidation: learn/caching/invalidation.md
+          - Deploys and schema changes: learn/caching/deploys.md
+          - Stampedes and stale values: learn/caching/stampedes.md
       - Observability: learn/observability.md
   - Recipes:
       - A login throttle: recipes/login.md
