@@ -28,12 +28,13 @@ DOCUMENTED = re.compile(r"^::: (paceapi[\w.]*)$", re.MULTILINE)
 
 def documented() -> list[str]:
     """The modules the API reference documents, in its order."""
-    return [str(name) for name in DOCUMENTED.findall((ROOT / "docs/reference.md").read_text())]
+    page = (ROOT / "docs/reference.md").read_text(encoding="utf-8")
+    return [str(name) for name in DOCUMENTED.findall(page)]
 
 
 def defined_in(module: ModuleType) -> list[str]:
     """The public names a module defines itself, as its source has them."""
-    source = Path(cast("str", module.__file__)).read_text()
+    source = Path(cast("str", module.__file__)).read_text(encoding="utf-8")
     names: list[str] = []
     for node in ast.parse(source).body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -120,7 +121,7 @@ def listing() -> str:
 
 
 def test_the_public_surface_is_what_the_listing_says() -> None:
-    assert listing() == LISTING.read_text(), (
+    assert listing() == LISTING.read_text(encoding="utf-8"), (
         "The public API is not what tests/api_surface.txt says it is. If the change is "
         "meant, run `just api-surface` and read what changed before committing it."
     )
@@ -130,6 +131,16 @@ def test_everything_the_package_exports_is_in_the_reference() -> None:
     public = {name for path in documented() for name in defined_in(importlib.import_module(path))}
     # The version is the package's own, and says which release this is.
     assert sorted(set(paceapi.__all__) - public) == ["__version__"]
+
+
+def test_what_the_package_exports_is_the_very_thing_the_reference_documents() -> None:
+    # A name is not enough: `paceapi.Cache` bound to something else by mistake would
+    # still be a name the reference has.
+    modules = [importlib.import_module(path) for path in documented()]
+    for name in sorted(set(paceapi.__all__) - {"__version__"}):
+        homes = [module for module in modules if name in defined_in(module)]
+        assert homes, name
+        assert all(getattr(paceapi, name) is getattr(home, name) for home in homes), name
 
 
 def test_a_shape_says_what_kind_each_parameter_is() -> None:
@@ -146,5 +157,5 @@ def test_a_shape_says_what_kind_each_parameter_is() -> None:
 
 
 if __name__ == "__main__":
-    LISTING.write_text(listing())
+    LISTING.write_text(listing(), encoding="utf-8")
     sys.stdout.write(f"Wrote {LISTING.relative_to(ROOT)}.\n")
