@@ -90,3 +90,13 @@ def test_a_meter_needs_a_rate() -> None:
 def test_a_meter_says_what_it_counts() -> None:
     meter, _ = new_meter()
     assert repr(meter) == "Meter(key='user:1', rates=('3/60s',), scope='chat')"
+
+
+async def test_a_meter_with_no_scope_counts_where_a_hit_with_none_does() -> None:
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
+    meter = Meter(limiter, "user:1", "2/minute")
+    assert (await meter.hit()).remaining == 1
+    assert (await limiter.hit("user:1", "2/minute")).remaining == 0
+    assert repr(meter) == "Meter(key='user:1', rates=('2/60s',), scope=None)"
+    with pytest.raises(ValueError, match="scope must not be empty"):
+        Meter(limiter, "user:1", "2/minute", scope="")

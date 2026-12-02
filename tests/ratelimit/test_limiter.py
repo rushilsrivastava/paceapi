@@ -173,7 +173,7 @@ async def test_the_buckets_of_one_call_share_a_cluster_slot() -> None:
     limiter = Limiter(store, clock=FrozenClock(), prefix="a{b}")
     await limiter.hit("user:1", "1/second", "5/minute", "100/hour", scope="GET /items/{item_id}")
     await limiter.hit("user:2", "1/second", "5/minute", scope="GET /items/{item_id}")
-    await limiter.hit("user:1", "1/second", "5/minute", scope="")
+    await limiter.hit("user:1", "1/second", "5/minute")
     one, other_caller, other_scope = hash_tags(store)
     assert len(store.calls[0]) == 3
     assert len(one) == len(other_caller) == len(other_scope) == 1
@@ -269,6 +269,27 @@ async def test_a_failing_store_can_be_made_to_raise_the_original_error() -> None
     with pytest.raises(RuntimeError, match="store is down"):
         await limiter.hit("u", "5/minute")
     assert [e.outcome for e in seen.errors] == ["raise"]
+
+
+async def test_no_scope_is_none_and_an_empty_one_is_refused() -> None:
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
+    first = await limiter.hit("user:1", "2/minute")
+    second = await limiter.hit("user:1", "2/minute", scope=None)
+    assert (first.remaining, second.remaining) == (1, 0)  # one bucket
+    with pytest.raises(ValueError, match="scope must not be empty"):
+        await limiter.hit("user:1", "2/minute", scope="")
+    with pytest.raises(ValueError, match="scope must not be empty"):
+        await limiter.hit("user:1", "2/minute", scope="  ")
+    with pytest.raises(TypeError, match="scope must be a string or None"):
+        await limiter.hit("user:1", "2/minute", scope=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+async def test_a_count_with_no_scope_tells_observers_none() -> None:
+    seen = Recorder()
+    limiter = Limiter(clock=FrozenClock(), observers=[seen])
+    await limiter.hit("u", "5/minute")
+    await limiter.hit("u", "5/minute", scope="search")
+    assert [event.scope for event in seen.decisions] == [None, "search"]
 
 
 async def test_observers_see_each_combined_decision() -> None:

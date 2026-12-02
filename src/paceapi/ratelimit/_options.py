@@ -115,6 +115,27 @@ def yes_or_no(value: object) -> bool:
     return value
 
 
+def scope_text(scope: object) -> str:
+    """Read the scope of a count, where `None` is none, as the text its bucket is named by.
+
+    Raises:
+        TypeError: If it is neither text nor `None`.
+        ValueError: If it is empty.
+    """
+    if scope is None:
+        return ""
+    if not isinstance(scope, str):
+        msg = (
+            f"scope must be a string or None, not {type(scope).__name__}; "
+            "convert it first, for example with str()."
+        )
+        raise TypeError(msg)
+    if not scope.strip():
+        msg = "scope must not be empty; leave it out, or pass None, for a count with no scope."
+        raise ValueError(msg)
+    return scope
+
+
 def check_text(**parts: object) -> None:
     """Make sure the key and scope are strings, and say so plainly if not."""
     for name, value in parts.items():

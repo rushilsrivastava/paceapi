@@ -29,6 +29,7 @@ class Scopes:
         self.seen: list[str] = []
 
     def on_decision(self, event: DecisionEvent) -> None:
+        assert event.scope is not None  # a limit on a route always has one
         self.seen.append(event.scope)
 
     def on_store_error(self, event: StoreErrorEvent) -> None:

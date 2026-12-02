@@ -27,7 +27,8 @@ class DecisionEvent:
 
     Attributes:
         key: Who the request was counted against.
-        scope: What the request was counted for.
+        scope: What the request was counted for. `None` for a count with
+            no scope.
         cost: How much the request cost. Zero is a look.
         decision: The decision the caller received.
         forced: Whether the cost was counted even if it did not fit, as
@@ -42,7 +43,7 @@ class DecisionEvent:
     """
 
     key: str
-    scope: str
+    scope: str | None
     cost: int
     decision: Decision
     forced: bool = False

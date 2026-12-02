@@ -133,10 +133,9 @@ class OTelObserver:
         """Count a decision, and mark the current span if a request was turned away."""
         decision = event.decision
         kind = "look" if event.cost == 0 else "charge" if event.forced else "count"
-        told = {
-            "paceapi.rate_limit.scope": event.scope,
-            "paceapi.rate_limit.result": "allowed" if decision.allowed else "denied",
-        }
+        told = {"paceapi.rate_limit.result": "allowed" if decision.allowed else "denied"}
+        if event.scope is not None:
+            told["paceapi.rate_limit.scope"] = event.scope
         if self._rate:
             told["paceapi.rate_limit.rate"] = str(decision.rate)
         self._decisions.add(1, {**told, "paceapi.rate_limit.kind": kind})

@@ -59,11 +59,11 @@ async def test_a_rate_that_stands_for_no_limit_is_counted_in_redis(
 async def test_looking_at_a_limit_in_redis_counts_nothing(redis_client: Redis, prefix: str) -> None:
     limiter = Limiter(RedisStore(redis_client), prefix=prefix)
     for _ in range(5):
-        seen = await look(limiter, "user:1", ["2/hour"], scope="")
+        seen = await look(limiter, "user:1", ["2/hour"], scope=None)
         assert (seen.decision.allowed, seen.decision.remaining, seen.paid) == (True, 2, 0)
     for _ in range(2):
         await limiter.hit("user:1", "2/hour")
-    out = await look(limiter, "user:1", ["2/hour"], scope="")
+    out = await look(limiter, "user:1", ["2/hour"], scope=None)
     assert (out.decision.allowed, out.decision.remaining, out.paid) == (False, 0, 0)
     # The sliding window can ask for up to two periods: this one has to end and then fade.
     assert 0 < out.decision.retry_after <= 2 * 3600

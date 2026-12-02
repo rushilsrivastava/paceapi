@@ -17,6 +17,7 @@ from paceapi.ratelimit._options import (
     check_kinds,
     check_options,
     check_text,
+    scope_text,
     whole_cost,
     yes_or_no,
 )
@@ -155,7 +156,12 @@ class Limiter:
         )
 
     async def hit(
-        self, key: str, *rates: RateLike, cost: int = 1, scope: str = "", force: bool = False
+        self,
+        key: str,
+        *rates: RateLike,
+        cost: int = 1,
+        scope: str | None = None,
+        force: bool = False,
     ) -> Decision:
         """Count a cost against one or more rates and say whether it fits.
 
@@ -168,7 +174,7 @@ class Limiter:
                 objects or text such as `"100/minute"`. At least one.
             cost: How much this counts for. Zero looks without counting.
             scope: What is being limited, such as a route. Each scope keeps
-                its own counts for the same key.
+                its own counts for the same key. `None` is no scope.
             force: Count the cost even if it does not fit. Use it for costs
                 that are only known after the work is done. Such a cost is
                 counted even if whoever is waiting for the answer is
@@ -183,22 +189,24 @@ class Limiter:
             the longest wait, or else the one with the least remaining.
 
         Raises:
-            TypeError: If no rate is given, the key or scope is not a
-                string, or the cost is not a whole number.
-            ValueError: If the cost is negative.
+            TypeError: If no rate is given, the key is not a string, the
+                scope is neither a string nor `None`, or the cost is not a
+                whole number.
+            ValueError: If the cost is negative, or the scope is empty.
             InvalidRateError: If a rate given as text cannot be read.
         """
         if not rates:
             msg = "hit() needs at least one rate, such as '100/minute'."
             raise TypeError(msg)
         cost = whole_cost(cost)
-        check_text(key=key, scope=scope)
+        check_text(key=key)
+        where = scope_text(scope)
         distinct = tuple(dict.fromkeys(as_rate(rate) for rate in rates))
         if not self.enabled:
             return open_decision(distinct[0])
 
         buckets = [
-            Bucket(self._bucket_key(scope, key, rate), self._algorithm, rate) for rate in distinct
+            Bucket(self._bucket_key(where, key, rate), self._algorithm, rate) for rate in distinct
         ]
         counting = self._counted(key, scope, buckets, cost=cost, force=force)
         if force and self._waits and can_time():
@@ -209,7 +217,7 @@ class Limiter:
         return await counting
 
     async def _counted(
-        self, key: str, scope: str, buckets: Sequence[Bucket], *, cost: int, force: bool
+        self, key: str, scope: str | None, buckets: Sequence[Bucket], *, cost: int, force: bool
     ) -> Decision:
         now = None if self._clock is None else self._clock.now()
         counted, seconds = await self._guard.apply(buckets, cost=cost, force=force, now=now)
