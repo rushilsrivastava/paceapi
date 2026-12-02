@@ -56,7 +56,7 @@ def asked(cache_control: Sequence[str], pragma: Sequence[str] = ()) -> Asked:
         return Asked(anew="no-cache" in said, unkept=False)
     unkept = "no-store" in said
     age = said.get("max-age", "1")
-    at_once = age is None or not age.isascii() or not age.isdigit() or int(age) == 0
+    at_once = age is None or not age.isascii() or not age.isdigit() or not age.strip("0")
     return Asked(anew=unkept or "no-cache" in said or at_once, unkept=unkept)
 
 

@@ -39,6 +39,7 @@ def test_a_request_can_ask_for_a_response_made_for_it(asking: dict[str, str]) ->
         after = client.get("/count")
         assert after.json() == 2  # and what was made for it is what is kept now
         assert after.headers["cache-status"].startswith("paceapi; hit")
+    assert kept.watching.told == ["miss", "set", "miss", "set", "hit"]
 
 
 def test_a_request_can_ask_that_nothing_be_kept() -> None:
@@ -106,10 +107,11 @@ def test_a_client_is_told_what_it_may_keep_only_as_far_as_the_route_says() -> No
     with TestClient(counting(kept)) as client:
         assert "cache-control" not in client.get("/count").headers
         assert "cache-control" not in client.get("/count").headers
-    with TestClient(counting(Kept(), private=True)) as client:
+    whose = ["Authorization"]  # what tells one user's from another's, here
+    with TestClient(counting(Kept(), private=True, vary=whose)) as client:
         assert client.get("/count").headers["cache-control"] == "private"
         assert client.get("/count").headers["cache-control"] == "private"
-    with TestClient(counting(Kept(), private=True, client_ttl=30)) as client:
+    with TestClient(counting(Kept(), private=True, vary=whose, client_ttl=30)) as client:
         assert client.get("/count").headers["cache-control"] == "private, max-age=30"
         assert client.get("/count").headers["cache-control"] == "private, max-age=30"
 

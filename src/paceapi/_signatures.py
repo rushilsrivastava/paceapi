@@ -3,7 +3,7 @@
 import inspect
 from collections.abc import Callable
 from types import UnionType
-from typing import Annotated, Any, Union, get_args, get_origin
+from typing import Annotated, Any, Union, cast, get_args, get_origin
 
 from starlette.requests import HTTPConnection
 
@@ -37,8 +37,9 @@ def evaluated(function: Callable[..., object]) -> inspect.Signature:
     """A function's signature, with its annotations as objects where they can be read.
 
     Under `from __future__ import annotations` they are text, to be read
-    against the module they were written in. Whatever cannot be read
-    stays as text, and says nothing either way.
+    against the module they were written in. One that cannot be read
+    stays as text and says nothing either way, and the others are read
+    all the same.
 
     Raises:
         TypeError: If it is not something that can be called.
@@ -47,8 +48,27 @@ def evaluated(function: Callable[..., object]) -> inspect.Signature:
     try:
         return inspect.signature(function, eval_str=True)
     except Exception:  # noqa: BLE001 - an annotation is code, and can fail as any code can
-        # Most often a name that exists only for the type checker.
-        return inspect.signature(function)
+        signature = inspect.signature(function)
+    # One of them could not be read: most often a name that exists only for the type
+    # checker. Each of the others is still read, where it was written.
+    names: dict[str, object] = getattr(inspect.unwrap(function), "__globals__", {})
+    return signature.replace(
+        parameters=[
+            each.replace(annotation=_read(each.annotation, names))
+            for each in signature.parameters.values()
+        ],
+        return_annotation=_read(signature.return_annotation, names),
+    )
+
+
+def _read(annotation: object, names: dict[str, object]) -> object:
+    """One annotation as an object, or as it was if it cannot be read."""
+    if not isinstance(annotation, str):
+        return annotation
+    try:
+        return cast("object", eval(annotation, names))  # noqa: S307 - the module's own text
+    except Exception:  # noqa: BLE001 - as above
+        return annotation
 
 
 def _is_injected(parameter: inspect.Parameter) -> bool:

@@ -117,7 +117,10 @@ def test_a_response_that_sets_a_cookie_is_never_kept() -> None:
 
     with TestClient(app) as client:
         for path in ("/built", "/returned"):
-            first, second = client.get(path), client.get(path)
+            first = client.get(path)
+            client.cookies.clear()  # or the next request would say who it is from
+            second = client.get(path)
+            client.cookies.clear()
             assert first.text != second.text
             assert "session=ada" in second.headers["set-cookie"]
             assert second.headers["cache-status"] == MADE

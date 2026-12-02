@@ -43,11 +43,19 @@ def test_what_is_added_goes_before_whatever_takes_the_rest() -> None:
     assert list(signature.parameters) == ["item_id", "rest", REQUEST, RESPONSE, "more"]
 
 
-def test_annotations_that_cannot_be_read_are_left_as_they_are() -> None:
-    # A name that exists only for the type checker. FastAPI is left to make of it what it can.
+def test_an_annotation_that_cannot_be_read_is_left_as_it_is_and_the_others_are_read() -> None:
+    # A name that exists only for the type checker. FastAPI is left to make of it what it
+    # can, and must not be left to read the rest against the wrong module.
     signature = Hidden(endpoints.unreadable).signature
     assert signature.parameters["price"].annotation == "Decimal"
+    assert signature.parameters["item_id"].annotation is int
+    assert signature.return_annotation is endpoints.Profile
     assert list(signature.parameters) == ["item_id", "price", REQUEST, RESPONSE]
+
+
+def test_a_request_asked_for_with_a_note_on_it_is_still_the_endpoints_own() -> None:
+    signature = Hidden(endpoints.annotated).signature
+    assert list(signature.parameters) == ["request", "item_id", RESPONSE]
 
 
 def test_what_was_added_is_taken_out_of_a_call_again() -> None:

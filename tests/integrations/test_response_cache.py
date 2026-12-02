@@ -67,7 +67,7 @@ def test_a_kept_response_is_never_sent_to_someone_who_has_not_been_let_in() -> N
         return Profile(id=user.id)
 
     @app.get("/secret", dependencies=[Depends(current_user)])
-    @kept.pages.response("secret")
+    @kept.pages.response("secret", shared=True)
     async def secret() -> dict[str, str]:
         kept.called()
         return {"secret": "yes"}
@@ -256,7 +256,7 @@ def test_an_endpoint_that_is_not_async_is_run_as_fastapi_runs_it() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/sync/{item_id}")
-    @kept.pages.response("sync")
+    @kept.users.response("sync", scope=user_id)
     def sync(item_id: int, user: CurrentUser) -> dict[str, object]:
         return {"item": item_id, "user": user.name, "made": kept.called()}
 

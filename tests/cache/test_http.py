@@ -46,6 +46,12 @@ def test_what_a_request_asks_of_a_cache(cache_control_lines: list[str], expected
     assert asked(cache_control_lines) == expected
 
 
+def test_a_number_too_long_to_be_one_is_read_all_the_same() -> None:
+    # Python will not turn five thousand digits into a number. Any client can send them.
+    assert asked(["max-age=" + "9" * 5000]) == Asked(anew=False, unkept=False)
+    assert asked(["max-age=" + "0" * 5000]) == Asked(anew=True, unkept=False)
+
+
 def test_pragma_is_read_only_when_there_is_no_cache_control() -> None:
     # RFC 9111, 5.4: for the clients that say it the old way.
     assert asked([], ["no-cache"]) == Asked(anew=True, unkept=False)

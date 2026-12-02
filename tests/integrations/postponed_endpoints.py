@@ -59,6 +59,16 @@ async def unreadable(item_id: int, price: Decimal) -> Profile:
     return Profile(id=item_id, bio=str(price))
 
 
+async def annotated(request: Annotated[Request, "the request"], item_id: int) -> Profile:
+    return Profile(id=item_id, bio=request.url.path)
+
+
+def a_price() -> Decimal:
+    from decimal import Decimal  # noqa: PLC0415 - at the top it is for the type checker only
+
+    return Decimal("9.50")
+
+
 def router(cache: Cache, calls: list[str]) -> APIRouter:
     """Routes whose responses are kept, and one that makes them out of date."""
     users = cache.namespace("user")
@@ -75,6 +85,25 @@ def router(cache: Cache, calls: list[str]) -> APIRouter:
     def sync(user: CurrentUser) -> Profile:
         calls.append("sync")
         return Profile(id=user.id, bio="sync")
+
+    @routes.get("/priced")
+    @users.response("priced", scope=whose)
+    async def priced(
+        user: CurrentUser,
+        price: Decimal = Depends(a_price),  # noqa: B008, FAST002 - the form that needs no readable type
+    ) -> Profile:
+        # `Decimal` exists only for the type checker here, as a session's type often does.
+        calls.append("priced")
+        return Profile(id=user.id, bio=str(price))
+
+    @routes.put("/priced")
+    @users.invalidates("priced", scope=whose)
+    async def reprice(
+        user: CurrentUser,
+        price: Decimal = Depends(a_price),  # noqa: B008, FAST002 - the form that needs no readable type
+    ) -> Profile:
+        calls.append("reprice")
+        return Profile(id=user.id, bio=str(price))
 
     @routes.put("/me")
     @users.invalidates("profile", scope=whose)

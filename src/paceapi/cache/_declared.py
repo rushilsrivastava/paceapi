@@ -10,6 +10,7 @@ import typing
 from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
+from paceapi._signatures import evaluated
 from paceapi.cache._handle import Handle
 from paceapi.cache._keys import encoded
 from paceapi.cache._values import Codec
@@ -133,17 +134,15 @@ def returned(function: Callable[..., object], owner: str) -> type[object] | None
     Raises:
         TypeError: If it says so in a way that cannot be worked out here.
     """
-    try:
-        hints = typing.get_type_hints(function, include_extras=True)
-    except Exception as error:
+    said: object = evaluated(function).return_annotation
+    if isinstance(said, str):
         # An annotation is code, and can fail in any way code can: most often a name
         # that exists only for a type checker.
-        msg = (
-            f"what {owner}() returns cannot be worked out ({type(error).__name__}: {error}). "
-            "Say it with type=."
-        )
-        raise TypeError(msg) from error
-    return typed(hints.get("return"))
+        msg = f"what {owner}() returns cannot be worked out ({said!r}). Say it with type=."
+        raise TypeError(msg)
+    if said is inspect.Signature.empty:
+        return None
+    return typed(type(None) if said is None else said)
 
 
 def typed(kind: object) -> type[object] | None:

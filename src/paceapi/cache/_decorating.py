@@ -109,6 +109,7 @@ class Decorating:
         type: type[object] | None = None,
         client_ttl: float | None = None,
         private: bool = False,
+        shared: bool = False,
         vary: Sequence[str] = (),
         methods: Sequence[str] = ("GET", "HEAD"),
     ) -> decorators.EndpointDecorator:
@@ -120,22 +121,36 @@ class Decorating:
         async def preferences(user: CurrentUser, db: Db) -> Preferences: ...
         ```
 
-        It goes under the route decorator, on the endpoint itself, which
-        FastAPI calls after every dependency of the route. So a kept
-        response is never sent to a request that authentication turned
-        away. Plain Starlette endpoints can be decorated as well.
+        It goes on the endpoint itself, under the route decorator and
+        under anything else that checks the request. FastAPI calls an
+        endpoint after every dependency of its route, so a kept response
+        is never sent to a request that authentication turned away. On a
+        plain Starlette endpoint, which has no dependencies, whatever is
+        to run before a kept response is sent has to be a decorator
+        written above this one.
 
         A response is told by the request: its method, the route as it was
         declared, the path and query parameters, and the headers named in
         `vary`. The endpoint's other arguments are no part of it, so a
         session or a client among them does no harm.
 
+        What is kept with nothing to say whose it is, is for anyone. A
+        request that says who it is from, with an `Authorization` header
+        or a cookie, is not anyone: it is answered by the endpoint and
+        nothing is kept for it, or one caller's response would be sent to
+        the next. Say whose each response is with `scope`, or what tells
+        callers apart with `key` or `vary`; or `shared=True`, where
+        everyone who is let in is sent the same.
+
         An endpoint that returns a `Response` has its status, headers and
         bytes kept, and they are sent again as they were. Anything else is
         kept as the type the endpoint returns, and FastAPI makes a response
-        of it each time. Nothing is kept of a response that did not
-        succeed, sets a cookie, is streamed, has a background task, or
-        says `no-store`. Requests that arrive together while nothing is
+        of it each time, with what the endpoint put on its `Response`
+        parameter. Nothing is kept of a response that did not succeed,
+        sets a cookie, is streamed, has a background task, says `no-store`
+        or `no-cache`, or depends on a request header that `vary` does
+        not name; nor of one that says it is `private`, unless it is kept
+        for one entity. Requests that arrive together while nothing is
         kept each call the endpoint.
 
         Each response has an `ETag`, and a request whose `If-None-Match`
@@ -158,8 +173,13 @@ class Decorating:
                 says it in a way that cannot be kept.
             client_ttl: How many seconds whoever receives a response may
                 keep it, sent as `Cache-Control: max-age`. Apart from `ttl`.
-            private: Whether to send `Cache-Control: private`, so that no
-                cache between here and the user keeps what is for one user.
+            private: Whether each response is for one user: it is sent
+                with `Cache-Control: private`, so that no cache between
+                here and the user keeps it. It keeps nothing apart by
+                itself, and is refused without `scope`, `key`, or a
+                `vary` that names `Authorization` or `Cookie`.
+            shared: Whether one response is shared by every caller who is
+                let in, although their requests say who they are from.
             vary: Request headers the response depends on. They are part
                 of what tells responses apart, and are sent as `Vary`.
             methods: The methods whose responses are kept. One that has a
@@ -171,8 +191,10 @@ class Decorating:
 
         Raises:
             TypeError: If an option is of the wrong kind, no time to live
-                is known, or `methods` names a method with a body and
-                there is no `key`.
+                is known, `methods` names a method with a body and there
+                is no `key`, `private` is asked for with nothing to tell
+                users apart, or the endpoint yields its response or is a
+                WebSocket endpoint.
             ValueError: If a time is out of range, `vary` names `*`, or
                 `methods` names nothing.
         """
@@ -188,6 +210,7 @@ class Decorating:
             kind=type,
             client_ttl=client_ttl,
             private=private,
+            shared=shared,
             vary=vary,
             methods=methods,
         )

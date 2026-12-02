@@ -4,7 +4,6 @@ import json
 from dataclasses import KW_ONLY, dataclass
 from typing import Final, cast, final
 
-from paceapi.cache._http import etag
 from paceapi.cache.serializers import Serializer
 
 _NOT_ONE: Final = "not a kept response"
@@ -16,7 +15,8 @@ class Kept:
     """A response as it is kept.
 
     Attributes:
-        status: Its status code.
+        status: Its status code, or 0 for a returned value whose endpoint
+            set none: the route's own is sent.
         headers: The headers it is sent with again, names in lower case.
         etag: Its entity tag.
         payload: The body of a response the endpoint built itself, or what
@@ -32,19 +32,6 @@ class Kept:
     value: object = None
     _: KW_ONLY
     built: bool = False
-
-    @classmethod
-    def of_value(cls, value: object, payload: bytes) -> "Kept":
-        """Keep what an endpoint returned, to be made a response of again each time.
-
-        Its entity tag is weak: the bytes that are sent are written anew
-        for each response, and are only promised to mean the same.
-
-        Args:
-            value: What the endpoint returned.
-            payload: The value as the namespace's serializer wrote it.
-        """
-        return cls(200, (), etag(payload, weak=True), payload, value)
 
 
 @final

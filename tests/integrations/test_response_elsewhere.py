@@ -1,14 +1,19 @@
 """`@ns.response` where FastAPI is not what calls it, and where annotations are text."""
 
 import inspect
+import threading
+from collections.abc import AsyncIterator, Iterator
+from typing import Annotated
 
-from fastapi import FastAPI
+import pytest
+from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
+from starlette.websockets import WebSocket
 
 from paceapi import Cache
 from paceapi.testing import FrozenClock
@@ -73,7 +78,13 @@ def test_endpoints_whose_annotations_are_text_are_read_where_they_were_written()
         assert calls == ["me", "sync"]
         assert client.put("/me", headers=ADA).json() == {"id": 1, "bio": "changed"}
         assert client.get("/me?q=x", headers=ADA).headers["cache-status"] == STORED
-    assert calls == ["me", "sync", "change", "me"]
+        assert calls == ["me", "sync", "change", "me"]
+        # One annotation that cannot be read does not leave the others unread.
+        for _ in range(2):
+            assert client.get("/priced", headers=ADA).json() == {"id": 1, "bio": "9.50"}
+        assert client.put("/priced", headers=ADA).json() == {"id": 1, "bio": "9.50"}
+        assert client.get("/priced", headers=ADA).headers["cache-status"] == STORED
+    assert calls[4:] == ["priced", "reprice", "priced"]
 
 
 def test_a_function_that_invalidates_says_what_it_takes_as_it_was_written() -> None:
@@ -86,3 +97,62 @@ def test_a_function_that_invalidates_says_what_it_takes_as_it_was_written() -> N
     takes = inspect.signature(change.endpoint)
     assert takes.parameters["user"].annotation == postponed_endpoints.CurrentUser
     assert takes.return_annotation is postponed_endpoints.Profile
+
+
+def test_an_endpoint_that_is_not_async_is_run_away_from_the_event_loop() -> None:
+    kept, app = Kept(), FastAPI()
+
+    async def loop_thread() -> int:
+        return threading.get_ident()
+
+    @app.get("/where")
+    @kept.pages.response("where")
+    def where(on_the_loop: Annotated[int, Depends(loop_thread)]) -> bool:
+        return threading.get_ident() != on_the_loop
+
+    with TestClient(app) as client:
+        assert client.get("/where").json() is True
+
+
+class Greeter:
+    """An endpoint that is an object, as some apps write them."""
+
+    def __init__(self, kept: Kept) -> None:
+        self.kept = kept
+
+    async def __call__(self, request: Request) -> Response:
+        return PlainTextResponse(f"hello {self.kept.called()}")
+
+
+class SyncGreeter(Greeter):
+    def __call__(self, request: Request) -> Response:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride] - the sync form
+        return PlainTextResponse(f"hello {self.kept.called()}")
+
+
+def test_an_endpoint_that_is_an_object_is_kept_too() -> None:
+    kept = Kept()
+    routes = [
+        Route("/async", kept.pages.response("async")(Greeter(kept))),
+        Route("/sync", kept.pages.response("sync")(SyncGreeter(kept))),
+    ]
+    with TestClient(Starlette(routes=routes)) as client:
+        assert [client.get("/async").text for _ in range(2)] == ["hello 1", "hello 1"]
+        assert [client.get("/sync").text for _ in range(2)] == ["hello 2", "hello 2"]
+
+
+def test_what_cannot_have_its_response_kept_is_refused_where_it_is_decorated() -> None:
+    pages = Cache(ttl=60).namespace("page")
+
+    async def lines() -> AsyncIterator[int]:
+        yield 1
+
+    def rows() -> Iterator[int]:
+        yield 1
+
+    async def socket(websocket: WebSocket) -> None: ...
+
+    for streams in (lines, rows):
+        with pytest.raises(TypeError, match="yields its response a piece at a time"):
+            pages.response("stream")(streams)
+    with pytest.raises(TypeError, match="socket\\(\\) is a WebSocket endpoint"):
+        pages.response("socket")(socket)
