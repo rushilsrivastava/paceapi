@@ -127,11 +127,12 @@ reads from another store in the memory of the process, for `local_ttl`
 seconds. A value in steady demand then costs a round trip once in that time,
 and not once a request.
 
-What it gives up is exact. For up to `local_ttl` seconds after another process
-invalidates something, this one can still serve its copy. The process that
-makes a change sees it at once. So it suits what is read far more than it
-changes, and not what each user must read as they wrote it. Choose it for one
-cache, and give another cache the store itself.
+What it gives up is exact. For up to `local_ttl` seconds after anyone else
+changes something, this store can still serve its copy. Anyone else is another
+process, and also another `TieredStore` over the same store in this one. A
+change made through the same cache is seen through it at once. So it suits what
+is read far more than it changes, and not what each user must read as they
+wrote it. Choose it for one cache, and give another cache the store itself.
 
 A copy is timed by the process's own clock, which does not run while a machine
 is suspended. A virtual machine that is frozen and woken serves its copies for
