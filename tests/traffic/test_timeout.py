@@ -47,3 +47,12 @@ def test_options_that_make_no_sense_are_refused(
 ) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
         Deadline(*args, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+def test_a_deadline_is_switched_with_true_or_false_and_nothing_else() -> None:
+    deadline = Deadline(1)
+    deadline.enabled = False
+    assert not deadline.enabled
+    with pytest.raises(TypeError, match="enabled must be True or False"):
+        deadline.enabled = "yes"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]
+    assert not deadline.enabled
