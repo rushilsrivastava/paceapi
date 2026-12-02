@@ -173,7 +173,10 @@ def test_a_health_check_is_answered_whatever_the_app_is_doing() -> None:
         held = [await busy.take("everyone") for _ in range(2)]
         at_work = [shedder.admit("paid") for _ in range(3)]
         checks = [(await client.get("/healthz")).status_code for _ in range(8)]
-        others = [(await client.get("/reports/2026-11")).status_code for _ in range(2)]
+        # A paying customer is never shed: what turns these away is that no place is free.
+        others = [
+            (await client.get("/reports/2026-11", headers=PAID)).status_code for _ in range(2)
+        ]
         for place in (*held, *at_work):
             assert place is not None
             place.release()
@@ -186,4 +189,4 @@ def test_a_health_check_is_answered_whatever_the_app_is_doing() -> None:
 
     checks, others = asyncio.run(played())
     assert checks == [200] * 8
-    assert others == [503, 503]  # everything else still waits its turn for a place
+    assert others == [503, 503]  # everything else still needs a place, and there is none

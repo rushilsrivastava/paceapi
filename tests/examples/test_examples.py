@@ -835,6 +835,32 @@ def test_a_login_that_raises_its_own_error_counts_the_wrong_passwords_itself() -
         assert client.post("/login", json=other).status_code == 401  # another is not held up
 
 
+def test_a_burst_of_guesses_at_a_login_that_counts_for_itself_is_bounded() -> None:
+    # A meter looks on the way in and charges afterwards. Guesses that arrive together
+    # all look before any of them has been charged, so something has to bound the burst.
+    app, _ = build("login_own_errors")
+    guess = {"username": "ada", "password": "guess"}
+
+    async def burst() -> list[int]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            answers = await asyncio.gather(*(client.post("/login", json=guess) for _ in range(50)))
+        return [answer.status_code for answer in answers]
+
+    answers = asyncio.run(burst())
+    assert answers.count(401) == 20  # what the limit on every attempt lets in at once
+    assert answers.count(429) == 30
+
+
+def test_a_login_that_counts_for_itself_counts_each_address_apart() -> None:
+    app, _ = build("login_own_errors")
+    guess = {"username": "ada", "password": "guess"}
+    with TestClient(app, client=("203.0.113.7", 50000)) as one:
+        assert [one.post("/login", json=guess).status_code for _ in range(6)] == [401] * 5 + [429]
+    with TestClient(app, client=("198.51.100.9", 50000)) as other:
+        assert other.post("/login", json=guess).status_code == 401  # not held up by the first
+
+
 def test_login_attempts_counts_each_account_at_each_address_apart() -> None:
     app, _ = build("login_attempts")
     with TestClient(app, client=("203.0.113.7", 50000)) as here:
