@@ -74,6 +74,7 @@ from paceapi.stores.limiting import (
 )
 from paceapi.stores.redis import RedisStore
 from paceapi.testing import FrozenClock
+from paceapi.traffic.concurrency import Place
 
 
 def test_version_is_a_str() -> None:
@@ -766,3 +767,34 @@ def test_a_tiered_store_is_a_cache_store_over_another() -> None:
     # It hands on a lock by name at run time, and a name it has not got is still an error.
     with pytest.raises(AttributeError):
         _ = store.local_ttl  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType, reportUnknownMemberType]
+
+
+@pytest.mark.anyio
+async def test_a_concurrency_limit_gives_places_and_keeps_an_endpoints_type() -> None:
+    limit = paceapi.ConcurrencyLimit(2, wait=0.5, retry_after=3)
+    assert_type(limit.limit, int)
+    assert_type(limit.wait, float)
+    assert_type(limit.in_flight, int)
+    place = await limit.take("user:1")
+    assert_type(place, Place | None)
+    assert place is not None
+    assert_type(place.release(), None)
+
+    @limit.held(key="user_id")
+    async def report(user_id: int, month: str = "2026-11") -> dict[str, int]:
+        return {month: user_id}
+
+    assert_type(await report(1, month="2026-12"), dict[str, int])
+
+    @limit.held()
+    def plain(user_id: int) -> str:
+        return str(user_id)
+
+    assert_type(await plain(1), str)  # an endpoint that is not async is run in a thread
+    error = paceapi.ConcurrencyLimitExceeded(limit)
+    assert_type(error.limit, paceapi.ConcurrencyLimit)
+    with limit.disabled() as nothing:
+        assert_type(nothing, None)
+    # A limit is a whole number of places.
+    with pytest.raises(ValueError, match="limit must be a whole number"):
+        paceapi.ConcurrencyLimit("2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

@@ -21,6 +21,12 @@ they are defined, along with the extension points.
 
 ::: paceapi.cache.serializers
 
+## Traffic
+
+::: paceapi.traffic.concurrency
+
+::: paceapi.traffic.exceeded
+
 ## FastAPI
 
 ::: paceapi.integrations.fastapi
