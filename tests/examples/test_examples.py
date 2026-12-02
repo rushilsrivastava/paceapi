@@ -324,6 +324,18 @@ def test_deadline_stops_the_work_and_answers_504_on_a_route_and_on_the_whole_app
     assert db.log == ["stopped 2026-11", "stopped 2026-11"]  # neither was left running
 
 
+@pytest.mark.anyio
+async def test_the_load_shedding_examples_own_app_answers() -> None:
+    # As it is for whoever runs the file: its kitchen serves, and a request ends.
+    transport = httpx.ASGITransport(app=load("load_shedding").app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        try:
+            answer = await asyncio.wait_for(client.get("/menu"), 1)
+        except TimeoutError:
+            pytest.fail("the example's own app never answered")
+    assert (answer.status_code, answer.json()) == (200, "served")
+
+
 def test_load_shedding_turns_away_the_anonymous_first_and_never_who_pays() -> None:
     module = load("load_shedding")
     kitchen = module.Kitchen()

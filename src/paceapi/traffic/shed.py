@@ -18,7 +18,8 @@ class LoadShedder:
 
     place = shedder.admit("anonymous")
     if place is None:
-        ...  # turned away: the process is at half of what it can do, or more
+        # Turned away: the process is at half of what it can do, or more.
+        raise Overloaded(shedder)
     try:
         ...  # the work
     finally:

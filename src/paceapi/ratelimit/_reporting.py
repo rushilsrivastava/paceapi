@@ -72,8 +72,8 @@ class Reporter:
                 "A request's deadline passed after %.2f seconds in line for the rate-limit "
                 "store, before the store had time to answer it. More requests are coming "
                 "than the store answers in the time they have. One that runs out of time "
-                "is stopped, and is not counted. This is logged at most once every %d "
-                "seconds.",
+                "in line is stopped before it is counted. This is logged at most once "
+                "every %d seconds.",
                 waited,
                 INTERVAL,
             )

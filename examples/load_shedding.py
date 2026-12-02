@@ -59,4 +59,12 @@ def create_app(shedder: LoadShedder, kitchen: Kitchen) -> FastAPI:
 # plan. Paying customers are not named, and are never turned away by this.
 shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, in_flight=200, lag=0.25)
 # --8<-- [end:shedder]
-app = create_app(shedder, Kitchen())
+
+
+def a_kitchen_that_serves() -> Kitchen:
+    kitchen = Kitchen()
+    kitchen.serve.set()
+    return kitchen
+
+
+app = create_app(shedder, a_kitchen_that_serves())

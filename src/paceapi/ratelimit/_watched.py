@@ -103,16 +103,18 @@ class Watched:
                 decisions = await self._count(
                     ready, buckets, cost=cost, force=force, now=now, waited=waited
                 )
-                if self._timeout is not None and waited > self._timeout:
-                    # Said once the store has answered, when it is true that it answers.
-                    self._in_line(waited, self._timeout)
-                return decisions
         except asyncio.CancelledError:
             if in_line and passed():
                 # Its deadline passed before its turn came. That is the line's doing,
                 # and is said, or a request answered 504 here has no reason anywhere.
                 self._in_line(time.monotonic() - asked, None)
             raise
+        if self._timeout is not None and waited > self._timeout:
+            # Said once the store has answered, when it is true that it answers. And
+            # once the place at the store is given up: whoever is next in line is not
+            # kept waiting for a line of the log to be written.
+            self._in_line(waited, self._timeout)
+        return decisions
 
     async def _count(  # noqa: PLR0913 - the store's own arguments, and how long the line was
         self,
@@ -169,8 +171,10 @@ class Watched:
         says nothing about the store: held against it, a burst behind a store
         that is answering would look like an outage.
 
-        Where it was the line that took the time, that is said. Where it was
-        the request's own work, there is nothing to say of the store at all.
+        Where it was the line that took at least half of the time, that is
+        said. Where it was the request's own work, there is nothing to say of
+        the store or of its line: a request that came with no time left, to a
+        store nobody was waiting for, waited a moment for its turn all the same.
 
         Args:
             had: How many seconds the request's deadline gave it.
@@ -182,7 +186,7 @@ class Watched:
             late = TimeoutError(_LATE)
             self._failed(late, finder)
             self._late(late)
-        elif waited > at_the_store:
+        elif waited >= had / 2:
             self._in_line(waited, None)
 
     def _claim(self, *, only_look: bool = False) -> object | None:

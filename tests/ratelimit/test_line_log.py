@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import re
+import time
 from collections.abc import Sequence
 
 import pytest
@@ -63,10 +65,12 @@ class Steady:
     def __init__(self, seconds: float) -> None:
         self.inner = MemoryStore()
         self.seconds = seconds
+        self.calls = 0
 
     async def apply(
         self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None
     ) -> list[Decision]:
+        self.calls += 1
         await asyncio.sleep(self.seconds)
         return await self.inner.apply(buckets, cost=cost, force=force, now=now)
 
@@ -131,25 +135,35 @@ async def test_a_deadline_that_passes_in_line_is_said_and_is_not_the_stores_doin
     assert slow.calls == 1  # neither of them ever had the store
     assert seen.errors == []
     (said,) = [record.getMessage() for record in caplog.records]  # once, for the two
-    assert "deadline passed after 0.03 seconds in line for the rate-limit store" in said
+    assert re.search(
+        r"deadline passed after 0\.\d\d seconds in line for the rate-limit store", said
+    )
+    # True of one that never left the line, and all that is claimed.
+    assert "One that runs out of time in line is stopped before it is counted." in said
     assert caplog.records[0].levelno == logging.WARNING
 
 
 async def test_a_deadline_that_passes_at_the_front_of_the_line_is_said_as_the_lines_doing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # It waited 0.04 seconds for its turn, and its time was up 0.01 seconds into its call.
-    seen = Seen()
-    store = Queued(Steady(0.04), room=1)
+    # It waited six hundredths of a second for its turn, and its time was up four
+    # hundredths into its call.
+    seen, steady = Seen(), Steady(0.06)
+    store = Queued(steady, room=1)
     limiter = Limiter(store, store_timeout=5, observers=[seen])
     with caplog.at_level(logging.WARNING, logger="paceapi"):
         first = asyncio.ensure_future(limiter.hit("user:1", "100/minute"))
         await asyncio.sleep(0)
-        assert await under_a_deadline(limiter, 0.05) is None
+        assert await under_a_deadline(limiter, 0.1) is None
         assert (await first).allowed
+    assert steady.calls == 2  # it did reach the store, and was stopped there
     assert seen.errors == []
     (said,) = [record.getMessage() for record in caplog.records]
-    assert "deadline passed after 0.04 seconds in line for the rate-limit store" in said
+    assert re.search(
+        r"deadline passed after 0\.\d\d seconds in line for the rate-limit store", said
+    )
+    # It may have been counted by the time it was stopped: nothing says it was not.
+    assert "is not counted" not in said
 
 
 async def test_a_request_that_leaves_the_line_for_a_reason_of_its_own_says_nothing(
@@ -199,3 +213,51 @@ async def test_a_request_that_came_late_to_the_store_says_nothing_of_a_line(
     with caplog.at_level(logging.WARNING, logger="paceapi"), pytest.raises(TimeoutError):
         await request()
     assert caplog.records == []
+
+
+async def test_a_request_out_of_time_before_it_asked_says_nothing_of_a_line(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Its own work held the loop until its time was up. Nobody was in line, and it was
+    # stopped at its first wait at the store: neither the line nor the store took its time.
+    seen, steady = Seen(), Steady(0.01)
+    limiter = Limiter(Queued(steady, room=1), store_timeout=5, observers=[seen])
+
+    async def request() -> None:
+        async with asyncio.timeout(0.02) as running:
+            with under(running):
+                time.sleep(0.03)  # noqa: ASYNC251 - a held loop is what this is about
+                await limiter.hit("user:1", "100/minute")
+
+    with caplog.at_level(logging.WARNING, logger="paceapi"), pytest.raises(TimeoutError):
+        await request()
+    assert steady.calls == 1
+    assert seen.errors == []
+    assert caplog.records == []
+
+
+class WhatWasHeld(logging.Handler):
+    """Notes whether the store's one place was taken as each line of the log was written."""
+
+    def __init__(self, store: Queued) -> None:
+        super().__init__()
+        self.store = store
+        self.taken: list[bool] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        del record
+        self.taken.append(self.store.full)
+
+
+async def test_a_long_line_is_said_once_the_place_at_the_store_is_given_up() -> None:
+    # Writing to the log can take a while, and whoever is next in line is not kept for it.
+    slow = Gated()
+    store = Queued(slow, room=1)
+    limiter = Limiter(store, store_timeout=0.03)
+    log, noting = logging.getLogger("paceapi"), WhatWasHeld(store)
+    log.addHandler(noting)
+    try:
+        await behind_a_slow_call(limiter, store, slow, for_seconds=0.08)
+    finally:
+        log.removeHandler(noting)
+    assert noting.taken == [False]
