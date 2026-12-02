@@ -98,9 +98,15 @@ class Backend:
         """Whether the cache is on."""
         return self.switch.enabled
 
-    async def _settle(self) -> None:
-        """Make out of date what was kept before a change that was dropped while off."""
+    async def _on(self) -> bool:
+        """Whether the store may be asked, once what is owed for the time it was off is made good.
+
+        What was kept before a change that was dropped is made out of date
+        first. The cache may be turned off while that is done, so it is
+        asked again afterwards.
+        """
         await self.switch.settle(lambda: self._store.replace(cache_token(self.prefix)))
+        return self.enabled
 
     async def read(self, where: Place) -> tuple[bytes | None, tuple[str, ...] | None, float]:
         """Read a value, if it is there and nothing it was written under has changed.
@@ -110,11 +116,11 @@ class Backend:
             to hand back, or `None` if the store failed; and how many
             seconds the store will keep the value for.
         """
-        if not self.enabled:
-            return None, None, 0.0  # as from a store that cannot be read: made, and not kept
         try:
             async with asyncio.timeout(self._timeout):
-                await self._settle()
+                if not await self._on():
+                    # As from a store that cannot be read: the value is made, and not kept.
+                    return None, None, 0.0
                 entry, current = await self._store.read(where.key, where.tokens, now=self._now())
         except Exception as error:  # noqa: BLE001 - a store that fails, or is too slow, is a miss
             self.failed(where.about, "get", error)
@@ -149,27 +155,28 @@ class Backend:
         Returns:
             Whether it was kept.
         """
-        if not self.enabled:
-            if must:
-                self.switch.dropped()  # asked for outright: a change, and not a value made
-            self.tell(where.about, "skip")
-            return False
+        kept: bool | None = None
         try:
             async with asyncio.timeout(self._timeout):
-                await self._settle()
-                kept = await self._store.write(
-                    where.key,
-                    value,
-                    tokens=where.tokens,
-                    seen=seen,
-                    ttl=ttl,
-                    now=self._now(),
-                    renew=renew,
-                )
+                if await self._on():
+                    kept = await self._store.write(
+                        where.key,
+                        value,
+                        tokens=where.tokens,
+                        seen=seen,
+                        ttl=ttl,
+                        now=self._now(),
+                        renew=renew,
+                    )
         except Exception as error:
             self.failed(where.about, "set", error)
             if must:
                 raise
+            return False
+        if kept is None:
+            if must:
+                self.switch.dropped()  # asked for outright: a change, and not a value made
+            self.tell(where.about, "skip")
             return False
         if kept:
             self.tell(where.about, "set")
@@ -177,18 +184,17 @@ class Backend:
 
     async def remove(self, where: Place, renew: str) -> None:
         """Remove one value, and renew a token in the same step."""
-        if not self.enabled:
-            self.switch.dropped()
-            self.tell(where.about, "skip")
-            return
         try:
             async with asyncio.timeout(self._timeout):
-                await self._settle()
-                await self._store.remove(where.key, renew=renew)
+                on = await self._on()
+                if on:
+                    await self._store.remove(where.key, renew=renew)
         except Exception as error:
             self.failed(where.about, "delete", error)
             raise
-        self.tell(where.about, "delete")
+        if not on:
+            self.switch.dropped()
+        self.tell(where.about, "delete" if on else "skip")
 
     async def replace(self, token: str, about: About, doing: CacheOperation) -> bool:
         """Give a token a new value, which makes everything written under it stale.
@@ -196,17 +202,17 @@ class Backend:
         Returns:
             Whether it was done: not while the cache is off.
         """
-        if not self.enabled:
-            self.switch.dropped()
-            return False
         try:
             async with asyncio.timeout(self._timeout):
-                await self._settle()
-                await self._store.replace(token)
+                on = await self._on()
+                if on:
+                    await self._store.replace(token)
         except Exception as error:
             self.failed(about, doing, error)
             raise
-        return True
+        if not on:
+            self.switch.dropped()
+        return on
 
     async def sweep(self, prefix: str, about: About) -> int:
         """Remove every value whose key starts with a prefix.

@@ -71,6 +71,10 @@ async def made_once(
             # go. Or the tokens have changed: then what is being made is out of date
             # already, and the lock to ask for is another.
             seen, pause = current, min(pause * 1.5, _LONGEST_LOOK)
+            if not backend.switch.enabled:
+                # Turned off while it waited: no lock is asked for, and the value is made.
+                # Asked of the switch itself, as a type checker takes the answer above to stand.
+                break
             lock = lock_name(where, seen)
             held = await backend.locks.acquire(where.about, lock)
     try:

@@ -52,14 +52,21 @@ class ClientIP:
     name. Say `trust_unix_socket=True` for that.
 
     Args:
-        trusted_proxies: The addresses or CIDR ranges of your own proxies.
+        trusted_proxies: The addresses or CIDR ranges of your own proxies,
+            and of nothing else. An address named here is skipped when the
+            caller is read from the header, so a caller inside a range that
+            is too wide is counted as whoever it says it is.
         ipv6_prefix: IPv6 callers are grouped by a prefix of this many bits,
             since one subscriber controls a whole /64. Use 128 for exact
             addresses.
         trust_unix_socket: Treat a connection that has no address for the
             other end, as one over a Unix socket has not, as coming from a
             trusted proxy. Only a process on the same machine can open such
-            a connection.
+            a connection, and every one that can is believed: say this only
+            where nothing but your proxy can open the socket, and the proxy
+            adds the address it saw to `X-Forwarded-For`. Passed on as the
+            caller wrote it, the header lets the caller choose who it is
+            counted as.
 
     Raises:
         ValueError: If a trusted proxy is not an address or range, or the

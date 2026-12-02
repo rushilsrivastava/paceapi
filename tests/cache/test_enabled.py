@@ -59,6 +59,8 @@ class Recording:
     async def replace(self, token: str) -> None:
         await self._note(f"replace {token}")
         await self.inner.replace(token)
+        if "replaced" in self.at:
+            await self.at["replaced"]()
 
     async def sweep(self, prefix: str) -> int:
         await self._note("sweep")
@@ -376,6 +378,102 @@ async def test_everyone_waits_for_what_is_owed_to_be_made_good() -> None:
     may_go.set()
     assert await asyncio.gather(*reading) == [None, None, None]
     assert store.asked.count("replace pace:t") == 1
+
+
+async def test_a_change_dropped_while_what_is_owed_is_being_made_good_is_owed_as_well() -> None:
+    # The token has been replaced in the store and the answer is on its way back. In that
+    # moment another worker keeps a value under the new token, and this one is turned off
+    # and told of a change to it. That change is a debt of its own: the first replacement
+    # must not settle it.
+    store = Recording()
+    cache = Cache(store, ttl=60)
+    things = cache.namespace("thing")
+    elsewhere = Cache(store.inner, ttl=60).namespace("thing")
+    await things.set("name", "Ada")
+    with cache.disabled():
+        await things.delete("name")
+
+    async def meanwhile() -> None:
+        del store.at["replaced"]
+        await elsewhere.set("name", "Bob")
+        with cache.disabled():
+            await things.delete("name")  # Bob is out of date now, and nothing was told
+
+    store.at["replaced"] = meanwhile
+    assert await things.get("name") is None  # not Bob
+    assert store.asked.count("replace pace:t") == 2
+
+
+async def test_a_cache_turned_off_while_what_is_owed_is_made_good_asks_nothing_more() -> None:
+    store = Recording()
+    cache = Cache(store, ttl=60)
+    things = cache.namespace("thing")
+    await things.set("name", "Ada")
+    with cache.disabled():
+        await things.delete("name")
+
+    async def turned_off() -> None:
+        cache.enabled = False
+
+    store.at["replaced"] = turned_off
+    asked = len(store.asked)
+    assert await things.get("name") is None
+    assert store.asked[asked:] == ["replace pace:t"]  # and no read after it
+    # A change asked for at such a moment is dropped like any other, and owed.
+    cache.enabled = True
+    with cache.disabled():
+        await things.delete("name")
+    asked = len(store.asked)
+    await things.set("name", "Grace")  # settles, is turned off meanwhile, and is not written
+    assert store.asked[asked:] == ["replace pace:t"]
+    del store.at["replaced"]
+    cache.enabled = True
+    assert await things.get("name") is None
+    assert store.asked[asked:] == ["replace pace:t", "replace pace:t", "read"]
+
+
+async def test_nobody_starts_making_good_what_is_owed_once_the_cache_is_off() -> None:
+    store, watching = Recording(), Watching()
+    cache = Cache(store, ttl=60, observers=[watching])
+    things = cache.namespace("thing")
+    with cache.disabled():
+        await things.delete("name")
+
+    async def fails_and_is_turned_off() -> None:
+        await asyncio.sleep(0.01)  # long enough for the other reader to be waiting
+        cache.enabled = False
+        msg = "the store is down"
+        raise ConnectionError(msg)
+
+    store.at["replace pace:t"] = fails_and_is_turned_off
+    assert list(await asyncio.gather(things.get("name"), things.get("name"))) == [None, None]
+    assert store.asked == ["replace pace:t"]  # the one that was waiting did not try as well
+    assert [told.operation for told in watching.errors] == ["get"]
+
+
+async def test_one_that_waits_for_a_lock_does_not_ask_for_it_again_once_the_cache_is_off() -> None:
+    store = Recording()
+    holder, waiter = Cache(store, ttl=60), Cache(store, ttl=60)
+    may_finish = asyncio.Event()
+    counter = Counter()
+
+    async def slow() -> int:
+        await may_finish.wait()
+        return 100
+
+    async def waiting() -> None:
+        # The holder's two looks, the waiter's look, and now the waiter's first look again.
+        if store.asked.count("read") == 4:
+            waiter.enabled = False
+
+    holding = asyncio.create_task(holder.namespace("thing").get_or_set("count", slow, lock=True))
+    await asyncio.sleep(0.01)
+    store.at["read"] = waiting
+    assert await waiter.namespace("thing").get_or_set("count", counter.next, lock=True) == 1
+    assert store.asked == ["read", "acquire", "read", "read", "acquire", "read"]
+    del store.at["read"]
+    may_finish.set()
+    assert await holding == 100
 
 
 async def test_a_load_in_flight_when_the_cache_is_turned_off_is_not_kept() -> None:
