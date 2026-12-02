@@ -63,6 +63,12 @@ Pass a `redis.asyncio.RedisCluster` client and the store works the same way. A
 cluster only runs a script whose keys all hash to one slot, so the keys of one
 limit are written to land in the same one. You do not need to do anything.
 
+What this is tested against is a cluster of one node, which owns every slot:
+it proves the keys and the scripts, and not what redis-py does when a slot
+moves from one node to another. Sentinel and read replicas are not tested at
+all. A limiter writes with every count, so it has to be given the primary:
+counts read from a replica would be behind, and a write to one fails.
+
 ### Sharing a client
 
 The store leaves half of the client's connection pool to the rest of your app.

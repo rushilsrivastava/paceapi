@@ -158,6 +158,11 @@ class Decorating:
         for a response made for it (`no-cache`), or for nothing to be read
         or kept (`no-store`). `Cache-Status` says what was done.
 
+        An endpoint that is not `async` is run in a thread, as FastAPI
+        runs it. What FastAPI does with its result afterwards, checking it
+        against a response model for one, then happens on the event loop
+        and not in that thread.
+
         Args:
             resource: What the responses are filed under, for
                 [`invalidate`][paceapi.cache.namespace.Namespace.invalidate].
