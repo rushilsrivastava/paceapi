@@ -57,11 +57,25 @@ header, keeps one response for anyone. A request to it that carries an
 endpoint and nothing is kept for it, or one caller's response would be sent to
 the next. That is logged once for each route, with what to add.
 
+On a public site, that is nearly every browser: a cookie that counts visits
+or remembers a choice about cookies is a cookie. A page that is the same for
+everyone wants `shared=True`, or almost nothing is answered from the cache
+once real browsers arrive. A test client sends no cookie, so a test of the
+route does not show it.
+
 **A `key=` is taken to tell callers apart.** Once a route has one, a request
 that says who it is from is answered from the cache like any other. So a key
 that does not say who is calling, a currency or a page number, shares one
 signed-in caller's response with the next. Give such a route a `scope=` as
 well, or `shared=True` if sharing is what you mean.
+
+**So is a `scope=`.** A scope that names a caller is what keeps their
+responses theirs. A scope that names a thing, a product or a tenant, so that
+one product's page can be dropped by itself, is taken the same way: the route
+answers signed-in requests from the cache, under the product. If what the
+endpoint sends differs by who is asking, a price for members say, the first
+caller's page is sent to the next. Then the scope has to say who as well, or
+that part of the page has to come from somewhere else.
 
 A scope that comes out as `None` is a request about nobody. It is answered by
 the endpoint, and nothing is kept.
@@ -104,7 +118,11 @@ happen for every request.
   response by its address unless `Vary` says more. So where a response that
   is one user's has a `client_ttl`, name the header that says who is asking
   in `vary=`, as the example above does. Without it, the next person to sign
-  in on that browser within that time is shown the last one's. And nothing
+  in on that browser within that time is shown the last one's. It has a cost
+  on the server: a header named in `vary=` is also part of what tells kept
+  responses apart, so a caller whose token is renewed starts again with
+  nothing kept, and with `Cookie` so does one whose cookies change at all.
+  And nothing
   you invalidate reaches what a browser has kept: until `client_ttl` is up it
   shows what it has, without asking. Give one only to what may be that much
   out of date.
@@ -165,7 +183,10 @@ request can ask are the same. What differs follows from where it sits:
   or a cookie is passed on to the app, and nothing is read or kept for it. If
   your app tells callers apart by anything else, an API key header for one,
   give `credentials=` the whole list, that header and the two: what you give
-  takes the place of the default.
+  takes the place of the default. And on a site where nobody signs in at
+  all, and the only cookies are ones your pages never read, give it an empty
+  list: with the default, every browser that carries any cookie is passed on
+  to the app and nothing is kept for it.
 - **Nothing in the app sees a request that is answered from here**, a limit
   on its route included. A limit that is to count every request goes outside
   this middleware.
