@@ -135,6 +135,15 @@ class RedisCache:
                 batch = []
         return removed + await self._unlink(batch)
 
+    async def acquire(self, name: str, ttl: float) -> str | None:
+        proof = uuid4().hex
+        life = str(max(1, min(math.ceil(ttl * 1000), LONGEST_LIFE)))
+        taken = await self._server.command("SET", name, proof, "NX", "PX", life)
+        return proof if taken else None  # the server says OK, or nothing
+
+    async def release(self, name: str, held: str) -> None:
+        await self._server.script("release", [name], [held])
+
     def _near(self, key: str, tokens: Sequence[str]) -> list[bool]:
         """Which tokens a script on the value's key can reach: all of them, off a cluster."""
         home = tag(key)

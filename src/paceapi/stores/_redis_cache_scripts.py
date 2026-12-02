@@ -130,3 +130,11 @@ ONE: Final = """
     return token
     """
 """Read one token, making it with the value given if it is not there."""
+
+RELEASE: Final = """
+    if redis.call('GET', KEYS[1]) == ARGV[1] then
+        return redis.call('DEL', KEYS[1])
+    end
+    return 0
+    """
+"""Let go of a lock, but only if it still holds what its holder was given."""

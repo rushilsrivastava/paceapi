@@ -84,6 +84,7 @@ _CACHE: Final = {
     "write": _Script(cache_scripts.WRITE),
     "remove": _Script(cache_scripts.REMOVE),
     "one": _Script(cache_scripts.ONE),
+    "release": _Script(cache_scripts.RELEASE),
 }
 
 
@@ -316,6 +317,19 @@ class RedisStore:
         """Give a token a new value, which makes everything written under it stale."""
         async with self._room:
             await self._cached.replace(token)
+
+    async def acquire(self, name: str, *, ttl: float) -> str | None:
+        """Take a lock for a cache, if no process holds it.
+
+        The rules are set out on [`LockingStore`][paceapi.stores.caching.LockingStore].
+        """
+        async with self._room:
+            return await self._cached.acquire(name, ttl)
+
+    async def release(self, name: str, held: str) -> None:
+        """Let go of a lock, if it is still the holding that `held` proves."""
+        async with self._room:
+            await self._cached.release(name, held)
 
     async def sweep(self, prefix: str) -> int:
         """Remove every cached value whose key starts with `prefix`, 500 at a time."""
