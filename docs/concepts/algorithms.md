@@ -28,16 +28,19 @@ after that traffic is smoothed to the refill rate.
 
 ## The boundary effect
 
-All three use a fixed, small amount of memory per key, and for that reason all
-three can let through up to twice the limit in a short stretch:
+All three use a fixed, small amount of memory per key, and for that reason
+none of them holds a caller to the limit in every stretch of time. How far
+over a caller can get differs:
 
-- **Fixed window:** a full burst at the end of one window, then another at the
-  start of the next.
-- **Sliding window:** the same pattern, but only when the earlier window's
-  requests all came at its very end. With traffic that is spread out it stays
-  close to the limit.
-- **Token bucket:** a full bucket's burst, plus what refills during the period
-  that follows.
+- **Fixed window:** twice the limit within moments. A full burst at the end
+  of one window, then another at the start of the next.
+- **Sliding window:** the limit at once, and never a second burst on its
+  heels. Across one whole period a caller who uses the allowance in one go,
+  at the very end of a window, and then asks without pause can come to
+  nearly twice the limit. With traffic that is spread out it stays close to
+  the limit.
+- **Token bucket:** the same two figures, for another reason: a full bucket's
+  burst, and then what refills during the period that follows.
 
 Only a record of every request's time avoids this, and that costs memory in
 proportion to the limit. paceapi does not include one.
