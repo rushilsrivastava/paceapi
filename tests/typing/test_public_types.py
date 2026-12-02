@@ -796,5 +796,5 @@ async def test_a_concurrency_limit_gives_places_and_keeps_an_endpoints_type() ->
     with limit.disabled() as nothing:
         assert_type(nothing, None)
     # A limit is a whole number of places.
-    with pytest.raises(ValueError, match="limit must be a whole number"):
+    with pytest.raises(TypeError, match="limit must be a whole number"):
         paceapi.ConcurrencyLimit("2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

@@ -47,3 +47,12 @@ def test_starlette_sends_it_as_it_sends_any_http_error() -> None:
     assert answer.status_code == 503
     assert answer.headers["retry-after"] == "3"
     assert answer.text == "Too many requests in flight. Try again in 3 seconds."
+
+
+def test_a_retry_after_of_the_callers_own_is_not_sent_beside_the_limits() -> None:
+    # Header names are the same whatever their case: two of them would be sent as two
+    # lines that disagree.
+    error = ConcurrencyLimitExceeded(
+        ConcurrencyLimit(1, retry_after=3), headers={"retry-after": "0", "X-Why": "busy"}
+    )
+    assert error.headers == {"X-Why": "busy", "Retry-After": "3"}

@@ -1,10 +1,9 @@
 """So many requests in flight at once, and no more."""
 
 import asyncio
-import contextlib
 import functools
 import math
-from collections import deque
+from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
 from typing import Final, Literal, Protocol, final, overload
@@ -61,7 +60,9 @@ class _Pool:
 
     def __init__(self) -> None:
         self.held = 0
-        self.waiting: deque[asyncio.Future[None]] = deque()
+        # In the order they came. Whoever leaves the line is taken out of it at once,
+        # wherever they stand, at no more cost than whoever is at its front.
+        self.waiting: OrderedDict[asyncio.Future[None], None] = OrderedDict()
 
 
 @final
@@ -252,7 +253,7 @@ class ConcurrencyLimit:
         if not self.wait:
             return None
         turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        pool.waiting.append(turn)
+        pool.waiting[turn] = None
         try:
             async with asyncio.timeout(self.wait):
                 await turn
@@ -276,7 +277,7 @@ class ConcurrencyLimit:
     def _let_go(self, key: str | None, pool: _Pool) -> None:
         """Hand a place to whoever is next in line, or free it if nobody is."""
         while pool.waiting:
-            turn = pool.waiting.popleft()
+            turn, _ = pool.waiting.popitem(last=False)
             if not turn.done():
                 turn.set_result(None)  # theirs from now: never free in between
                 return
@@ -289,8 +290,7 @@ class ConcurrencyLimit:
 
     def _left(self, pool: _Pool, turn: "asyncio.Future[None]") -> None:
         """Take someone who stopped waiting out of the line."""
-        with contextlib.suppress(ValueError):  # a place let go meanwhile has passed them over
-            pool.waiting.remove(turn)
+        pool.waiting.pop(turn, None)  # gone already if a place let go has passed them over
 
 
 def _handed(turn: "asyncio.Future[None]") -> bool:
@@ -299,9 +299,11 @@ def _handed(turn: "asyncio.Future[None]") -> bool:
 
 
 def _at_least_one(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        msg = f"limit must be a whole number, at least 1; got {value!r}."
-        raise ValueError(msg)
+    described = f"limit must be a whole number, at least 1; got {value!r}."
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(described)
+    if value < 1:
+        raise ValueError(described)
     return value
 
 

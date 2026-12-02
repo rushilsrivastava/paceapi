@@ -27,11 +27,16 @@ class ConcurrencyLimitExceeded(HTTPException, PaceError):  # noqa: N818 - as Rat
     def __init__(
         self, limit: ConcurrencyLimit, *, headers: Mapping[str, str] | None = None
     ) -> None:
-        wait = max(1, math.ceil(limit.retry_after))
+        wait = math.ceil(limit.retry_after)
         unit = "second" if wait == 1 else "seconds"
+        # A header's name is the same whatever its case: one of the caller's own would
+        # be sent beside this one, and the two would disagree.
+        own = {
+            name: value for name, value in (headers or {}).items() if name.lower() != "retry-after"
+        }
         super().__init__(
             status_code=503,
             detail=f"Too many requests in flight. Try again in {wait} {unit}.",
-            headers={**(headers or {}), "Retry-After": str(wait)},
+            headers={**own, "Retry-After": str(wait)},
         )
         self.limit = limit
