@@ -1,9 +1,10 @@
 """A function whose results are kept: `@ns.cached`."""
 
 import asyncio
+import dataclasses
 import inspect
 import sys
-from typing import TYPE_CHECKING, Annotated, cast
+from typing import TYPE_CHECKING, Annotated, NamedTuple, cast
 
 import pytest
 from pydantic import BaseModel
@@ -356,6 +357,13 @@ def by_position(user_id: int, /) -> int:
     return user_id
 
 
+class Waited:
+    """Something to call that has to be waited for, and is no function."""
+
+    async def __call__(self, user_id: int) -> int:
+        return user_id
+
+
 @pytest.mark.parametrize("what", ["scope", "key"])
 @pytest.mark.parametrize(
     ("given", "message"),
@@ -363,7 +371,9 @@ def by_position(user_id: int, /) -> int:
         # Each was taken when decorating, and failed on the first call instead.
         (waited_for, r"{what} cannot be an async function: waited_for\(\) would have to be waited"),
         (by_position, r"{what} is called with arguments by name, and by_position\(\) takes"),
-        (str, r"{what} must be .* of load\(\); got the class str"),
+        (Waited(), r"{what} cannot be an async function: Waited\(\) would have to be waited"),
+        # Nothing says which arguments `str` takes, so there are none to hand it by name.
+        (str, r"{what} must be .* of load\(\); str does not say which arguments it takes"),
     ],
 )
 async def test_a_function_that_could_not_pick_a_scope_or_a_key_is_refused_when_decorating(
@@ -377,6 +387,38 @@ async def test_a_function_that_could_not_pick_a_scope_or_a_key_is_refused_when_d
     decorate = cast("Callable[..., Callable[[object], object]]", users.cached)
     with pytest.raises(TypeError, match=message.format(what=what)):
         decorate("thing", **{what: given})(load)
+
+
+@dataclasses.dataclass(frozen=True)
+class Page:
+    """Which page of a list, as a dataclass makes it of arguments by name."""
+
+    number: int
+    size: int
+
+
+class Slice(NamedTuple):
+    """The same, as a named tuple."""
+
+    number: int
+    size: int
+
+
+@pytest.mark.parametrize("made_by", [Page, Slice])
+async def test_a_class_that_takes_arguments_by_name_makes_a_key(made_by: type) -> None:
+    # A class is a function of its fields, and what it makes is a key like any other.
+    items = Cache(ttl=60).namespace("items")
+    loads: list[tuple[int, int]] = []
+
+    @items.cached("list", key=made_by)
+    async def load(number: int, size: int) -> int:
+        loads.append((number, size))
+        return number * size
+
+    assert await load(2, 10) == 20
+    assert await load(2, 10) == 20
+    assert await load(3, 10) == 30
+    assert loads == [(2, 10), (3, 10)]
 
 
 async def test_a_static_method_is_decorated_under_its_own_decorator() -> None:

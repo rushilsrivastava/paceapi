@@ -80,35 +80,42 @@ def chosen(what: str, given: object, signature: inspect.Signature, owner: str) -
         "scope": "the name of an argument or a function of arguments",
         "key": "names of arguments or a function of arguments",
     }
-    if inspect.isclass(given):
-        # `str` reads as a function of one argument, and has no parameters to name.
-        msg = (
-            f"{what} must be {expected[what]} of {owner}(); got the class {given.__name__}. "
-            "Give a function that takes the arguments it needs by name."
-        )
-        raise TypeError(msg)
     if callable(given):
-        return _calling(what, given, signature, owner)
+        return _calling(what, given, signature, owner, expected[what])
     msg = f"{what} must be {expected[what]} of {owner}(); got a {type(given).__name__}."
     raise TypeError(msg)
 
 
 def _calling(
-    what: str, given: Callable[..., object], signature: inspect.Signature, owner: str
+    what: str,
+    given: Callable[..., object],
+    signature: inspect.Signature,
+    owner: str,
+    expected: str,
 ) -> Chosen:
     """Make what calls a function of a call's arguments, having checked that it can.
 
     Each of these was taken when decorating and failed on the first call
-    instead, which is a 500 for whoever made it.
+    instead, which is a 500 for whoever made it. A class is a function of
+    arguments like any other: a dataclass makes a key of its fields.
     """
     name: str = getattr(given, "__name__", type(given).__name__)
-    if inspect.iscoroutinefunction(given):
+    call: object = getattr(given, "__call__", None)  # noqa: B004 - the method itself is wanted
+    if inspect.iscoroutinefunction(given) or inspect.iscoroutinefunction(call):
         msg = (
             f"{what} cannot be an async function: {name}() would have to be waited for while "
             "a key is being worked out. Give one that is not async."
         )
         raise TypeError(msg)
-    parameters = unread(given).parameters
+    try:
+        parameters = unread(given).parameters
+    except ValueError:
+        # A class that is not written in Python, `str` for one, has no signature to read.
+        msg = (
+            f"{what} must be {expected} of {owner}(); {name} does not say which arguments "
+            "it takes. Give a function that takes the arguments it needs by name."
+        )
+        raise TypeError(msg) from None
     for parameter in parameters.values():
         if parameter.kind is inspect.Parameter.POSITIONAL_ONLY:
             msg = (
