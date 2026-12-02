@@ -2,6 +2,7 @@
 
 import importlib.metadata
 import importlib.resources
+import re
 import subprocess
 import sys
 import tomllib
@@ -134,3 +135,17 @@ def test_the_starlette_integration_exports_exactly_what_it_declares() -> None:
         "limited",
     ]
     assert all(hasattr(starlette, name) for name in starlette.__all__)
+
+
+def test_just_build_checks_a_built_package_as_ci_does() -> None:
+    # CONTRIBUTING says `just check` runs what CI gates on. Of the package, CI checked
+    # three things more: the type marker, what the sdist holds, and that the wheel imports.
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    recipe = (root / "justfile").read_text(encoding="utf-8").partition("\nbuild:")[2]
+    recipe = recipe.partition("\n\n")[0]
+    held = re.search(r"grep -vE '([^']+)'", workflow)
+    assert held is not None
+    assert f"grep -vE '{held[1]}'" in recipe  # the same list of what an sdist may hold
+    assert 'grep -qx "paceapi/py.typed"' in recipe
+    assert "import paceapi" in recipe

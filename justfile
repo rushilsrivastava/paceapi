@@ -80,4 +80,10 @@ build:
     rm -rf dist
     uv build
     uv run twine check --strict dist/*
+    # The wheel ships the marker that says it is typed.
+    unzip -Z1 dist/*.whl | grep -qx "paceapi/py.typed"
+    # The sdist holds only what it should: the same list as CI's.
+    ! tar -tzf dist/*.tar.gz | grep -vE '^paceapi-[^/]+/(PKG-INFO|LICENSE|README\.md|pyproject\.toml(\.orig)?|src(/.*)?)?$'
+    # The wheel installs by itself, and imports.
+    uv run --isolated --no-project --with dist/*.whl python -c "import paceapi; print(paceapi.__version__)"
     uv run pyright --verifytypes paceapi --ignoreexternal

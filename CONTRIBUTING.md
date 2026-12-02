@@ -31,7 +31,7 @@ or `pre-commit install`.
 | `just cov` | Runs the tests under the 100% branch coverage gate |
 | `just docs` | Builds the documentation in strict mode |
 | `just build` | Builds the sdist and wheel and checks them |
-| `just check` | Runs everything CI gates on |
+| `just check` | Runs every kind of check CI makes, on the Python you have: lint, types, tests with coverage, docs and the package |
 
 ## Standards
 
