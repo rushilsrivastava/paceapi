@@ -1,9 +1,12 @@
 """The store call, guarded, so that a store in trouble costs a request little."""
 
+import asyncio
+import functools
 import time
 from collections.abc import Callable, Sequence
 from typing import Final, final
 
+from paceapi._deadlines import passed
 from paceapi.clock import Clock
 from paceapi.errors import StoreUnavailableError
 from paceapi.observe import StoreErrorEvent, StoreErrorOutcome, StoreErrorPolicy
@@ -16,6 +19,12 @@ from paceapi.stores.memory import MemoryStore
 
 _DOUBT_AFTER: Final = 3
 """How many failures in a row, with no success between, put a store in doubt."""
+
+_LATE: Final = (
+    "The request's deadline passed while the store was being asked, so its answer was not "
+    "waited for."
+)
+"""What is said of a store call that its request's own deadline stopped."""
 
 _FIRST_REST: Final = 1 / 32
 """The share of the cooldown a store is left alone for at first."""
@@ -58,8 +67,10 @@ class _Watched:
         timeout: float | None,
         cooldown: float | None,
         clock: Clock | None,
+        late: Callable[[Exception], None],
     ) -> None:
         self._store = store
+        self._late = late
         self._turn = store.turn if isinstance(store, QueueingStore) else None
         # A memory store answers without waiting for anything, so there is
         # nothing to time, and no need for asyncio at all.
@@ -114,12 +125,21 @@ class _Watched:
         except Exception as error:
             self._failed(error, finder)
             raise
+        except asyncio.CancelledError:
+            if passed():
+                # Stopped by its own deadline, which is the store taking longer than
+                # the request had. It counts as a timeout would, or a store that has
+                # hung is never left alone where deadlines are the shorter.
+                late = TimeoutError(_LATE)
+                self._failed(late, finder)
+                self._late(late)
+            raise
         else:
             self._worked()
             return decisions
         finally:
-            # Also when the request was cancelled, which says nothing about
-            # the store: the next request finds out instead.
+            # Also when the request was cancelled for any other reason, which says
+            # nothing about the store: the next request finds out instead.
             if self._finder is finder:
                 self._finder = None
 
@@ -201,8 +221,17 @@ class Guard:
             "timeout": seconds("store_timeout", timeout),
             "cooldown": seconds("store_cooldown", cooldown),
         }
-        self._first = _Watched(store, clock=clock, **limits)
-        self._second = None if fallback is None else _Watched(fallback, clock=clock, **limits)
+        late = self._stopped
+        self._first = _Watched(
+            store, clock=clock, late=functools.partial(late, fallback=False), **limits
+        )
+        self._second = (
+            None
+            if fallback is None
+            else _Watched(
+                fallback, clock=clock, late=functools.partial(late, fallback=True), **limits
+            )
+        )
         self._on_error: StoreErrorPolicy = on_error
         self._report = report
         self._tell = tell
@@ -239,6 +268,11 @@ class Guard:
             if failure is not None:
                 self._heard(failure, self._on_error, fallback=index == 1)
         return self._instead(raised, known, buckets[0].rate)
+
+    def _stopped(self, error: Exception, *, fallback: bool) -> None:
+        """Tell the observers and the log of a request whose deadline passed at a store."""
+        self._tell(StoreErrorEvent(error, "raise"))
+        self._report.store_failed(error, doing="stopped by their deadline", fallback=fallback)
 
     def _heard(self, error: Exception, outcome: StoreErrorOutcome, *, fallback: bool) -> None:
         """Tell the observers and the log about a failure, and what was done about it."""

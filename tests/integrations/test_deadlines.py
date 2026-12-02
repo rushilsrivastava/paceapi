@@ -253,4 +253,4 @@ def test_what_cannot_be_given_a_deadline_is_refused_when_it_is_decorated(
     endpoint: Callable[..., Awaitable[object]], message: str
 ) -> None:
     with pytest.raises(TypeError, match=message):
-        Deadline(1).enforced()(endpoint)
+        Deadline(1).enforced()(endpoint)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

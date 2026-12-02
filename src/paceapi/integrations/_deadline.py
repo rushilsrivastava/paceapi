@@ -27,8 +27,9 @@ def enforced[**P, T](deadline: Deadline) -> Callable[[_Endpoint[P, T]], _Endpoin
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
             if not deadline.enabled:
                 return await endpoint(*args, **kwargs)
+            running = asyncio.timeout(deadline.seconds)
             try:
-                async with asyncio.timeout(deadline.seconds) as running:
+                async with running:
                     with under(running):
                         return await endpoint(*args, **kwargs)
             except TimeoutError:
