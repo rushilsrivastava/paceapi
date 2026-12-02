@@ -103,4 +103,7 @@ change that was lost without a word would leave stale data behind.
 
 A count of requests in flight, how late an event loop is running, and which
 requests are being answered at this moment are facts about one process, and
-are kept there. Nothing in paceapi shares them between workers.
+are kept there. Nothing in paceapi shares them between workers. That is every
+concurrency limit, deadline, load shedder and coalescing middleware, as
+[Putting them together](../learn/traffic/together.md#one-process) says: a
+limit of ten places in each of four workers is forty across the app.
