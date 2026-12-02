@@ -19,6 +19,7 @@ from paceapi.ratelimit.meter import Meter
 from paceapi.rates import DAY, HOUR, MINUTE, SECOND, Rate
 from paceapi.stores.limiting import Decision
 from paceapi.stores.memory import MemoryStore
+from paceapi.stores.tiered import TieredStore
 
 __all__ = [
     "DAY",
@@ -40,6 +41,7 @@ __all__ = [
     "RequestHeader",
     "SlidingWindow",
     "StoreUnavailableError",
+    "TieredStore",
     "TokenBucket",
     "__version__",
     "authenticated_user",

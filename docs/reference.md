@@ -57,6 +57,8 @@ they are defined, along with the extension points.
 
 ::: paceapi.stores.redis
 
+::: paceapi.stores.tiered
+
 ## Observing
 
 ::: paceapi.observe

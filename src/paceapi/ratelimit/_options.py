@@ -30,6 +30,15 @@ def check_options(
         if isinstance(value, type):
             msg = f"{name} must be an instance, not a class; write {value.__name__}()."
             raise TypeError(msg)
+    for name, value in (("store", store), ("fallback", fallback)):
+        # Left to the first request, a missing `apply` would be a store error, and a store
+        # error lets the request through.
+        if value is not None and not callable(getattr(value, "apply", None)):
+            msg = (
+                f"{name} must be a limiter's store, as MemoryStore and RedisStore are; "
+                f"{type(value).__name__} has no apply."
+            )
+            raise TypeError(msg)
     if on_store_error not in _POLICIES:
         msg = f"on_store_error must be 'allow', 'deny' or 'raise', not {on_store_error!r}."
         raise ValueError(msg)

@@ -23,7 +23,16 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoi
 from pydantic import BaseModel
 from starlette.applications import Starlette
 
-from paceapi import Cache, Decision, FixedWindow, Limiter, MemoryStore, Rate, TokenBucket
+from paceapi import (
+    Cache,
+    Decision,
+    FixedWindow,
+    Limiter,
+    MemoryStore,
+    Rate,
+    TieredStore,
+    TokenBucket,
+)
 from paceapi.integrations.otel import OTelObserver
 from paceapi.observe import DecisionEvent, StoreErrorEvent
 from paceapi.ratelimit.headers import IETF_RATE_LIMIT
@@ -65,6 +74,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "cache_middleware",
         "cache_redis",
         "cache_responses",
+        "cache_tiered",
         "cache_typed",
         "every_response",
         "fastapi_users",
@@ -193,6 +203,27 @@ def test_cache_middleware_keeps_what_is_for_anyone_in_front_and_what_is_someones
 
         assert client.put("/products/1", params={"name": "green tea"}).status_code == 200
         assert client.get("/products/1").json() == {"id": 1, "name": "green tea"}
+
+
+def test_cache_tiered_answers_from_memory_and_sees_another_workers_change_in_two_seconds() -> None:
+    module = load("cache_tiered")
+    shared, db, clock = MemoryStore(), module.Settings(), FrozenClock()
+
+    def worker() -> TestClient:
+        cache = Cache(TieredStore(shared, local_ttl=2.0), clock=clock)
+        return TestClient(module.create_app(cache, db))
+
+    with worker() as one, worker() as other:
+        assert one.get("/flags").json() == {"new-checkout": False}
+        assert other.get("/flags").json() == {"new-checkout": False}
+        assert db.reads == 1  # made once, and read from the store they share by the other
+        changed = other.put("/flags/new-checkout", params={"on": True})
+        assert changed.json() == {"new-checkout": True}  # whoever changes it sees it at once
+        clock.advance(1.9)
+        assert one.get("/flags").json() == {"new-checkout": False}  # the other worker, not yet
+        clock.advance(0.1)
+        assert one.get("/flags").json() == {"new-checkout": True}  # and within two seconds
+        assert db.reads == 2
 
 
 def test_cache_redis_keeps_each_releases_values_apart_and_a_persistent_namespace_together() -> None:

@@ -35,6 +35,7 @@ def test_public_api_is_exactly_what_all_declares() -> None:
         "RequestHeader",
         "SlidingWindow",
         "StoreUnavailableError",
+        "TieredStore",
         "TokenBucket",
         "__version__",
         "authenticated_user",
