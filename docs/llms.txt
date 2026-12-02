@@ -30,6 +30,14 @@ Code on these pages is included from files under `examples/` and `tests/` in the
 - [Deploys and schema changes](https://rushilsrivastava.github.io/paceapi/learn/caching/deploys/): A release keeps its own values; models and meanings that change; upgrading Pydantic.
 - [Stampedes and stale values](https://rushilsrivastava.github.io/paceapi/learn/caching/stampedes/): Making a missing value once, a lock across processes, serving a value while the next is made, and jitter.
 
+## Learn: traffic
+
+- [Concurrency limits](https://rushilsrivastava.github.io/paceapi/learn/traffic/concurrency/): How many requests at one moment: places on a route and for each caller, waiting for one, and the middleware for a whole app.
+- [Deadlines](https://rushilsrivastava.github.io/paceapi/learn/traffic/deadlines/): Giving a request only so long, for one route or the whole app, what a deadline cannot stop, and what it means for a limiter's store.
+- [Load shedding](https://rushilsrivastava.github.io/paceapi/learn/traffic/load-shedding/): Turning away what matters least when the process is behind: priorities, how load is measured, and choosing the numbers.
+- [Coalescing](https://rushilsrivastava.github.io/paceapi/learn/traffic/coalescing/): Answering identical requests that arrive together with one call to the app: what counts as the same, what is shared, and what it gives up.
+- [Putting them together](https://rushilsrivastava.github.io/paceapi/learn/traffic/together/): The order the four go in and why, with a response cache, and what one process can and cannot see.
+
 ## Learn: the rest
 
 - [Observability](https://rushilsrivastava.github.io/paceapi/learn/observability/): Observers for decisions, store errors and cache events, and the OpenTelemetry observer.
@@ -58,7 +66,8 @@ Code on these pages is included from files under `examples/` and `tests/` in the
 
 - [Algorithms](https://rushilsrivastava.github.io/paceapi/concepts/algorithms/): Fixed window, sliding window and token bucket compared: what each keeps and how each behaves at a boundary.
 - [What is exact, and what is not](https://rushilsrivastava.github.io/paceapi/concepts/consistency/): What each store and each feature guarantees to the request, and what a failing store costs.
-- [What a limit costs](https://rushilsrivastava.github.io/paceapi/concepts/performance/): Measured overhead of a limit, in memory and on Redis, and how to run the benchmarks.
+- [What it costs](https://rushilsrivastava.github.io/paceapi/concepts/performance/): Measured overhead of a limit, of the cache and of the traffic middleware, in memory and on Redis, and how to run the benchmarks.
+- [What you can rely on](https://rushilsrivastava.github.io/paceapi/concepts/stability/): What is public, what a version number promises before and from 1.0, what is not covered, and the Python and dependency versions supported.
 
 ## Reference
 
