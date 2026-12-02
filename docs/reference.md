@@ -2,7 +2,7 @@
 
 Everything most code needs is importable from `paceapi` itself: `Limiter`,
 `Cache`, `Rate`, the unit constants, the keys, `Decision`, the three
-algorithms, `MemoryStore` and the errors. The sections below document those
+algorithms, `MemoryStore`, `TieredStore` and the errors. The sections below document those
 names where they are defined, along with the extension points.
 
 ## Limiter

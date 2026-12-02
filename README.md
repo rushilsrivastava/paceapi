@@ -147,8 +147,11 @@ And for caching:
 - **No stampedes:** a missing value is made once however many requests ask
   for it together, once across processes with a lock, and a value that is
   running out can be served while the next is made.
+- **In front of the whole app too:** a middleware keeps what is the same
+  for everyone, and answers without the app being reached.
 - **Shared by every process:** the same Redis store, tested against Redis 7,
-  Redis 8, Valkey 8 and Redis Cluster. The default is memory.
+  Redis 8, Valkey 8 and Redis Cluster. The default is memory, and a tiered
+  store keeps a copy of what it reads from Redis in memory for a moment.
 - **A store that fails is a miss**, never an error for whoever asked.
 - **Tests without sleeping:** `cache.disabled()` and a clock you control.
 

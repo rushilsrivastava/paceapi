@@ -113,6 +113,27 @@ pip install "paceapi[redis]"
 - **A client made with `decode_responses=True` hands back text.** Through one,
   a cache can keep JSON and cannot keep pickles.
 
+### Memory in front of Redis
+
+```python
+--8<-- "examples/cache_tiered.py:tiered"
+```
+
+A [`TieredStore`][paceapi.stores.tiered.TieredStore] keeps a copy of what it
+reads from another store in the memory of the process, for `local_ttl`
+seconds. A value in steady demand then costs a round trip once in that time,
+and not once a request.
+
+What it gives up is exact. For up to `local_ttl` seconds after another process
+invalidates something, this one can still serve its copy. The process that
+makes a change sees it at once. So it suits what is read far more than it
+changes, and not what each user must read as they wrote it. Choose it for one
+cache, and give another cache the store itself.
+
+A copy is timed by the process's own clock, which does not run while a machine
+is suspended. A virtual machine that is frozen and woken serves its copies for
+the time they had left.
+
 ## When the store fails
 
 A cache is there to save work, never to be in the way. If the store cannot be

@@ -119,3 +119,50 @@ responses apart unless the endpoint says which part of it is.
 A route that changes the data takes
 [`@ns.invalidates`][paceapi.cache.namespace.Namespace.invalidates], as in the
 example at the top. [Invalidation](invalidation.md) has every level.
+
+## In front of the whole app
+
+Everything above runs on an endpoint, after its route's dependencies. For
+responses that are the same for everyone there is a second form, which answers
+before the app is reached at all:
+
+```python
+--8<-- "examples/cache_middleware.py:middleware"
+```
+
+The whole app is in
+[`examples/cache_middleware.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_middleware.py).
+
+[`ResponseCacheMiddleware`][paceapi.integrations.starlette.ResponseCacheMiddleware]
+is `@ns.response` put on the whole app. What is kept, the `ETag`, the headers
+and what a request can ask are the same. What differs follows from where it
+sits:
+
+- **It answers before anything has asked who the request is from.** So it is
+  for what is the same for everyone. A request with an `Authorization` header
+  or a cookie is passed on to the app, and nothing is read or kept for it. If
+  your app tells callers apart by anything else, an API key header for one,
+  name it in `credentials=`.
+- **A response is told by the host and the path that were asked for**, the
+  query, and the headers in `vary=`. Only `GET` is kept, and a `HEAD` always
+  reaches the app.
+- **A response that may be kept is held until its last byte**, so that it can
+  be kept whole, and is then sent on at once. One that will not be kept is not
+  held at all: an event stream, one whose status or headers rule it out, one
+  longer than `max_body`, which is a megabyte by default.
+- **Middleware that adds `Vary` to every response** must be outside this one,
+  or have its header named in `vary=`. Starlette's `CORSMiddleware` adds
+  `Origin` and its `GZipMiddleware` adds `Accept-Encoding`. Otherwise nothing
+  is ever kept.
+
+With `scope=`, a key as a limit takes, each caller has responses of their own.
+The key is then taken at its word, and the app is not asked again: whoever
+sends what the key reads is sent what is kept under it. So the key must read
+something only that caller can send, a token or a session cookie, and never an
+address or a name anyone can claim. A token that has been revoked since is
+still answered until what is kept for it runs out.
+
+Which to use is seldom a hard choice. Use the decorator whenever a response
+depends on who is asking: it runs after authentication, and that cannot be got
+wrong. Use the middleware for public pages, where not reaching the app at all
+is the point.

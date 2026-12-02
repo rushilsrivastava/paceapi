@@ -62,6 +62,11 @@ And for caching:
 - **Responses**, looked for only after authentication has run, with `ETag`,
   `Cache-Control`, `Vary` and `Cache-Status` done for you. See
   [Caching responses](learn/caching/responses.md).
+- **In front of the whole app**, for what is the same for everyone. See
+  [In front of the whole app](learn/caching/responses.md#in-front-of-the-whole-app).
+- **In Redis, in memory, or both**, with a copy of what is read from Redis
+  kept in memory for a moment. See
+  [Where values are kept](learn/caching/first-steps.md#where-values-are-kept).
 - **Invalidation in one step**, from one user's one resource up to the whole
   cache. See [Invalidation](learn/caching/invalidation.md).
 - **Deploys that clear nothing**, and models that can change. See
