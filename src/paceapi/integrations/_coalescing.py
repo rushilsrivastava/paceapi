@@ -224,9 +224,13 @@ class CoalescingMiddleware:
         mark = _ANSWERING.set(_ANSWERING.get() | {what})
         try:
             await self._app(scope, receive, passing.send)
-            await passing.over()  # an app that is done without having finished its response
+            # An app that is done without having finished its response has nothing whole
+            # to share. The others are let go first, to ask for themselves, and do not
+            # wait on how fast this caller takes what was kept back for it.
+            decide(None)
+            await passing.over()
         finally:
-            decide(None)  # it ended with nothing whole to share: the others ask for themselves
+            decide(None)  # it failed, or was stopped: the others ask for themselves
             # Collected unfinished, this runs wherever the collector does, and there
             # is nothing of this request's to put back there.
             with contextlib.suppress(ValueError):

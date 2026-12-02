@@ -120,3 +120,43 @@ async def test_a_message_the_app_uses_again_is_kept_as_it_was_when_it_was_sent()
     await asyncio.gather(one, other)
     assert b"".join(message.get("body", b"") for message in first.messages[1:]) == b"abcd"
     assert waiting.messages[-1]["body"] == b"abcd"
+
+
+async def test_whoever_waits_is_let_go_before_an_unfinished_body_is_sent_on() -> None:
+    # The app is done and its body is not whole: there is nothing to share. Whoever was
+    # waiting asks the app at once, and does not wait on how fast the first caller takes
+    # what had been kept back for it.
+    calls, begin, taking = 0, asyncio.Event(), asyncio.Event()
+
+    async def inner(scope: Scope, receive: Receive, send: Send) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await begin.wait()
+        start = [(b"content-length", b"4")]
+        await send({"type": "http.response.start", "status": 200, "headers": start})
+        if calls == 1:
+            await send({"type": "http.response.body", "body": b"ab", "more_body": True})
+            return  # and no more: two bytes short of what it said
+        await send({"type": "http.response.body", "body": b"made"})
+
+    async def slowly(message: Message) -> None:
+        if message["type"] == "http.response.body":
+            await taking.wait()  # a caller that is slow to take its body
+
+    app = CoalescingMiddleware(inner)
+    waiting = Recorded()
+    one = asyncio.ensure_future(app(request_for(), nothing_more, slowly))
+    await asyncio.sleep(0)
+    other = asyncio.ensure_future(app(request_for(), nothing_more, waiting.take))
+    await asyncio.sleep(0.01)
+    begin.set()
+    try:
+        await asyncio.wait_for(other, 1)
+    except TimeoutError:
+        pytest.fail("whoever waited is still waiting on the first caller")
+    finally:
+        taking.set()
+        await one
+    assert calls == 2
+    assert waiting.messages[-1]["body"] == b"made"
