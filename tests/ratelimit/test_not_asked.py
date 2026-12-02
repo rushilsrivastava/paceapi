@@ -1,11 +1,14 @@
 """Requests answered while a store is being left alone, and what they tell."""
 
+import asyncio
+
 import pytest
 
 from paceapi import MemoryStore
 from paceapi.errors import StoreUnavailableError
 from paceapi.observe import StoreErrorEvent, StoreErrorPolicy
-from tests.ratelimit.failing import Switchable, failing, hit
+from tests.ratelimit.failing import FIRST_REST, Switchable, failing, hit
+from tests.ratelimit.test_line import Gated
 
 pytestmark = pytest.mark.anyio
 
@@ -69,14 +72,40 @@ async def test_each_store_that_did_not_count_a_request_is_told_of() -> None:
 
 
 async def test_a_store_that_failed_when_asked_and_one_left_alone_are_told_apart() -> None:
-    # The fallback has been failing for longer, and is left alone while the first is asked.
     fallback = Switchable()
     fallback.down = True
-    limiter, store, _, seen = failing(fallback=fallback)
+    limiter, store, clock, seen = failing(fallback=fallback)
+    await hit(limiter, 4)  # both are in doubt, and resting
     store.down = False
-    store.fail_next = 3
-    await hit(limiter, 3)  # the fallback is in doubt now, and the first is not yet
+    clock.advance(FIRST_REST)
+    await hit(limiter, 1)  # the first store is back, and the fallback is not asked
     store.down = True
+    await hit(limiter, 1)  # the first fails once; the fallback is found still down, and rests
     del seen.errors[:]
     await hit(limiter, 1)
-    assert [(event.asked, event.outcome) for event in seen.errors][:1] == [(True, "allow")]
+    assert (store.calls, fallback.calls) == (7, 5)
+    assert [(event.asked, event.outcome) for event in seen.errors] == [
+        (True, "allow"),
+        (False, "allow"),
+    ]
+
+
+async def test_a_request_cancelled_at_the_fallback_tells_of_a_first_store_left_alone() -> None:
+    # It goes no further, so nothing is done about the first store. It is told all the
+    # same, or nobody would hear why the fallback was asked at all.
+    slow = Gated()
+    limiter, store, _, seen = failing(fallback=slow)
+    slow.gate.set()
+    await hit(limiter, 4)  # the first store is in doubt and resting; the fallback counts
+    slow.gate.clear()
+    del seen.errors[:]
+    asking = asyncio.ensure_future(limiter.hit("user:1", "100/minute"))
+    for _ in range(200):
+        if slow.calls == 5:
+            break
+        await asyncio.sleep(0.001)
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    assert store.calls == 4  # not asked for this one
+    assert [(event.asked, event.outcome) for event in seen.errors] == [(False, "raise")]

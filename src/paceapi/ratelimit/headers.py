@@ -93,8 +93,7 @@ class IETFRateLimitHeaders:
             seconds = max(1, math.ceil(decision.retry_after))
         left = f";w={min(seconds, _LONGEST)}" if seconds else ""
         return {
-            # A rate's limit is no longer than the longest to begin with.
-            "RateLimit-Policy": f'"{rate}";q={rate.limit}{window}',
+            "RateLimit-Policy": f'"{rate}";q={min(rate.limit, _LONGEST)}{window}',
             "RateLimit": f'"{rate}";a={min(decision.remaining, _LONGEST)}{left}',
         }
 

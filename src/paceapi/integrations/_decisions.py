@@ -52,7 +52,9 @@ def turned_away(
 
     One that costs more than a rate allows in all is not told to try
     again in so many seconds, which would not be true however long its
-    caller waited. It is told that, and is sent no `Retry-After`.
+    caller waited: its `detail` says that waiting will not help. It is
+    sent `Retry-After` all the same, as every 429 is. Handlers and
+    clients read that header without asking whether it is there.
     """
     refused = RateLimitExceeded(decision, headers=headers)
     too_small = [rate.limit for rate in rates if cost > rate.limit]
@@ -62,7 +64,6 @@ def turned_away(
             "Rate limit exceeded. This request costs more than the limit of "
             f"{min(too_small)} allows in all, so waiting will not help."
         )
-        refused.headers = dict(headers)
     return refused
 
 

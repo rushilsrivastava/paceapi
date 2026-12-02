@@ -100,10 +100,9 @@ def test_a_full_allowance_is_described_without_a_window() -> None:
 
 def test_numbers_too_long_for_a_structured_field_are_brought_down_to_the_longest() -> None:
     # A structured field's Integer has fifteen digits at most, and a strict parser refuses more.
-    # A limit is no longer than that to begin with: what is counted and timed can be.
     vast = Decision(
         allowed=True,
-        rate=Rate(10**15 - 1, 1e18),
+        rate=Rate(10**18, 1e18),
         remaining=10**18 - 1,
         reset_after=1e17,
         retry_after=0.0,

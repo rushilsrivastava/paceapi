@@ -119,8 +119,8 @@ remains. A cost that changes from one request to the next makes sense with or
 without a `scope`.
 
 Keep the largest cost within the rate. A cost bigger than the whole allowance
-can never fit, and is turned away every time: its 429 says so, and carries no
-`Retry-After`, since no wait would help. Here the model stops a batch at
+can never fit, and is turned away every time: the `detail` of its 429 says
+that waiting will not help. Here the model stops a batch at
 fifty items, and a longer one is refused as invalid before it is counted.
 
 ### A cost known only once the work is done

@@ -243,7 +243,7 @@ def test_the_instruments_say_what_they_count() -> None:
     described = {metric.name: (metric.unit, metric.description) for metric in scope.metrics}
     assert described == {
         DECISIONS: ("{decision}", "Decisions a rate limiter made."),
-        ERRORS: ("{error}", "Requests a rate limiter's store could not count."),
+        ERRORS: ("{error}", "Times a rate limiter's store did not count, because it has failed."),
     }
 
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib.util
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -10,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 from redis.asyncio import Redis, RedisCluster, from_url
 
-from paceapi import Decision, Limiter, MemoryStore
+from paceapi import Decision, Limiter, MemoryStore, Rate
 from paceapi.ratelimit._peek import look
 from paceapi.stores.redis import RedisStore
 from tests.ratelimit.failing import Seen
@@ -42,6 +43,17 @@ async def test_two_limiters_on_one_server_share_a_count(redis_client: Redis, pre
     taken = [await limiter.hit("user:1", "3/hour") for limiter in (here, there, here, there)]
     assert [decision.allowed for decision in taken] == [True, True, True, False]
     assert (await there.hit("user:2", "3/hour")).allowed
+
+
+async def test_a_rate_that_stands_for_no_limit_is_counted_in_redis(
+    redis_client: Redis, prefix: str
+) -> None:
+    # As large as a limit may be. Redis counts in floating point, so what is left is
+    # near enough and not exact: nobody is turned away, which is what such a rate is for.
+    limiter = Limiter(RedisStore(redis_client), prefix=prefix, on_store_error="raise")
+    taken = [await limiter.hit("user:1", Rate(sys.maxsize, 60.0)) for _ in range(3)]
+    assert all(decision.allowed for decision in taken)
+    assert taken[-1].remaining > sys.maxsize // 2
 
 
 async def test_looking_at_a_limit_in_redis_counts_nothing(redis_client: Redis, prefix: str) -> None:

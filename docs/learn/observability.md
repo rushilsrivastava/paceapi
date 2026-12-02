@@ -53,19 +53,26 @@ whichever kind of limit turned it away. Three things to know about that count:
 - A limiter that is switched off, and a request whose key named nobody and was
   skipped, tell no event at all.
 
-A [`StoreErrorEvent`][paceapi.observe.StoreErrorEvent] is told for each
-request that a store could not count because it failed. It carries the error
-as the store raised it, and the `outcome`: what became of the request. With
-the outcome `"fallback"` the fallback store counted the request, and its
+A [`StoreErrorEvent`][paceapi.observe.StoreErrorEvent] is told each time the
+limiter is asked to count and a store does not, because it has failed. It
+carries the error as the store raised it, and the `outcome`: what became of
+the request. With the outcome `"fallback"` the fallback store counted, and its
 decision follows as an event of its own. Otherwise there is no decision to
 tell.
 
 **Its `asked` says whether the store was asked at all.** After a few failures
-in a row a store is left alone for a moment, and requests are answered by the
-limiter's policy without asking it. Each of those tells an event too, with
-`asked` false and the error the store last raised. So all the events together
-are the requests an outage touched, and those with `asked` true are the calls
-to the store that failed. See [Failure modes](rate-limiting/failure-modes.md).
+in a row a store is left alone for a moment, and the limiter's policy answers
+without asking it. That tells an event too, with `asked` false and the error
+the store last raised, so that nothing an outage touched goes untold. Those
+with `asked` true are the calls to the store that failed. See
+[Failure modes](rate-limiting/failure-modes.md).
+
+**An event is not a request.** There is one for each store that did not count,
+so a limiter whose fallback is failing as well tells two. And a request can
+ask the limiter more than once: a meter looks before it lets a caller in and
+charges afterwards, and so does a limit that counts only failures. To log an
+outage and not every request of it, log the events whose `asked` is true, as
+the observer above does.
 
 ## OpenTelemetry
 
@@ -115,9 +122,9 @@ Things to know:
   off with `OTelObserver(rate=False)`, which leaves it off the span of a
   request turned away as well. With several rates on one limit, a decision is
   counted under the rate the caller is closest to using up.
-- **The errors counter counts failed calls to the store**, as above. It tells
-  you that a store is failing and what is being done about it, not how many
-  requests went uncounted.
+- **The errors counter counts what the events do**, as above: each time a
+  store did not count, asked or not. Where `asked` is true it is the calls to
+  the store that failed. It is not a count of requests.
 - **How long the store takes is not measured.** An event carries no timing.
   Your Redis client's own instrumentation measures its calls.
 

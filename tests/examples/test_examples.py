@@ -689,6 +689,19 @@ def test_the_logging_observer_logs_a_store_failure_and_what_became_of_the_reques
     ]
 
 
+def test_the_logging_observer_logs_the_calls_that_failed_and_not_every_request_of_an_outage(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A store that is down is left alone after a few failures, and every request that
+    # comes meanwhile tells an event too. Logged, each would be a line.
+    observer = load("logging_observer").LogDenials()
+    with caplog.at_level(logging.INFO, logger="myapp.ratelimit"):
+        observer.on_store_error(StoreErrorEvent(ConnectionError("down"), "allow"))
+        for _ in range(100):
+            observer.on_store_error(StoreErrorEvent(ConnectionError("down"), "allow", asked=False))
+    assert len(caplog.records) == 1
+
+
 def test_otel_metrics_counts_decisions_under_the_documented_names() -> None:
     reader = InMemoryMetricReader()
     observer = OTelObserver(meter_provider=MeterProvider(metric_readers=[reader]))

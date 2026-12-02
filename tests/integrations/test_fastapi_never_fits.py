@@ -1,9 +1,10 @@
 """A request that costs more than a limit allows in all, where the cost comes from the request."""
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-from paceapi import FixedWindow, Limiter
+from paceapi import FixedWindow, Limiter, RateLimitExceeded
 from paceapi.testing import FrozenClock
 
 NEVER = (
@@ -25,13 +26,14 @@ def costing(limiter: Limiter, *rates: str) -> FastAPI:
     return app
 
 
-def test_a_request_that_costs_more_than_the_whole_limit_is_not_told_to_wait() -> None:
+def test_a_request_that_costs_more_than_the_whole_limit_is_told_waiting_will_not_help() -> None:
     # "Try again in 60 seconds" is not true of it, however long its caller waits.
     with TestClient(costing(Limiter(), "100/minute")) as client:
         answer = client.get("/generate", params={"max_tokens": 101})
         assert (answer.status_code, answer.json()) == (429, {"detail": NEVER})
-        assert "retry-after" not in answer.headers  # no wait would help, so none is promised
-        assert answer.headers["x-ratelimit-limit"] == "100"  # what the limit is, is still said
+        # A 429 has `Retry-After` whatever it is for: handlers and clients count on it.
+        assert answer.headers["retry-after"] == "60"
+        assert answer.headers["x-ratelimit-limit"] == "100"
         # Nothing was counted for it, and what fits is let in.
         assert client.get("/generate", params={"max_tokens": 100}).status_code == 200
 
@@ -64,4 +66,39 @@ def test_of_several_rates_it_is_enough_that_one_can_never_let_it_in() -> None:
         never = client.get("/generate", params={"max_tokens": 500})
     assert "Try again in" in waits.json()["detail"]
     assert never.json() == {"detail": NEVER}
-    assert "retry-after" not in never.headers
+    assert "retry-after" in never.headers
+
+
+def test_the_handler_the_docs_show_answers_a_cost_that_can_never_fit() -> None:
+    app = costing(Limiter(), "100/minute")
+
+    @app.exception_handler(RateLimitExceeded)  # examples/per_user.py, word for word
+    async def slow_down(_: Request, error: RateLimitExceeded) -> JSONResponse:
+        headers = dict(error.headers or {})
+        body = {"error": "slow_down", "retry_after_seconds": int(headers["Retry-After"])}
+        return JSONResponse(body, status_code=error.status_code, headers=headers)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        assert client.get("/generate", params={"max_tokens": 101}).status_code == 429
+
+
+def test_of_two_rates_a_cost_can_never_fit_the_tighter_is_the_one_named() -> None:
+    with TestClient(costing(Limiter(), "100/minute", "300/hour")) as client:
+        answer = client.get("/generate", params={"max_tokens": 500})
+    assert answer.json() == {"detail": NEVER}  # the 100, which is the one to get under
+
+
+def test_a_fixed_cost_and_a_rate_from_the_request_can_fail_to_fit_as_well() -> None:
+    async def plan() -> str:
+        return "3/minute"
+
+    app = FastAPI()
+
+    @app.get("/batch", dependencies=[Depends(Limiter().limit(plan, cost=5))])
+    async def batch() -> dict[str, str]:
+        return {}
+
+    with TestClient(app) as client:
+        answer = client.get("/batch")
+    assert answer.status_code == 429
+    assert "more than the limit of 3 allows in all" in answer.json()["detail"]

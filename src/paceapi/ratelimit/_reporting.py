@@ -25,6 +25,7 @@ class Reporter:
         self._outage_logged = [-math.inf, -math.inf]
         self._observer_logged = -math.inf
         self._line_logged = -math.inf
+        self._unheard_logged = -math.inf
         self._last_failure: float | None = None
 
     def store_failed(self, error: Exception, *, doing: str, fallback: bool = False) -> None:
@@ -98,6 +99,28 @@ class Reporter:
             self._last_failure = None
             self._outage_logged = [-math.inf, -math.inf]
             say(logging.INFO, "The rate-limit store has recovered.")
+
+    def unheard(self, error: Exception) -> None:
+        """Record a failure that reached nobody, logging it unless one was logged lately.
+
+        A cost counted for work already done is carried through when whoever
+        asked for it goes away. If the store then fails under
+        `on_store_error="raise"`, there is nobody left to raise that to.
+
+        Args:
+            error: What the store raised.
+        """
+        now = monotonic()
+        if now - self._unheard_logged >= INTERVAL:
+            self._unheard_logged = now
+            say(
+                logging.ERROR,
+                "A cost for work already done could not be counted, because the rate-limit "
+                "store failed, and whoever asked had gone, so the error was raised to nobody. "
+                "This is logged at most once every %d seconds.",
+                INTERVAL,
+                error=error,
+            )
 
     def observer_failed(self, error: Exception) -> None:
         """Record that an observer raised, logging it unless one was logged lately.

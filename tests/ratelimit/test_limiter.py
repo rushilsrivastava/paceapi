@@ -2,6 +2,7 @@
 
 import logging
 import re
+import sys
 from collections.abc import Sequence
 from typing import cast
 
@@ -494,11 +495,16 @@ async def test_a_cost_no_rate_could_allow_is_turned_away_like_any_other_that_doe
     assert [(await limiter.hit("u", "3/minute")).allowed for _ in range(4)] == [True] * 3 + [False]
 
 
+async def test_a_rate_that_stands_for_no_limit_turns_nobody_away() -> None:
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
+    taken = [await limiter.hit("u", Rate(sys.maxsize, 60.0)) for _ in range(3)]
+    assert [decision.remaining for decision in taken] == [sys.maxsize - n for n in (1, 2, 3)]
+
+
 async def test_a_large_cost_that_a_rate_can_hold_is_counted_exactly() -> None:
     limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
-    most = 10**15 - 1  # the largest limit a rate can have
-    decision = await limiter.hit("u", Rate(most, 60.0), cost=2**40)
-    assert (decision.allowed, decision.remaining) == (True, most - 2**40)
+    decision = await limiter.hit("u", Rate(2**50, 60.0), cost=2**40)
+    assert (decision.allowed, decision.remaining) == (True, 2**50 - 2**40)
 
 
 @pytest.mark.parametrize("cost", [1.5, "2", None, True])

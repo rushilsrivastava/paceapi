@@ -4,7 +4,8 @@ This module needs FastAPI, as `paceapi.integrations._dependencies` does.
 """
 
 import inspect
-from typing import Annotated, final, get_args, get_origin
+from collections.abc import Mapping
+from typing import Annotated, cast, final, get_args, get_origin
 
 from fastapi import Depends
 from starlette.requests import HTTPConnection, Request
@@ -59,8 +60,8 @@ class _OfARequestOnly:
         self._parameter = parameter
 
     async def __call__(self, connection: HTTPConnection) -> None:
-        if isinstance(connection, Request):
-            return
+        if isinstance(connection, Request) or self._key in _replaced(connection):
+            return  # a request, or a key that FastAPI calls something else in place of
         name = getattr(self._key, "__name__", type(self._key).__name__)
         msg = (
             f"The key {name} takes `{self._parameter}: Request`, and this is a WebSocket, "
@@ -68,3 +69,9 @@ class _OfARequestOnly:
             "`HTTPConnection`, from starlette.requests, which a request and a WebSocket both are."
         )
         raise TypeError(msg)
+
+
+def _replaced(connection: HTTPConnection) -> Mapping[object, object]:
+    """The dependencies an app has put others in place of, as a test does for a key."""
+    replaced: object = getattr(connection.scope.get("app"), "dependency_overrides", None)
+    return cast("Mapping[object, object]", replaced) if isinstance(replaced, Mapping) else {}

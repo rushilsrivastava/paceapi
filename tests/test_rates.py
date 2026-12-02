@@ -1,6 +1,7 @@
 """Rates: how much is allowed, over how long."""
 
 import math
+import sys
 import time
 from collections.abc import Callable
 from typing import cast
@@ -92,13 +93,19 @@ def test_spacing_inside_a_rate_is_flexible(text: str) -> None:
     assert Rate.parse(text).limit == int(text.split(maxsplit=1)[0].split("/", maxsplit=1)[0])
 
 
-MOST = 999_999_999_999_999
-"""The largest limit a rate can have: fifteen digits."""
+MOST = 2**63 - 1
+"""The largest limit a rate can have: what a signed 64-bit integer holds."""
 
 
-def test_the_largest_limit_is_fifteen_digits() -> None:
+def test_the_largest_limit_is_what_sixty_four_bits_hold() -> None:
     assert Rate(MOST, MINUTE).limit == MOST
     assert Rate.parse(f"{MOST}/minute") == Rate(MOST, MINUTE)
+
+
+def test_a_rate_that_stands_for_no_limit_at_all_is_still_a_rate() -> None:
+    # As people write "as much as you like": a plan's rate, returned by a dependency.
+    assert Rate(sys.maxsize, MINUTE).limit == sys.maxsize
+    assert Rate.parse("1000000000000000000/day").limit == 10**18
 
 
 @pytest.mark.parametrize(
@@ -111,7 +118,7 @@ def test_the_largest_limit_is_fifteen_digits() -> None:
     ],
 )
 def test_a_limit_too_large_to_count_is_refused(rate: Callable[[], Rate]) -> None:
-    with pytest.raises(InvalidRateError, match="at most 999,999,999,999,999"):
+    with pytest.raises(InvalidRateError, match="at most 9,223,372,036,854,775,807"):
         rate()
 
 

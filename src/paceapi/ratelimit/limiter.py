@@ -12,6 +12,7 @@ from paceapi.ratelimit._buckets import combine, part
 from paceapi.ratelimit._guard import Guard, open_decision
 from paceapi.ratelimit._options import check_options, check_text, whole_cost
 from paceapi.ratelimit._reporting import Reporter
+from paceapi.ratelimit._timing import can_time
 from paceapi.ratelimit.algorithms import SlidingWindow
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
 from paceapi.ratelimit.meter import Meter
@@ -132,7 +133,7 @@ class Limiter:
         self._waits = not all(
             isinstance(each, MemoryStore) for each in (store, fallback) if each is not None
         )
-        self._behind = Behind()
+        self._behind = Behind(self._report.unheard)
         self._guard = Guard(
             MemoryStore() if store is None else store,
             fallback=fallback,
@@ -164,6 +165,9 @@ class Limiter:
                 counted even if whoever is waiting for the answer is
                 cancelled meanwhile, as a caller who hangs up on a streamed
                 reply does to the task that was about to charge for it.
+                From then on `store_timeout` bounds it, and not a deadline
+                on the request. If the store fails with nobody left to
+                raise that to, it is logged.
 
         Returns:
             The decision. With several rates it is the one that denied with
@@ -188,8 +192,10 @@ class Limiter:
             Bucket(self._bucket_key(scope, key, rate), self._algorithm, rate) for rate in distinct
         ]
         counting = self._counted(key, scope, buckets, cost=cost, force=force)
-        if force and self._waits:
-            # For work already done: counted, whoever stops waiting to hear of it.
+        if force and self._waits and can_time():
+            # For work already done: counted, whoever stops waiting to hear of it. Where
+            # asyncio is not running there is no task to carry it in, and nobody who
+            # could be cancelled either.
             return await self._behind.finish(counting)
         return await counting
 

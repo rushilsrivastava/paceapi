@@ -76,6 +76,15 @@ says.
   first. Keep `store_timeout` the shorter of the two, or stop requests with
   a [`Deadline`](../traffic/deadlines.md): a request that one of those stops
   at a store which had at least half of its time counts as a timeout does.
+- **A charge whose caller has gone.** A cost counted for work already done,
+  by `Meter.charge` or by a limit that counts only failures, is carried
+  through when whoever asked for it is cancelled, so that it is not lost. Its
+  request's deadline no longer stops it. Its call to the store is bounded by
+  `store_timeout`, and its wait in line for the store by nothing: where
+  charges come faster than a slow store counts them, they stand in that line
+  with everything else. With `store_timeout=None` and a store that has hung,
+  such a charge never ends. If it fails with nobody left to raise the error
+  to, that is logged.
 
 ## Keep limiting while the store is down
 
@@ -145,6 +154,7 @@ happens, through `on_store_error`. The event carries the error as the store
 raised it and what happened to the request: `"allow"`, `"deny"`, `"raise"`, or
 `"fallback"` when it was counted in the fallback store. A request that goes
 past a store in doubt is not a new failure, and is told as well, with `asked`
-false: the event carries what the store last raised, so that every request an
-outage touched shows up somewhere. Count the events whose `asked` is true for
-the calls to the store that failed.
+false: the event carries what the store last raised, so that nothing an outage
+touched goes untold. The events whose `asked` is true are the calls to the
+store that failed. [Observability](../observability.md) says why these are
+not a count of requests.

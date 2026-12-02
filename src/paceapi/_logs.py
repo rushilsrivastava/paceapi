@@ -2,6 +2,8 @@
 
 import contextlib
 import logging
+import sys
+import traceback
 from typing import Final
 
 _logger: Final = logging.getLogger("paceapi")
@@ -14,8 +16,9 @@ def say(level: int, message: str, *args: object, error: BaseException | None = N
     an app's own can raise from `emit`, and what it raised would come out
     of whatever was being done when the line was written: a limiter would
     take it for its store failing, and count a request a second time in
-    its fallback. Nothing can be said of a line that could not be written,
-    since the log is what failed, so the error is dropped.
+    its fallback. So the error goes no further. As `logging` does for its
+    own handlers, it is printed to standard error unless
+    `logging.raiseExceptions` is false.
 
     Args:
         level: The line's level, such as `logging.WARNING`.
@@ -23,5 +26,11 @@ def say(level: int, message: str, *args: object, error: BaseException | None = N
         *args: What fills the placeholders.
         error: An exception to log with its traceback.
     """
-    with contextlib.suppress(Exception):
-        _logger.log(level, message, *args, exc_info=error)
+    try:
+        # The level above this function: the line is whoever called it's.
+        _logger.log(level, message, *args, exc_info=error, stacklevel=2)
+    except Exception:  # noqa: BLE001 - see above: the log is what failed
+        if logging.raiseExceptions and sys.stderr is not None:
+            # As `logging` does for the errors of its own handlers.
+            with contextlib.suppress(Exception):
+                traceback.print_exc(file=sys.stderr)

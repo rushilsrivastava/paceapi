@@ -21,11 +21,14 @@ class LogDenials:
             logger.warning("Turned away on %s, which allows %s", event.scope, event.decision.rate)
 
     def on_store_error(self, event: StoreErrorEvent) -> None:
-        logger.error(
-            "The rate limit store failed (%s). What became of the request: %s",
-            event.error,
-            event.outcome,
-        )
+        # A store that keeps failing is left alone for a moment, and what comes
+        # meanwhile tells an event with `asked` false. Those would be a line each.
+        if event.asked:
+            logger.error(
+                "The rate limit store failed (%s). What became of the request: %s",
+                event.error,
+                event.outcome,
+            )
 
 
 # --8<-- [end:observer]

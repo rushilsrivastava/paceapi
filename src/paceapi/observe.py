@@ -50,19 +50,21 @@ class DecisionEvent:
 
 @dataclass(frozen=True, slots=True)
 class StoreErrorEvent:
-    """A request that a store could not count, because the store failed.
+    """A limiter was asked to count, and a store did not, because it has failed.
+
+    One is told for each store that did not count. A request can ask a
+    limiter more than once, as a meter does, so these are not a count of
+    requests.
 
     Attributes:
-        error: What the store raised. For a request the store was not
-            asked about, what it last raised.
+        error: What the store raised. Where the store was not asked, what
+            it last raised.
         outcome: What happened to the request. `"fallback"` means it was
             counted in the limiter's fallback store.
-        asked: Whether the store was asked about this request. After a few
-            failures in a row a store is left alone for a moment, and the
-            requests that come meanwhile are answered without it: those
-            say `False`. Count the events that say `True` for the calls
-            that failed, and all of them for the requests an outage
-            touched.
+        asked: Whether the store was asked. After a few failures in a row
+            a store is left alone for a moment, and what comes meanwhile
+            is answered without it: those say `False`. The events that
+            say `True` are the calls to the store that failed.
     """
 
     error: Exception

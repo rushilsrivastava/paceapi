@@ -22,11 +22,12 @@ DAY: Final[float] = 86400.0
 
 _UNITS: Final = {"second": SECOND, "minute": MINUTE, "hour": HOUR, "day": DAY}
 
-_MOST: Final = 999_999_999_999_999
-"""The largest limit a rate can have.
+_MOST: Final = 2**63 - 1
+"""The largest limit a rate can have: what a signed 64-bit integer holds.
 
-Fifteen digits: the most a number in a rate-limit header may have, and
-well within what every store counts exactly.
+Large enough for a rate that stands for no limit at all, as `sys.maxsize`
+is often written for one. Past it a store has nothing to count in: a limit
+of a few hundred digits fails inside every store, on every request.
 """
 # Each run of optional whitespace belongs to exactly one piece of the pattern.
 # Two such runs side by side would make a failed match try every way of
@@ -48,7 +49,7 @@ class Rate:
 
     Attributes:
         limit: How much is allowed in one period. A whole number, at least 1
-            and at most 999,999,999,999,999.
+            and at most 9,223,372,036,854,775,807.
         period: The length of the period in seconds. Positive and finite.
 
     Raises:
