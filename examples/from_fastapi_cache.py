@@ -90,8 +90,11 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     async def save(user: CurrentUser, article_id: int) -> list[int]:
         if article_id not in db.articles:
             raise HTTPException(404, "No such article")
-        db.saved.setdefault(user.id, []).append(article_id)
-        return db.saved[user.id]
+        mine = db.saved.setdefault(user.id, [])
+        # Said twice, by a client that never heard back, it is saved once.
+        if article_id not in mine:
+            mine.append(article_id)
+        return mine
 
     # In an app of your own this is behind whatever lets only an administrator in.
     @app.post("/admin/articles/refresh")

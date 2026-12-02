@@ -131,6 +131,9 @@ def test_from_fastapi_cache_keeps_what_the_app_kept_before() -> None:
         assert client.get("/me/saved", headers=ada).json() == [{"id": 2, "title": "Cups"}]
         assert client.get("/me/saved", headers=grace).json() == []
         assert db.reads == ["saved by 1", "saved by 2", "saved by 1"]
+        # Saving it again, as a client that never heard back would, saves it once.
+        assert client.put("/me/saved/2", headers=ada).json() == [2]
+        assert client.get("/me/saved", headers=ada).json() == [{"id": 2, "title": "Cups"}]
         # An article that is not there is not saved, and their list still reads.
         assert client.put("/me/saved/3", headers=ada).status_code == 404
         assert client.get("/me/saved", headers=ada).json() == [{"id": 2, "title": "Cups"}]
