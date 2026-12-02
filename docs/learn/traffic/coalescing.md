@@ -35,6 +35,12 @@ you give takes the place of the default. A caller told apart by what is in no
 header, a client certificate or the address of the connection itself, is not
 seen here. Keep such routes out of it.
 
+They also have to ask on the same terms. A request that says what it has
+already, with `If-None-Match` or `If-Modified-Since`, may be told 304, and
+one that asks for a part with `Range` is sent a part: neither is answered by
+what was made for a request that asked without, nor the other way round.
+Requests on the same terms are answered by one another as before.
+
 A response that says what it depends on is believed. If it has a `Vary` of
 its own, it is sent only to a waiting request that carries the same values in
 the headers it names.
