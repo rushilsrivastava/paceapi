@@ -77,7 +77,8 @@ class Copy:
 
     def over_with(self, message: Message) -> bool:
         """Take the next thing the app sends, and say whether the copy is over with it."""
-        self._kept_back.append(message)
+        # A copy of the message: an app may send the same dictionary again, changed.
+        self._kept_back.append({**message})
         if message["type"] != "http.response.body":
             # A file for the server to send, a second start: nothing that can be copied.
             self._spoilt = True

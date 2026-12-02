@@ -21,6 +21,20 @@ _ANSWERING: Final[ContextVar[frozenset[tuple[object, ...]]]] = ContextVar(
 _A_NAME: Final = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 """What a header's name is made of."""
 
+_TERMS: Final = (
+    "if-none-match",
+    "if-modified-since",
+    "if-match",
+    "if-unmodified-since",
+    "if-range",
+    "range",
+)
+"""The headers a request asks on a condition with, or for a part of a thing with.
+
+What answers one such request, a 304 or a part, does not answer a request
+that asked without, and the whole thing does not answer one that asked with.
+"""
+
 
 @final
 class CoalescingMiddleware:
@@ -39,6 +53,9 @@ class CoalescingMiddleware:
     Two requests are for the same thing when they ask for the same
     scheme, host, path and query, come from the same `Origin`, and carry
     the same values in the headers named in `credentials` and `vary`.
+    They also have to ask on the same terms: one that says what it has
+    already, with `If-None-Match` or the like, or wants a part, with
+    `Range`, is told from one that does not.
 
     **It knows a caller only by the headers in `credentials`.** Callers
     your app tells apart by those are never sent one another's
@@ -131,7 +148,7 @@ class CoalescingMiddleware:
         self._credentials = _header_names("credentials", credentials)
         # `Origin` always: an app that answers by it need not say so on a response to a
         # request that sent none, and a browser must not be handed that response.
-        self._told_by = (*_header_names("vary", vary), *self._credentials, "origin")
+        self._told_by = (*_header_names("vary", vary), *self._credentials, "origin", *_TERMS)
         self._most = _whole_bytes(max_body)
         self._asking: dict[tuple[object, ...], Asking] = {}
 
@@ -181,6 +198,8 @@ class CoalescingMiddleware:
             headers.get("host", "").lower(),
             scope.get("root_path", ""),
             scope["path"],
+            # As it was sent, where the server says: an app can tell `a%2Fb` from `a/b`.
+            scope.get("raw_path"),
             scope.get("query_string", b""),
             *(tuple(headers.getlist(name)) for name in self._told_by),
         )

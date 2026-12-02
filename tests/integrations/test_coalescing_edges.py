@@ -500,9 +500,11 @@ def test_a_request_on_another_event_loop_does_not_wait_on_this_ones() -> None:
 
     with ThreadPoolExecutor(1) as elsewhere:
         first = elsewhere.submit(asyncio.run, ask())
-        assert inside.wait(5)
-        second = asyncio.run(ask())  # on a loop of its own, while the first is in the app
-        let_go.set()
+        try:
+            assert inside.wait(5)
+            second = asyncio.run(ask())  # on a loop of its own, while the first is in the app
+        finally:
+            let_go.set()  # whatever went wrong, the thread is not left waiting for ever
         assert first.result(5)[-1]["body"] == b"made"
     assert second[-1]["body"] == b"made"
     assert calls == 2
