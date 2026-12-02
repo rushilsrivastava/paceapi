@@ -377,3 +377,38 @@ def test_an_app_that_sends_nothing_at_all_sends_nothing_through_this_either() ->
 
     anyio.run(run)
     assert sent == []
+
+
+def test_a_response_too_long_to_keep_is_let_go_just_as_the_app_sent_it() -> None:
+    kept = Kept()
+    sent: list[Message] = []
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b""}
+
+    scope: Scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "query_string": b"",
+        "headers": [],
+    }
+    first: Message = {"type": "http.response.body", "body": b"12345", "more_body": True}
+    last: Message = {"type": "http.response.body", "body": b"67890"}
+
+    async def run() -> None:
+        await through(
+            raw(START, {"type": "http.response.body", "body": b"1234567890"}), kept, max_body=5
+        )(scope, receive, send)
+        await through(raw(START, first, last), kept, max_body=5)(scope, receive, send)
+
+    anyio.run(run)
+    whole, pieces = sent[:2], sent[2:]
+    # In one piece: it is the end, and is said to be.
+    assert whole[1] == {"type": "http.response.body", "body": b"1234567890", "more_body": False}
+    # In two: what was held goes on with the piece that was one too many, and is the end too.
+    assert pieces[1] == {"type": "http.response.body", "body": b"1234567890", "more_body": False}
+    assert len(pieces) == 2
