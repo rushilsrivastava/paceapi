@@ -5,6 +5,7 @@ import math
 from collections.abc import Callable, Sequence
 from typing import Final, final
 
+from paceapi._logs import say
 from paceapi.cache._locks import About
 from paceapi.observe import (
     CacheErrorEvent,
@@ -16,8 +17,6 @@ from paceapi.observe import (
 
 _LOG_EVERY: Final = 60.0
 """A store that keeps failing is logged once in this many seconds, and so is an observer."""
-
-_logger = logging.getLogger("paceapi")
 
 
 @final
@@ -51,14 +50,15 @@ class Told:
         now = self._now()
         if now - self._failure_logged >= _LOG_EVERY:
             self._failure_logged = now
-            _logger.error(
+            say(
+                logging.ERROR,
                 "The cache's %s failed on %s. A read that fails is a miss, and a change "
                 "that fails is raised to its caller. "
                 "This is logged at most once every %d seconds while it lasts.",
                 what,
                 doing,
                 _LOG_EVERY,
-                exc_info=error,
+                error=error,
             )
 
     def not_loaded(self, about: About, error: Exception, retry_after: float) -> None:
@@ -68,7 +68,8 @@ class Told:
         now = self._now()
         if now - self._refresh_logged >= _LOG_EVERY:
             self._refresh_logged = now
-            _logger.error(
+            say(
+                logging.ERROR,
                 "A cached value (namespace %r, entity %r, resource %r) could not be loaded again "
                 "behind the one that is running out, which goes on being served until its time "
                 "is up. It is not tried again for %d seconds. "
@@ -76,20 +77,21 @@ class Told:
                 *about,
                 retry_after,
                 _LOG_EVERY,
-                exc_info=error,
+                error=error,
             )
 
     def _each(self, send: Callable[[CacheObserver], None]) -> None:
         for observer in self._observers:
             try:
                 send(observer)
-            except Exception:
-                # An observer must never break a call.
+            except Exception as error:  # noqa: BLE001 - an observer must never break a call
                 now = self._now()
                 if now - self._logged >= _LOG_EVERY:
                     self._logged = now
-                    _logger.exception(
+                    say(
+                        logging.ERROR,
                         "A cache observer raised; the call carries on without it. "
                         "This is logged at most once every %d seconds.",
                         _LOG_EVERY,
+                        error=error,
                     )

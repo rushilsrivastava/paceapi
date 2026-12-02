@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import Response
 
+from paceapi._logs import say
 from paceapi.cache._checks import entity_text
 from paceapi.cache._declared import Chosen
 from paceapi.cache._handle import Handle
@@ -42,8 +43,6 @@ _UNMADE: Final = object()
 
 _SAID_OF_IT_ALL: Final = ("cache-control", "vary")
 """Headers that speak for a whole response, whoever put them on it."""
-
-_logger = logging.getLogger("paceapi")
 
 
 class Asking(NamedTuple):
@@ -201,7 +200,8 @@ class KeptRoute:
     def _tell_why(self) -> None:
         if not self._told_why:
             self._told_why = True
-            _logger.warning(
+            say(
+                logging.WARNING,
                 "%s() is behind @response with nothing to say whose each response is, and a "
                 "request to it says who it is from (an Authorization or Cookie header). Such "
                 "requests are answered by the endpoint and nothing is kept for them: kept, one "

@@ -15,6 +15,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from contextlib import asynccontextmanager
 from typing import Final, cast, final
 
+from paceapi._logs import say
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.stores import _redis_cache_scripts as cache_scripts
 from paceapi.stores import _redis_scripts as scripts
@@ -109,8 +110,6 @@ class _Server:
         scan = cast("Callable[..., AsyncIterator[object]]", self._client.scan_iter)  # pyright: ignore[reportUnknownMemberType]
         return scan(match=match, count=count)
 
-
-_logger = logging.getLogger("paceapi")
 
 _MOST_AT_ONCE: Final = 64
 """The most calls a store has in flight at once, whatever the pool allows."""
@@ -208,7 +207,8 @@ class _Direct:
         # around a limit.
         if time.monotonic() - self._said_so >= _SAY_SO_EVERY:
             self._said_so = time.monotonic()
-            _logger.warning(
+            say(
+                logging.WARNING,
                 "A rate-limit key in Redis changed %d times running while a cost was being "
                 "counted against it, so the request was answered as over the limit. "
                 "This is logged at most once every %d seconds.",

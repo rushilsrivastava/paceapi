@@ -10,7 +10,7 @@ import math
 from time import monotonic
 from typing import Final, final
 
-_logger = logging.getLogger("paceapi")
+from paceapi._logs import say
 
 INTERVAL: Final = 60.0
 """The shortest time, in seconds, between two log lines about the same problem."""
@@ -45,13 +45,14 @@ class Reporter:
                 if fallback
                 else "rate-limit store failed"
             )
-            _logger.error(
+            say(
+                logging.ERROR,
                 "The %s; requests are being %s. "
                 "This is logged at most once every %d seconds while it lasts.",
                 which,
                 doing,
                 INTERVAL,
-                exc_info=error,
+                error=error,
             )
 
     def waited_in_line(self, waited: float, allowed: float | None) -> None:
@@ -68,7 +69,8 @@ class Reporter:
             return
         self._line_logged = now
         if allowed is None:
-            _logger.warning(
+            say(
+                logging.WARNING,
                 "A request's deadline passed after %.2f seconds in line for the rate-limit "
                 "store, before the store had time to answer it. More requests are coming "
                 "than the store answers in the time they have. One that runs out of time "
@@ -78,7 +80,8 @@ class Reporter:
                 INTERVAL,
             )
         else:
-            _logger.warning(
+            say(
+                logging.WARNING,
                 "A request waited %.2f seconds in line for the rate-limit store, longer than "
                 "a call to it may take (store_timeout=%g). The store is answering, and more "
                 "slowly than requests come. Each waits for its turn and is counted when it "
@@ -94,7 +97,7 @@ class Reporter:
         if self._last_failure is not None and monotonic() - self._last_failure >= INTERVAL:
             self._last_failure = None
             self._outage_logged = [-math.inf, -math.inf]
-            _logger.info("The rate-limit store has recovered.")
+            say(logging.INFO, "The rate-limit store has recovered.")
 
     def observer_failed(self, error: Exception) -> None:
         """Record that an observer raised, logging it unless one was logged lately.
@@ -105,9 +108,10 @@ class Reporter:
         now = monotonic()
         if now - self._observer_logged >= INTERVAL:
             self._observer_logged = now
-            _logger.error(
+            say(
+                logging.ERROR,
                 "An observer raised; the request carries on without it. "
                 "This is logged at most once every %d seconds.",
                 INTERVAL,
-                exc_info=error,
+                error=error,
             )
