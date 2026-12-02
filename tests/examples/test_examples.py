@@ -73,6 +73,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     assert names == [
         "algorithm_window",
         "anonymous_or_user",
+        "cache_after_commit",
         "cache_basics",
         "cache_functions",
         "cache_invalidation",

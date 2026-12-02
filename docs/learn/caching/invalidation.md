@@ -43,6 +43,30 @@ The function runs first. If it raises, nothing is invalidated. With a `scope`
 it is that entity's resource, and without a resource it is everything of the
 entity.
 
+## After the commit, not before
+
+An invalidation says "what is kept is out of date from now". That is only
+true once the write can be read by others. In many FastAPI apps it cannot be
+when the endpoint returns: the database session comes from a dependency that
+yields, and is committed there afterwards. Invalidate on the endpoint, and a
+request that reads between the two finds nothing kept, asks the database, is
+told what was there before, and keeps that for its whole time to live.
+
+So invalidate where the commit is:
+
+```python
+--8<-- "examples/cache_after_commit.py:session"
+```
+
+```python
+--8<-- "examples/cache_after_commit.py:write"
+```
+
+Where one function both writes and commits, `@ns.invalidates` on that
+function is right as it stands: it runs when the function has returned. The
+whole app is in
+[`examples/cache_after_commit.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_after_commit.py).
+
 ## When the new value is in hand
 
 ```python
@@ -52,6 +76,12 @@ entity.
 `set` keeps a value in place of the old one, and `delete` removes one. Both
 count as a change to that resource, so anything else kept under the same name
 is out of date with it: the value another release of your app kept, for one.
+
+`set` after a write is right where one writer at a time changes the thing.
+Two writers that each `set` what they wrote can finish in the other order
+than their writes did, and the older value is then the one kept. Where two
+can write at once, invalidate, and let the next read load what the database
+has.
 
 ## A value that was on its way
 
