@@ -225,14 +225,14 @@ class ConcurrencyLimit:
         except TimeoutError:
             if _handed(turn):
                 return self._place(key, pool)  # in the same moment as the wait ran out
-            self._left(key, pool, turn)
+            self._left(pool, turn)
             return None
         except asyncio.CancelledError:
             if _handed(turn):
                 # Theirs already, and nobody else knows it: it goes to whoever is next.
                 self._let_go(key, pool)
             else:
-                self._left(key, pool, turn)
+                self._left(pool, turn)
             raise
         return self._place(key, pool)
 
@@ -248,17 +248,15 @@ class ConcurrencyLimit:
                 return
         pool.held -= 1
         self._in_flight -= 1
-        self._forget(key, pool)
+        if not pool.held:
+            # Nobody holds a place for this key, and so nobody waits for one either:
+            # there is a line only while every place is held.
+            self._pools.pop(key, None)
 
-    def _left(self, key: str | None, pool: _Pool, turn: "asyncio.Future[None]") -> None:
+    def _left(self, pool: _Pool, turn: "asyncio.Future[None]") -> None:
         """Take someone who stopped waiting out of the line."""
         with contextlib.suppress(ValueError):  # a place let go meanwhile has passed them over
             pool.waiting.remove(turn)
-        self._forget(key, pool)
-
-    def _forget(self, key: str | None, pool: _Pool) -> None:
-        if not pool.held and not pool.waiting and self._pools.get(key) is pool:
-            del self._pools[key]
 
 
 def _handed(turn: "asyncio.Future[None]") -> bool:

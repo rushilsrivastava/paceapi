@@ -17,6 +17,7 @@ from starlette.types import ASGIApp, Message, Scope
 from starlette.websockets import WebSocket
 
 from paceapi.traffic.concurrency import ConcurrencyLimit
+from tests.integrations import postponed_places
 
 pytestmark = pytest.mark.anyio
 
@@ -294,6 +295,8 @@ def test_an_endpoint_that_is_not_async_holds_a_place_as_well() -> None:
     @limit.held()
     def plain() -> int:
         seen.append(limit.in_flight)
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()  # in a thread, as FastAPI runs it: never on the loop
         return len(seen)
 
     with TestClient(app) as client:
@@ -326,6 +329,15 @@ def test_fastapi_sees_the_endpoint_as_it_was_written() -> None:
     answered = described["responses"]["200"]["content"]["application/json"]["schema"]
     assert answered == {"$ref": "#/components/schemas/Report"}
     assert report.__name__ == "report"
+
+
+def test_an_endpoint_whose_annotations_are_postponed_is_read_where_it_was_written() -> None:
+    # Its annotations are text, to be read against its own module and not against the
+    # module the wrapper was made in.
+    with TestClient(postponed_places.an_app(ConcurrencyLimit(1))) as client:
+        assert client.get("/reports/2026-11").json() == {"month": "2026-11", "by": "ada"}
+        described = client.get("/openapi.json").json()["paths"]["/reports/{month}"]["get"]
+    assert [parameter["name"] for parameter in described["parameters"]] == ["month"]
 
 
 async def test_a_plain_starlette_endpoint_holds_a_place() -> None:

@@ -138,6 +138,24 @@ async def test_a_place_handed_over_as_the_wait_runs_out_is_kept() -> None:
     assert await limit.take() is not None
 
 
+async def test_whoever_stops_waiting_leaves_the_line_at_once() -> None:
+    # One place held for a long while, and callers who give up one after another. Left
+    # in line until the place is let go, they would be remembered without end.
+    hurried, patient = ConcurrencyLimit(1, wait=0.001), ConcurrencyLimit(1, wait=30)
+    held = [await hurried.take(), await patient.take()]
+    for _ in range(5):
+        assert await hurried.take() is None  # gave up when the wait ran out
+        gone = await waiting(patient)
+        gone.cancel()  # and gave up for a reason of their own
+        with pytest.raises(asyncio.CancelledError):
+            await gone
+    for limit in (hurried, patient):
+        assert len(vars(limit)["_pools"][None].waiting) == 0
+    for place in held:
+        assert place is not None
+        place.release()
+
+
 async def test_nothing_is_remembered_of_a_key_that_nobody_holds_or_waits_for() -> None:
     limit = ConcurrencyLimit(1, wait=0.001)
     for number in range(200):
