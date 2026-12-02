@@ -18,9 +18,9 @@ _TAG: Final = re.compile(r'\s*(?:W/)?("[^"]*")\s*(?:,|$)')
 _NAME: Final = "paceapi"
 """What this cache calls itself in `Cache-Status`."""
 
-type Come = Literal["hit", "miss", "collapsed", "request", "bypass"]
-"""How a response was come by: kept; made; made by another request at the same
-moment; made because the request asked; or made with the cache left out."""
+type Come = Literal["hit", "miss", "request", "bypass"]
+"""How a response was come by: kept; made; made because the request asked; or
+made with the cache left out."""
 
 
 @final
@@ -135,8 +135,6 @@ def cache_status(
     """
     if come == "hit":
         said = f"{_NAME}; hit; ttl={max(0, int(ttl))}"
-    elif come == "collapsed":
-        said = f"{_NAME}; fwd=miss; collapsed"
     else:
         said = f"{_NAME}; fwd={come}" + ("; stored" if stored else "")
     return said if after is None else f"{said}, {after}"

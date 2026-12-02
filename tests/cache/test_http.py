@@ -127,7 +127,6 @@ def test_how_a_response_was_come_by_is_said_as_rfc_9211_says_it() -> None:
     assert cache_status("hit", ttl=-3) == "paceapi; hit; ttl=0"
     assert cache_status("miss", stored=True) == "paceapi; fwd=miss; stored"
     assert cache_status("miss") == "paceapi; fwd=miss"
-    assert cache_status("collapsed") == "paceapi; fwd=miss; collapsed"
     assert cache_status("request", stored=True) == "paceapi; fwd=request; stored"
     assert cache_status("request") == "paceapi; fwd=request"
     assert cache_status("bypass") == "paceapi; fwd=bypass"
