@@ -348,6 +348,53 @@ def by_another(user_id: int, other: int) -> int:
     return other
 
 
+async def waited_for(user_id: int) -> int:
+    return user_id
+
+
+def by_position(user_id: int, /) -> int:
+    return user_id
+
+
+@pytest.mark.parametrize("what", ["scope", "key"])
+@pytest.mark.parametrize(
+    ("given", "message"),
+    [
+        # Each was taken when decorating, and failed on the first call instead.
+        (waited_for, r"{what} cannot be an async function: waited_for\(\) would have to be waited"),
+        (by_position, r"{what} is called with arguments by name, and by_position\(\) takes"),
+        (str, r"{what} must be .* of load\(\); got the class str"),
+    ],
+)
+async def test_a_function_that_could_not_pick_a_scope_or_a_key_is_refused_when_decorating(
+    what: str, given: object, message: str
+) -> None:
+    users = Cache(ttl=60).namespace("user")
+
+    async def load(user_id: int) -> int:
+        return user_id
+
+    decorate = cast("Callable[..., Callable[[object], object]]", users.cached)
+    with pytest.raises(TypeError, match=message.format(what=what)):
+        decorate("thing", **{what: given})(load)
+
+
+async def test_a_static_method_is_decorated_under_its_own_decorator() -> None:
+    # Above it, what is decorated is the staticmethod, which is not a function at all.
+    users = Cache(ttl=60).namespace("user")
+    decorate = cast("Callable[..., Callable[[object], object]]", users.cached)
+
+    async def load(user_id: int) -> int:
+        return user_id
+
+    static: object = staticmethod(load)
+    of_a_class: object = classmethod(cast("Callable[..., object]", load))
+    for wrapped in (static, of_a_class):
+        said = r"cached\(\) goes under @(static|class)method, on the function itself"
+        with pytest.raises(TypeError, match=said):
+            decorate("thing")(wrapped)
+
+
 @pytest.mark.parametrize(
     ("options", "message"),
     [
