@@ -99,34 +99,51 @@ class Backend:
             return None, current, 0.0
         return entry.value, current, entry.expires_in
 
-    async def write(
-        self, where: Place, value: bytes, *, seen: tuple[str, ...] | None, ttl: float, must: bool
+    async def write(  # noqa: PLR0913 - a value, what it goes under, and what a failure means
+        self,
+        where: Place,
+        value: bytes,
+        *,
+        seen: tuple[str, ...] | None,
+        ttl: float,
+        must: bool,
+        renew: str | None = None,
     ) -> None:
         """Store a value, under the tokens its writer saw or under those of this moment.
 
         Args:
             where: The value's place.
             value: The value, as it is kept.
-            seen: The tokens its writer read earlier, or `None` for those of now.
+            seen: The tokens its writer read earlier, or `None` for those of
+                now. A value whose tokens have changed since is not kept,
+                and nobody is told that it was.
             ttl: How many seconds to keep it.
             must: Whether a store that fails is an error for the caller. It
                 is when the caller asked for the value to be replaced.
+            renew: A token to renew in the same step.
         """
         try:
-            await self._store.write(
-                where.key, value, tokens=where.tokens, seen=seen, ttl=ttl, now=self._now()
+            kept = await self._store.write(
+                where.key,
+                value,
+                tokens=where.tokens,
+                seen=seen,
+                ttl=ttl,
+                now=self._now(),
+                renew=renew,
             )
         except Exception as error:
             self.failed(where.about, "set", error)
             if must:
                 raise
             return
-        self.tell(where.about, "set")
+        if kept:
+            self.tell(where.about, "set")
 
-    async def remove(self, where: Place) -> None:
-        """Remove one value."""
+    async def remove(self, where: Place, renew: str) -> None:
+        """Remove one value, and renew a token in the same step."""
         try:
-            await self._store.remove(where.key)
+            await self._store.remove(where.key, renew=renew)
         except Exception as error:
             self.failed(where.about, "delete", error)
             raise

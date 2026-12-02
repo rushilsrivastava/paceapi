@@ -192,7 +192,9 @@ async def test_the_memory_store_keeps_a_caches_values_as_well() -> None:
     store = MemoryStore(max_entries=10, max_cached=10)
     assert _as_cache_store(store) is store
     assert _as_store(store) is store
-    await store.write("key", b"value", tokens=["t"], ttl=60.0)
+    assert_type(await store.write("key", b"value", tokens=["t"], ttl=60.0), bool)
+    assert_type(await store.write("key", b"value", tokens=["t"], ttl=60.0, renew="t"), bool)
+    assert_type(await store.remove("other", renew="t"), None)
     entry, tokens = await store.read("key", ["t"])
     assert_type(entry, Entry | None)
     assert_type(tokens, tuple[str, ...])

@@ -103,14 +103,17 @@ class MemoryStore:
         seen: Sequence[str] | None = None,
         ttl: float,
         now: float | None = None,
-    ) -> None:
-        """Store a cached value, replacing what was under its key."""
+        renew: str | None = None,
+    ) -> bool:
+        """Store a cached value, unless it was worked out under tokens that have changed."""
         moment = time.time() if now is None else now
-        self._cached.write(key, value, tokens=tokens, seen=seen, ttl=ttl, moment=moment)
+        return self._cached.write(
+            key, value, tokens=tokens, seen=seen, ttl=ttl, moment=moment, renew=renew
+        )
 
-    async def remove(self, key: str) -> None:
+    async def remove(self, key: str, *, renew: str | None = None) -> None:
         """Remove a cached value, if it is there."""
-        self._cached.remove(key)
+        self._cached.remove(key, renew)
 
     async def replace(self, token: str) -> None:
         """Give a token a new value, which makes everything written under it stale."""

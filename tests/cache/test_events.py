@@ -188,14 +188,17 @@ class Failing:
         seen: Sequence[str] | None,
         ttl: float,
         now: float | None,
-    ) -> None:
+        renew: str | None = None,
+    ) -> bool:
         self.writes += 1
         self._check("write")
-        await self.inner.write(key, value, tokens=tokens, seen=seen, ttl=ttl, now=now)
+        return await self.inner.write(
+            key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
+        )
 
-    async def remove(self, key: str) -> None:
+    async def remove(self, key: str, *, renew: str | None = None) -> None:
         self._check("remove")
-        await self.inner.remove(key)
+        await self.inner.remove(key, renew=renew)
 
     async def replace(self, token: str) -> None:
         self._check("replace")
@@ -247,9 +250,7 @@ async def test_get_or_set_still_gives_what_it_made_when_the_store_cannot_be_writ
     ("broken", "operation"),
     [
         ("write", "set"),
-        ("replace", "set"),
         ("remove", "delete"),
-        ("replace", "delete"),
         ("replace", "invalidate"),
         ("replace", "purge"),
     ],
@@ -335,3 +336,18 @@ async def test_observers_given_one_at_a_time_are_all_kept() -> None:
     cache = Cache(ttl=60, observers=one_at_a_time)
     await cache.namespace("n").set("a", 1)
     assert [len(recorder.events) for recorder in recorders] == [1, 1]
+
+
+async def test_a_value_that_arrives_out_of_date_is_not_told_as_set() -> None:
+    cache, recorder = watched()
+    ada = cache.namespace("user").scope(42)
+
+    async def make() -> str:
+        await ada.invalidate()  # what this is reading has changed
+        return "out of date"
+
+    assert await ada.get_or_set("profile", make) == "out of date"
+    assert recorder.told() == [
+        ("user", "42", "profile", "miss"),
+        ("user", "42", None, "invalidate"),
+    ]

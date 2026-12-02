@@ -138,18 +138,61 @@ class CacheStoreContract:
         assert entry.tokens == before
         assert entry.tokens != after
 
-    async def test_a_write_can_carry_the_tokens_its_writer_saw_earlier(
+    async def test_a_write_under_the_tokens_its_writer_saw_is_kept_while_they_stand(
         self, store: CacheStore
     ) -> None:
-        # A value worked out from what was read before an invalidation must not look
-        # fresh after it. The writer hands back the tokens it saw, and they are recorded.
+        _, saw = await store.read("c:a", TOKENS, now=1000.0)
+        kept = await store.write("c:a", b"value", tokens=TOKENS, seen=saw, ttl=60.0, now=1001.0)
+        assert kept is True
+        entry, current = await store.read("c:a", TOKENS, now=1001.0)
+        assert entry == Entry(b"value", saw, 60.0)
+        assert current == saw
+
+    async def test_a_write_under_tokens_that_have_changed_since_is_not_kept(
+        self, store: CacheStore
+    ) -> None:
+        # A value worked out from what was read before an invalidation is out of date
+        # already. Kept, it could never be read, and would be in the way of a newer one.
         _, saw = await store.read("c:a", TOKENS, now=1000.0)
         await store.replace("t:user")
-        await store.write("c:a", b"stale", tokens=TOKENS, seen=saw, ttl=60.0, now=1001.0)
+        assert await store.write("c:a", b"new", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
+        kept = await store.write("c:a", b"stale", tokens=TOKENS, seen=saw, ttl=60.0, now=1001.0)
+        assert kept is False
         entry, current = await store.read("c:a", TOKENS, now=1001.0)
         assert entry is not None
-        assert entry.tokens == saw
-        assert entry.tokens != current
+        assert (entry.value, entry.tokens) == (b"new", current)
+
+    async def test_a_write_that_is_not_kept_leaves_nothing_where_there_was_nothing(
+        self, store: CacheStore
+    ) -> None:
+        _, saw = await store.read("c:a", TOKENS, now=1000.0)
+        await store.replace("t")
+        assert not await store.write("c:a", b"stale", tokens=TOKENS, seen=saw, ttl=60.0, now=1000.0)
+        entry, _ = await store.read("c:a", TOKENS, now=1000.0)
+        assert entry is None
+
+    async def test_a_write_can_renew_one_of_its_tokens_first(self, store: CacheStore) -> None:
+        # Which is how setting a value leaves stale whatever was being loaded in its place.
+        _, before = await store.read("c:a", TOKENS, now=1000.0)
+        kept = await store.write(
+            "c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0, renew="t:user:42"
+        )
+        assert kept is True
+        entry, after = await store.read("c:a", TOKENS, now=1000.0)
+        assert entry is not None
+        assert entry.tokens == after  # written under the new one
+        assert after[:2] == before[:2]
+        assert after[2] != before[2]
+
+    async def test_removing_can_renew_a_token_as_well(self, store: CacheStore) -> None:
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
+        _, before = await store.read("c:a", TOKENS, now=1000.0)
+        await store.remove("c:a", renew="t:user:42")
+        entry, after = await store.read("c:a", TOKENS, now=1000.0)
+        assert entry is None
+        assert after[:2] == before[:2]
+        assert after[2] != before[2]
+        await store.remove("c:never", renew="t:never")  # and neither need be there
 
     async def test_writing_again_replaces_the_value_its_tokens_and_its_life(
         self, store: CacheStore

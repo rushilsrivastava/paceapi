@@ -180,11 +180,14 @@ class CannotReplace:
         seen: Sequence[str] | None,
         ttl: float,
         now: float | None,
-    ) -> None:
-        await self.inner.write(key, value, tokens=tokens, seen=seen, ttl=ttl, now=now)
+        renew: str | None = None,
+    ) -> bool:
+        return await self.inner.write(
+            key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
+        )
 
-    async def remove(self, key: str) -> None:
-        await self.inner.remove(key)
+    async def remove(self, key: str, *, renew: str | None = None) -> None:
+        await self.inner.remove(key, renew=renew)
 
     async def replace(self, token: str) -> None:
         msg = "the store cannot replace"
