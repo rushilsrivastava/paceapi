@@ -5,7 +5,7 @@ import logging
 import math
 import time
 from collections.abc import Callable, Coroutine, Sequence
-from typing import Final, final
+from typing import Final, cast, final
 
 from paceapi.cache._names import Place
 from paceapi.clock import Clock
@@ -17,7 +17,7 @@ from paceapi.observe import (
     CacheOperation,
     CacheOutcome,
 )
-from paceapi.stores.caching import CacheStore
+from paceapi.stores.caching import CacheStore, LockingStore
 
 _LOG_EVERY: Final = 60.0
 """A store that keeps failing is logged once in this many seconds, and so is an observer."""
@@ -53,19 +53,26 @@ class Backend:
             already escaped.
         flight: What makes a missing value be loaded once for everyone who
             asks for it at the same moment.
+        lock_wait: How many seconds a caller waits for a value that another
+            process holds the lock for, before making it as well.
         refreshing: The values that are being loaded again behind a call.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - a cache's settings, handed over once
         self,
         store: CacheStore,
         clock: Clock | None,
         prefix: str,
         observers: Sequence[CacheObserver],
         timeout: float | None = None,
+        *,
+        lock_ttl: float = 30.0,
+        lock_wait: float = 5.0,
     ) -> None:
         self._store = store
         self._timeout = timeout
+        self._lock_ttl = lock_ttl
+        self.lock_wait = lock_wait
         self._clock = clock
         self.prefix = prefix
         self._observers = tuple(observers)
@@ -181,6 +188,47 @@ class Backend:
         task = asyncio.ensure_future(work)
         self._behind.add(task)
         task.add_done_callback(self._behind.discard)
+
+    def must_lock(self) -> None:
+        """Refuse to go on if the store has no locks to give.
+
+        Raises:
+            TypeError: If the store cannot hold a lock.
+        """
+        if not (hasattr(self._store, "acquire") and hasattr(self._store, "release")):
+            msg = (
+                f"{type(self._store).__name__} cannot hold a lock, so a value cannot be made "
+                "once across processes in it: leave lock= out, or use a store that has "
+                "acquire and release, as MemoryStore and RedisStore have."
+            )
+            raise TypeError(msg)
+
+    async def acquire(self, where: Place) -> str | None:
+        """Take the lock a value is made under.
+
+        Returns:
+            What proves it is held; `None` if another process holds it;
+            or `""` if the store could not say, in which case the value is
+            made without one.
+        """
+        try:
+            async with asyncio.timeout(self._timeout):
+                return await self._locks.acquire(f"{where.key}:lock", ttl=self._lock_ttl)
+        except Exception as error:  # noqa: BLE001 - without a lock, the value is made anyway
+            self.failed(where.about, "lock", error)
+            return ""
+
+    async def release(self, where: Place, held: str) -> None:
+        """Let go of the lock a value was made under. It lets go of itself if this fails."""
+        try:
+            async with asyncio.timeout(self._timeout):
+                await self._locks.release(f"{where.key}:lock", held)
+        except Exception as error:  # noqa: BLE001 - told, and the lock runs out by itself
+            self.failed(where.about, "lock", error)
+
+    @property
+    def _locks(self) -> LockingStore:
+        return cast("LockingStore", self._store)
 
     async def finish(self, work: Coroutine[object, object, None]) -> None:
         """Do something to the end, even if whoever asked for it is cancelled meanwhile.

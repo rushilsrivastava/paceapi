@@ -164,3 +164,24 @@ async def test_on_a_cluster_nobody_is_given_what_an_invalidation_made_stale(
     await asyncio.gather(*(writer(level) for level in levels), *(reader() for _ in range(8)))
     assert stale == []
     assert version == 120
+
+
+async def test_on_a_cluster_two_processes_that_ask_together_make_a_value_once(
+    cluster_client: RedisCluster, prefix: str
+) -> None:
+    store = RedisStore(cluster_client)
+    one, other = Cache(store, prefix=prefix, ttl=60), Cache(store, prefix=prefix, ttl=60)
+    loads: list[int] = []
+
+    async def load() -> int:
+        loads.append(1)
+        await asyncio.sleep(0.1)
+        return len(loads)
+
+    asking = [
+        cache.namespace("user").scope(1).get_or_set("report", load, type=int, lock=True)
+        for cache in (one, other, one, other, one, other, one, other)
+    ]
+    assert await asyncio.gather(*asking) == [1] * 8
+    assert loads == [1]
+    assert await cluster_client.exists(f"{prefix}:c:{{user:e=1}}:report:lock") == 0  # let go

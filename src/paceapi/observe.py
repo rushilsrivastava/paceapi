@@ -82,8 +82,9 @@ served it while another was loaded; kept one; removed one; made everything
 at some level stale, with or without removing it from the store; or left a
 call alone because it had no entity to keep a value for."""
 
-type CacheOperation = Literal["get", "set", "delete", "invalidate", "purge", "refresh"]
-"""What a cache was doing when its store failed, or `refresh` when a value
+type CacheOperation = Literal["get", "set", "delete", "invalidate", "purge", "refresh", "lock"]
+"""What a cache was doing when its store failed: `lock` when it was taking
+or letting go of the lock a value is made under. Or `refresh`, when a value
 could not be loaded again behind the one being served."""
 
 

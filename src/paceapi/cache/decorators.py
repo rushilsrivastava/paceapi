@@ -12,7 +12,7 @@ import typing
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import cast
 
-from paceapi.cache._checks import entity_text, named
+from paceapi.cache._checks import entity_text, named, yes_or_no
 from paceapi.cache._handle import Handle, Times
 from paceapi.cache._keys import arguments, encoded
 from paceapi.cache._values import Codec, seconds
@@ -73,14 +73,24 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
     return decorate
 
 
-def times(keep: float, stale: float | None, refresh_after: float | None) -> Times:
-    """Check when a cached function's values run out and are made again.
+def times(
+    handle: Handle,
+    keep: float,
+    *,
+    stale: float | None = None,
+    refresh_after: float | None = None,
+    lock: object = False,
+) -> Times:
+    """Check when a value runs out and is made again, and whether it is made under a lock.
 
     Raises:
-        TypeError: If one of them is not a number.
-        ValueError: If one is not more than zero and finite, or
+        TypeError: If a time is not a number, `lock` is not `True` or
+            `False`, or a lock is asked for and the store has none.
+        ValueError: If a time is not more than zero and finite, or
             `refresh_after` is not less than the time to live.
     """
+    if yes_or_no("lock", lock):
+        handle.backend.must_lock()
     early = None if refresh_after is None else seconds("refresh_after", refresh_after)
     if early is not None and early >= keep:
         msg = (
@@ -88,7 +98,7 @@ def times(keep: float, stale: float | None, refresh_after: float | None) -> Time
             f"value is gone before it is that old; got {early:g}."
         )
         raise ValueError(msg)
-    return Times(keep, 0.0 if stale is None else seconds("stale", stale), early)
+    return Times(keep, 0.0 if stale is None else seconds("stale", stale), early, lock=bool(lock))
 
 
 def invalidates[**P, T](

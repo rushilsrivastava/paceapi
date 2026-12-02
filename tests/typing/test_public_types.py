@@ -256,7 +256,10 @@ def test_cache_events_have_the_documented_types() -> None:
         Literal["hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip"],
     )
     failed = CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))
-    assert_type(failed.operation, Literal["get", "set", "delete", "invalidate", "purge", "refresh"])
+    assert_type(
+        failed.operation,
+        Literal["get", "set", "delete", "invalidate", "purge", "refresh", "lock"],
+    )
     assert_type(failed.error, Exception)
     watcher = _as_cache_observer(_CacheWatcher())
     assert_type(Cache(observers=[watcher]), Cache)
@@ -670,10 +673,22 @@ async def test_cached_functions_keep_their_signatures() -> None:
     assert_type(await close(), None)
 
     @users.cached("slow", ttl=60, stale=30, refresh_after=45)
-    async def slow(user_id: int) -> str:
+    async def slow_for(user_id: int) -> str:
         return "Ada"
 
-    assert_type(await slow(1), str)
-    cache = Cache(jitter=0.1)
+    assert_type(await slow_for(1), str)
+
+    async def slow() -> str:
+        return "Ada"
+
+    cache = Cache(jitter=0.1, lock_ttl=10, lock_wait=2)
     assert_type(cache.namespace("user", jitter=0.2), Namespace)
     assert_type(await cache.drain(), None)
+
+    @users.cached("report", lock=True)
+    async def report(user_id: int) -> list[str]:
+        return ["Ada"]
+
+    assert_type(await report(1), list[str])
+    assert_type(await users.get_or_set("name", slow, type=str, lock=True), str)
+    assert_type(await users.get_or_set("other", slow, lock=True), object)
