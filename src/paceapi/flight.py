@@ -36,6 +36,9 @@ class Flight[K, T]:
     def __len__(self) -> int:
         return len(self._loads)
 
+    def __contains__(self, key: K) -> bool:
+        return key in self._loads
+
     async def run(self, key: K, load: Callable[[], Awaitable[T]]) -> tuple[T, bool]:
         """Get the result of the load for a key, beginning it if none is in flight.
 

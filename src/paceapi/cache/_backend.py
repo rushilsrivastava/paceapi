@@ -1,9 +1,10 @@
 """What every handle of one cache shares: its store, its clock, its prefix and who is watching."""
 
+import asyncio
 import logging
 import math
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from typing import Final, final
 
 from paceapi.cache._names import Place
@@ -59,27 +60,31 @@ class Backend:
         # Loads in flight, by the value's key, its stamp and the tokens its caller saw.
         self.flight: Flight[tuple[str, bytes, tuple[str, ...] | None], bytes] = Flight()
         self._failure_logged = -math.inf
+        self._refresh_logged = -math.inf
+        # What is running behind the calls that began it, held so that it is not dropped.
+        self._behind: set[asyncio.Future[None]] = set()
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:
         """Tell the observers what the cache did."""
         event = CacheEvent(*about, outcome)
         self._each(lambda observer: observer.on_cache(event))
 
-    async def read(self, where: Place) -> tuple[bytes | None, tuple[str, ...] | None]:
+    async def read(self, where: Place) -> tuple[bytes | None, tuple[str, ...] | None, float]:
         """Read a value, if it is there and nothing it was written under has changed.
 
         Returns:
-            The value or `None`, and the tokens as they are now, for a
-            writer to hand back. The tokens are `None` if the store failed.
+            The value or `None`; the tokens as they are now, for a writer
+            to hand back, or `None` if the store failed; and how many
+            seconds the store will keep the value for.
         """
         try:
             entry, current = await self._store.read(where.key, where.tokens, now=self._now())
         except Exception as error:  # noqa: BLE001 - a store that fails is a miss
             self.failed(where.about, "get", error)
-            return None, None
+            return None, None, 0.0
         if entry is None or entry.tokens != current:
-            return None, current
-        return entry.value, current
+            return None, current, 0.0
+        return entry.value, current, entry.expires_in
 
     async def write(
         self, where: Place, value: bytes, *, seen: tuple[str, ...] | None, ttl: float, must: bool
@@ -133,6 +138,32 @@ class Backend:
         except Exception as error:
             self.failed(about, "purge", error)
             raise
+
+    def spawn(self, work: Coroutine[object, object, None]) -> None:
+        """Run something behind the call that asked for it, and keep hold of it until it is done."""
+        task = asyncio.ensure_future(work)
+        self._behind.add(task)
+        task.add_done_callback(self._behind.discard)
+
+    async def drain(self) -> None:
+        """Wait for everything that is running behind."""
+        while self._behind:
+            await asyncio.gather(*self._behind, return_exceptions=True)
+
+    def not_refreshed(self, about: About, error: Exception) -> None:
+        """Tell the observers that a value could not be loaded again, and log it now and then."""
+        event = CacheErrorEvent(*about, "refresh", error)
+        self._each(lambda observer: observer.on_cache_error(event))
+        now = monotonic()
+        if now - self._refresh_logged >= _LOG_EVERY:
+            self._refresh_logged = now
+            _logger.error(
+                "A cached value could not be loaded again behind the one that is running out, "
+                "which goes on being served until its time is up. "
+                "This is logged at most once every %d seconds while it lasts.",
+                _LOG_EVERY,
+                exc_info=error,
+            )
 
     def failed(
         self, about: About, doing: CacheOperation, error: Exception, *, what: str = "store"

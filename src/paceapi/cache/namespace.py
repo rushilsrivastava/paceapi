@@ -5,7 +5,7 @@ from typing import final, overload
 
 from paceapi.cache import decorators
 from paceapi.cache._checks import entity_text
-from paceapi.cache._handle import Handle
+from paceapi.cache._handle import Handle, Times
 
 
 @final
@@ -65,8 +65,8 @@ class Namespace:
             TypeError: If the serializer cannot keep values of that type.
         """
         here = self._handle
-        found, value, _ = await here.look(here.place(resource), here.how.codec(type))
-        return value if found else default
+        found = await here.look(here.place(resource), here.how.codec(type))
+        return found.value if found.there else default
 
     async def set(
         self,
@@ -165,8 +165,8 @@ class Namespace:
             ValueError: If the time to live is not more than zero and finite.
         """
         here = self._handle
-        where, keep = here.place(resource), here.keep("get_or_set", ttl)
-        return await here.get_or_make(where, here.how.codec(type), keep, make)
+        where, times = here.place(resource), Times(here.keep("get_or_set", ttl))
+        return await here.get_or_make(where, here.how.codec(type), times, make)
 
     async def invalidate(self, resource: str | None = None) -> None:
         """Make what is cached here stale, in one step.
@@ -203,7 +203,7 @@ class Namespace:
         """
         return await self._handle.purge()
 
-    def cached[**P, T](
+    def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-only
         self,
         resource: str,
         *,
@@ -211,6 +211,8 @@ class Namespace:
         key: decorators.Key | None = None,
         ttl: float | None = None,
         type: type[object] | None = None,
+        stale: float | None = None,
+        refresh_after: float | None = None,
     ) -> Callable[[decorators.AsyncFunction[P, T]], decorators.AsyncFunction[P, T]]:
         """Cache what an async function returns, by its arguments.
 
@@ -243,16 +245,33 @@ class Namespace:
             type: The type the values are kept and come back as. Defaults
                 to what the function says it returns. `object`, or a
                 function that does not say, keeps plain JSON.
+            stale: For this many seconds after a value's time is up, it is
+                still returned at once, and the function is called behind
+                the call to replace it. One slow call is then made by
+                nobody in particular, instead of by everyone who asks in
+                the meantime.
+            refresh_after: From this age in seconds, a value that is still
+                in its time is returned and replaced the same way, so that
+                one in steady use never runs out. Less than the time to
+                live.
+
+        A call behind that fails is told to observers as a `refresh` error
+        and logged, and the old value goes on being returned until the
+        store drops it. [`Cache.drain`][paceapi.cache.cache.Cache.drain]
+        waits for the calls that are running behind.
 
         Raises:
             TypeError: If no time to live was given anywhere; and, when the
                 function is decorated, if it is not async, `scope` or `key`
                 names something that is not one of its arguments, or what
                 it returns cannot be worked out or kept.
-            ValueError: If the resource is empty, or the time to live is
-                not more than zero and finite.
+            ValueError: If the resource is empty, a time is not more than
+                zero and finite, or `refresh_after` is not less than the
+                time to live.
         """
-        return decorators.cached(self._handle, resource, scope=scope, key=key, ttl=ttl, kind=type)
+        here = self._handle
+        times = decorators.times(here.keep("cached", ttl), stale, refresh_after)
+        return decorators.cached(here, resource, scope=scope, key=key, times=times, kind=type)
 
     def invalidates[**P, T](
         self, resource: str | None = None, *, scope: decorators.Scope | None = None

@@ -13,8 +13,9 @@ from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import cast
 
 from paceapi.cache._checks import entity_text, named
-from paceapi.cache._handle import Handle
+from paceapi.cache._handle import Handle, Times
 from paceapi.cache._keys import arguments, encoded
+from paceapi.cache._values import seconds
 
 type Scope = str | Callable[..., str | int | None]
 """Which entity a call is about: the name of an argument, or a function of some."""
@@ -34,12 +35,11 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
     *,
     scope: Scope | None,
     key: Key | None,
-    ttl: float | None,
+    times: Times,
     kind: type[object] | None,
 ) -> Callable[[AsyncFunction[P, T]], AsyncFunction[P, T]]:
     """Make the decorator that `Namespace.cached` returns."""
     named("resource", resource)
-    keep = handle.keep("cached", ttl)
     _one_scope(handle, scope)
 
     def decorate(function: AsyncFunction[P, T]) -> AsyncFunction[P, T]:
@@ -62,12 +62,30 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
                     return await function(*args, **kwargs)
                 target = handle.narrowed(entity_text(entity))
             where = target.place(resource, key_of(given))
-            made = await target.get_or_make(where, codec, keep, lambda: function(*args, **kwargs))
+            made = await target.get_or_make(where, codec, times, lambda: function(*args, **kwargs))
             return cast("T", made)
 
         return wrapper
 
     return decorate
+
+
+def times(keep: float, stale: float | None, refresh_after: float | None) -> Times:
+    """Check when a cached function's values run out and are made again.
+
+    Raises:
+        TypeError: If one of them is not a number.
+        ValueError: If one is not more than zero and finite, or
+            `refresh_after` is not less than the time to live.
+    """
+    early = None if refresh_after is None else seconds("refresh_after", refresh_after)
+    if early is not None and early >= keep:
+        msg = (
+            f"refresh_after must be less than the time to live ({keep:g} seconds), or the "
+            f"value is gone before it is that old; got {early:g}."
+        )
+        raise ValueError(msg)
+    return Times(keep, 0.0 if stale is None else seconds("stale", stale), early)
 
 
 def invalidates[**P, T](

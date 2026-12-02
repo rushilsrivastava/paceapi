@@ -245,10 +245,11 @@ def test_cache_events_have_the_documented_types() -> None:
     assert_type(happened.entity, str | None)
     assert_type(happened.resource, str | None)
     assert_type(
-        happened.outcome, Literal["hit", "miss", "set", "delete", "invalidate", "purge", "skip"]
+        happened.outcome,
+        Literal["hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip"],
     )
     failed = CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))
-    assert_type(failed.operation, Literal["get", "set", "delete", "invalidate", "purge"])
+    assert_type(failed.operation, Literal["get", "set", "delete", "invalidate", "purge", "refresh"])
     assert_type(failed.error, Exception)
     watcher = _as_cache_observer(_CacheWatcher())
     assert_type(Cache(observers=[watcher]), Cache)
@@ -654,3 +655,12 @@ async def test_cached_functions_keep_their_signatures() -> None:
     async def close() -> None: ...
 
     assert_type(await close(), None)
+
+    @users.cached("slow", ttl=60, stale=30, refresh_after=45)
+    async def slow(user_id: int) -> str:
+        return "Ada"
+
+    assert_type(await slow(1), str)
+    cache = Cache(jitter=0.1)
+    assert_type(cache.namespace("user", jitter=0.2), Namespace)
+    assert_type(await cache.drain(), None)

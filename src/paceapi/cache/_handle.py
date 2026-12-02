@@ -1,7 +1,8 @@
 """One namespace, or one entity within it, as the cache's own code works with it."""
 
 from collections.abc import Awaitable, Callable
-from typing import final
+from dataclasses import dataclass
+from typing import NamedTuple, final
 
 from paceapi.cache._backend import About, Backend
 from paceapi.cache._checks import named
@@ -14,6 +15,46 @@ from paceapi.cache._names import (
     resource_token,
 )
 from paceapi.cache._values import Codec, Keeping, lifetime
+
+
+class Found(NamedTuple):
+    """What looking for a value came to.
+
+    Attributes:
+        there: Whether there was one.
+        value: The value.
+        seen: The tokens as they are now, or `None` if the store could not be read.
+        fresh_for: How many seconds it has before its time is up. Zero or
+            less for one that is being served past its time.
+    """
+
+    there: bool
+    value: object
+    seen: tuple[str, ...] | None
+    fresh_for: float
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Times:
+    """How long a value that has to be made is kept, and when it is made again.
+
+    Attributes:
+        keep: Its time to live, in seconds.
+        stale: How many seconds past that it may be served while another is made.
+        refresh_after: The age, in seconds, from which another is made
+            behind it although its time is not up, or `None`.
+    """
+
+    keep: float
+    stale: float = 0.0
+    refresh_after: float | None = None
+
+    def due(self, fresh_for: float) -> bool:
+        """Whether a value with this long left of its time should be made again behind."""
+        if fresh_for <= 0:
+            return True
+        return self.refresh_after is not None and self.keep - fresh_for >= self.refresh_after
 
 
 @final
@@ -60,9 +101,15 @@ class Handle:
             raise TypeError(msg)
         return self.how.ttl
 
-    async def look(self, where: Place, codec: Codec) -> tuple[bool, object, tuple[str, ...] | None]:
-        """Whether a value is cached, the value, and the tokens as they are now."""
-        data, seen = await self.backend.read(where)
+    async def look(self, where: Place, codec: Codec, stale: float = 0.0) -> "Found":
+        """Look for a value, and say what was found.
+
+        Args:
+            where: The value's place.
+            codec: What reads it.
+            stale: How long past its time the value was kept to be served.
+        """
+        data, seen, left = await self.backend.read(where)
         if data is not None:
             try:
                 value = codec.unpack(data)
@@ -73,18 +120,21 @@ class Handle:
                 # would make every read of this value an error until its time is up.
                 self.backend.failed(where.about, "get", error, what="serializer")
             else:
-                self.backend.tell(where.about, "hit")
-                return True, value, seen
+                self.backend.tell(where.about, "hit" if left > stale else "stale")
+                return Found(True, value, seen, left - stale)  # noqa: FBT003 - what was found
         self.backend.tell(where.about, "miss")
-        return False, None, seen
+        return Found(False, None, seen, 0.0)  # noqa: FBT003 - as above
 
     async def get_or_make(
-        self, where: Place, codec: Codec, keep: float, make: Callable[[], Awaitable[object]]
+        self, where: Place, codec: Codec, times: "Times", make: Callable[[], Awaitable[object]]
     ) -> object:
         """Get a value, making and keeping it first if there is none."""
-        found, value, seen = await self.look(where, codec)
-        if found:
-            return value
+        found = await self.look(where, codec, times.stale)
+        seen = found.seen
+        # Whoever asks for the same value before a load is over waits for it. The tokens
+        # are part of what "the same" means: someone who asks after an invalidation saw
+        # other tokens, and is not handed what was loading before it.
+        flying = (where.key, codec.stamp, seen)
 
         async def load() -> bytes:
             made = codec.pack(await make())
@@ -92,14 +142,23 @@ class Handle:
                 # Written under the tokens seen before the value was made, so that an
                 # invalidation in the meantime leaves it stale from the start. If the
                 # store could not be read there are none to go by, and it is not kept.
+                keep = self.how.spread(times.keep) + times.stale
                 await self.backend.write(where, made, seen=seen, ttl=keep, must=False)
             return made
 
-        # Whoever asks for the same value before this load is over waits for it. The
-        # tokens are part of what "the same" means: someone who asks after an
-        # invalidation saw other tokens, and is not handed what was loading before it.
-        made, _ = await self.backend.flight.run((where.key, codec.stamp, seen), load)
-        return codec.unpack(made)
+        async def behind() -> None:
+            # Nobody is waiting for this, so nobody can be handed its error.
+            try:
+                await self.backend.flight.run(flying, load)
+            except Exception as error:  # noqa: BLE001 - told, and the old value goes on
+                self.backend.not_refreshed(where.about, error)
+
+        if not found.there:
+            made, _ = await self.backend.flight.run(flying, load)
+            return codec.unpack(made)
+        if times.due(found.fresh_for) and flying not in self.backend.flight:
+            self.backend.spawn(behind())
+        return found.value
 
     async def put(self, where: Place, data: bytes, keep: float) -> None:
         """Keep a value that has been written, in place of whatever was there."""

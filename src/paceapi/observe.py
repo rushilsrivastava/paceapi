@@ -76,12 +76,15 @@ class Observer(Protocol):
         ...
 
 
-type CacheOutcome = Literal["hit", "miss", "set", "delete", "invalidate", "purge", "skip"]
-"""What a cache did: found a value or did not, kept one, removed one, or made
-everything at some level stale, with or without removing it from the store."""
+type CacheOutcome = Literal["hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip"]
+"""What a cache did: found a value, did not, or found one past its time and
+served it while another was loaded; kept one; removed one; made everything
+at some level stale, with or without removing it from the store; or left a
+call alone because it had no entity to keep a value for."""
 
-type CacheOperation = Literal["get", "set", "delete", "invalidate", "purge"]
-"""What a cache was doing when its store failed."""
+type CacheOperation = Literal["get", "set", "delete", "invalidate", "purge", "refresh"]
+"""What a cache was doing when its store failed, or `refresh` when a value
+could not be loaded again behind the one being served."""
 
 
 @dataclass(frozen=True, slots=True)
