@@ -47,7 +47,7 @@ class Watched:
     back is found out about quickly.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - one private constructor carrying a store's settings
         self,
         store: LimiterStore,
         *,
@@ -55,9 +55,11 @@ class Watched:
         cooldown: float | None,
         clock: Clock | None,
         late: Callable[[Exception], None],
+        in_line: Callable[[float, float | None], None],
     ) -> None:
         self._store = store
         self._late = late
+        self._in_line = in_line
         self._turn = store.turn if isinstance(store, QueueingStore) else None
         # A memory store answers without waiting for anything, so there is
         # nothing to time, and no need for asyncio at all.
@@ -87,13 +89,37 @@ class Watched:
         if self._turn is None:
             return await self._count(self._store, buckets, cost=cost, force=force, now=now)
         self._claim(only_look=True)  # no point in joining the line for a store left alone
-        # Waiting in line is not the store taking long. It is not cut short and
-        # not held against the store, and what is known about the store may
-        # have changed by the time the wait is over.
-        async with self._turn(buckets) as ready:
-            return await self._count(ready, buckets, cost=cost, force=force, now=now)
+        # Waiting in line is not the store taking long. It is not cut short and not
+        # held against the store: let through uncounted, a burst would only have to be
+        # large to get past a limit. A long wait is said, and a request's own deadline
+        # is what bounds it. What is known about the store may have changed by the
+        # time the wait is over.
+        asked = time.monotonic()
+        in_line = True
+        try:
+            async with self._turn(buckets) as ready:
+                in_line = False
+                waited = time.monotonic() - asked
+                decisions = await self._count(
+                    ready, buckets, cost=cost, force=force, now=now, waited=waited
+                )
+        except asyncio.CancelledError:
+            stopped = given() if in_line else None
+            if stopped is not None:
+                # Its deadline passed before its turn came. Where the line had the
+                # time, that is the line's doing, and is said, or a request answered
+                # 504 here has no reason anywhere.
+                gave, ago = stopped
+                self._stopped(gave, 0.0, time.monotonic() - asked - ago, None)
+            raise
+        if self._timeout is not None and waited > self._timeout:
+            # Said once the store has answered, when it is true that it answers. And
+            # once the place at the store is given up: whoever is next in line is not
+            # kept waiting for a line of the log to be written.
+            self._in_line(waited, self._timeout)
+        return decisions
 
-    async def _count(
+    async def _count(  # noqa: PLR0913 - the store's own arguments, and how long the line was
         self,
         store: LimiterStore,
         buckets: Sequence[Bucket],
@@ -101,6 +127,7 @@ class Watched:
         cost: int,
         force: bool,
         now: float | None,
+        waited: float = 0.0,
     ) -> list[Decision]:
         finder = self._claim()
         # A store that can be waited on is timed, to know how much of a request's
@@ -117,18 +144,13 @@ class Watched:
             self._failed(error, finder)
             raise
         except asyncio.CancelledError:
-            if _had_its_time(begun):
-                # Stopped by its own deadline, which is the store taking longer than
-                # the request had. It counts as a timeout would, or a store that has
-                # hung is never left alone where deadlines are the shorter. But only
-                # where the store had at least half of the request's time. A request
-                # that spent its time in line for the store, or on work of its own,
-                # and was stopped a moment into its call, says nothing about the
-                # store: held against it, a burst behind a store that is answering
-                # would look like an outage.
-                late = TimeoutError(_LATE)
-                self._failed(late, finder)
-                self._late(late)
+            stopped = given()
+            if stopped is not None:
+                gave, ago = stopped
+                # What a call takes to let go once it is stopped, closing a connection
+                # for one, comes after the deadline: it is not time the request gave
+                # the store to answer in.
+                self._stopped(gave, time.monotonic() - begun - ago, waited, finder)
             raise
         else:
             self._worked()
@@ -138,6 +160,37 @@ class Watched:
             # nothing about the store: the next request finds out instead.
             if self._finder is finder:
                 self._finder = None
+
+    def _stopped(
+        self, had: float, at_the_store: float, waited: float, finder: object | None
+    ) -> None:
+        """Note a call that its request's own deadline stopped.
+
+        That is the store taking longer than the request had, and counts as a
+        timeout would, or a store that has hung is never left alone where
+        deadlines are the shorter. But only where the store had at least half
+        of the request's time. A request that spent its time in line for the
+        store, or on work of its own, and was stopped a moment into its call,
+        says nothing about the store: held against it, a burst behind a store
+        that is answering would look like an outage.
+
+        Where it was the line that took at least half of the time, that is
+        said. Where it was the request's own work, there is nothing to say of
+        the store or of its line: a request that came with no time left, to a
+        store nobody was waiting for, waited a moment for its turn all the same.
+
+        Args:
+            had: How many seconds the request's deadline gave it.
+            at_the_store: How many of them the call to the store had.
+            waited: How many it stood in line for the store before that.
+            finder: What marks the request as the one finding out, if it is.
+        """
+        if at_the_store >= had / 2:
+            late = TimeoutError(_LATE)
+            self._failed(late, finder)
+            self._late(late)
+        elif waited >= had / 2:
+            self._in_line(waited, None)
 
     def _claim(self, *, only_look: bool = False) -> object | None:
         """Decide whether this request may try the store, and whether it is the one finding out.
@@ -181,14 +234,3 @@ class Watched:
 
     def _time(self) -> float:
         return time.monotonic() if self._clock is None else self._clock.now()
-
-
-def _had_its_time(begun: float) -> bool:
-    """Whether a call that was just stopped was stopped by a deadline the store had half of."""
-    stopped = given()
-    if stopped is None:
-        return False
-    gave, ago = stopped
-    # What a call takes to let go once it is stopped, closing a connection for one, comes
-    # after the deadline: it is not time the request gave the store to answer in.
-    return time.monotonic() - begun - ago >= gave / 2

@@ -30,6 +30,7 @@ from paceapi import (
     Decision,
     FixedWindow,
     Limiter,
+    LoadShedder,
     MemoryStore,
     Rate,
     TieredStore,
@@ -87,6 +88,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "fastapi_users",
         "from_fastapi_cache",
         "from_slowapi",
+        "load_shedding",
         "logging_observer",
         "login_attempts",
         "openapi_429",
@@ -112,6 +114,8 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
             assert isinstance(module.limit, ConcurrencyLimit)
         elif name == "deadline":
             assert isinstance(module.deadline, Deadline)
+        elif name == "load_shedding":
+            assert isinstance(module.shedder, LoadShedder)
         else:
             assert isinstance(module.limiter, Limiter)
 
@@ -318,6 +322,56 @@ def test_deadline_stops_the_work_and_answers_504_on_a_route_and_on_the_whole_app
     assert (report.status_code, report.json()) == (504, {"detail": late.format("0.02")})
     assert (export.status_code, export.json()) == (504, {"detail": late.format("0.05")})
     assert db.log == ["stopped 2026-11", "stopped 2026-11"]  # neither was left running
+
+
+@pytest.mark.anyio
+async def test_the_load_shedding_examples_own_app_answers() -> None:
+    # As it is for whoever runs the file: its kitchen serves, and a request ends.
+    transport = httpx.ASGITransport(app=load("load_shedding").app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        try:
+            answer = await asyncio.wait_for(client.get("/menu"), 1)
+        except TimeoutError:
+            pytest.fail("the example's own app never answered")
+    assert (answer.status_code, answer.json()) == (200, "served")
+
+
+def test_load_shedding_turns_away_the_anonymous_first_and_never_who_pays() -> None:
+    module = load("load_shedding")
+    kitchen = module.Kitchen()
+    app = module.create_app(LoadShedder({"anonymous": 0.5, "free": 1.0}, in_flight=4), kitchen)
+    paid, free = {"X-API-Key": "key-paid"}, {"X-API-Key": "key-free"}
+
+    async def at_work(count: int) -> None:
+        for _ in range(2000):
+            if kitchen.cooking >= count:
+                return
+            await asyncio.sleep(0.001)
+        pytest.fail("they never got to work")  # a failure, and not a test that never ends
+
+    async def a_busy_minute() -> list[httpx.Response]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            first = [asyncio.create_task(client.get("/menu", headers=paid)) for _ in range(2)]
+            await at_work(2)  # half of what the process can do
+            anonymous = await client.get("/menu")
+            # A load balancer's check is of no class, and is answered however busy it is.
+            check = await client.get("/healthz")
+            more = [asyncio.create_task(client.get("/menu", headers=free)) for _ in range(2)]
+            await at_work(4)  # all it can do
+            free_now = await client.get("/menu", headers=free)
+            still = asyncio.create_task(client.get("/menu", headers=paid))
+            await at_work(5)
+            kitchen.serve.set()
+            return [anonymous, free_now, check, *[await each for each in (*first, *more, still)]]
+
+    anonymous, free_now, check, *served = asyncio.run(a_busy_minute())
+    assert anonymous.status_code == 503
+    assert anonymous.json() == {"detail": "The server is busy. Try again in 1 second."}
+    assert free_now.status_code == 503
+    assert check.status_code == 200
+    assert [reply.status_code for reply in served] == [200] * 5
+    assert kitchen.cooking == 5  # neither of the two that were turned away reached the app
 
 
 def test_cache_typed_gives_orders_back_as_orders() -> None:

@@ -44,7 +44,12 @@ from paceapi.cache.serializers import JSONSerializer, PickleSerializer, Serializ
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
 from paceapi.integrations.otel import OTelObserver
-from paceapi.integrations.starlette import PaceMiddleware, ResponseCacheMiddleware, limited
+from paceapi.integrations.starlette import (
+    LoadSheddingMiddleware,
+    PaceMiddleware,
+    ResponseCacheMiddleware,
+    limited,
+)
 from paceapi.keys import ConnectionKey, Key, address_alone, resolve, takes_connection
 from paceapi.observe import (
     CacheErrorEvent,
@@ -823,3 +828,51 @@ async def test_a_deadline_keeps_an_endpoints_type() -> None:
     # by the type checkers, and when it is decorated.
     with pytest.raises(TypeError, match="is not async"):
         deadline.enforced()(plain)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+def test_a_load_shedder_admits_or_turns_away() -> None:
+    shedder = paceapi.LoadShedder({"anonymous": 0.5}, in_flight=100, lag=0.25, retry_after=2)
+    assert_type(shedder.load, float)
+    assert_type(shedder.in_flight, int)
+    assert_type(shedder.retry_after, float)
+    place = shedder.admit("anonymous")
+    assert_type(place, Place | None)
+    error = paceapi.Overloaded(shedder)
+    assert_type(error.shedder, paceapi.LoadShedder)
+    with shedder.disabled() as nothing:
+        assert_type(nothing, None)
+    # A share is a number, and there has to be something to tell load by.
+    with pytest.raises(TypeError, match="Give in_flight, lag or both"):
+        paceapi.LoadShedder({"anonymous": 0.5})
+
+
+def _plan(connection: HTTPConnection) -> str | None:
+    return connection.headers.get("x-plan")
+
+
+async def _plan_later(connection: HTTPConnection) -> str | None:
+    return connection.headers.get("x-plan")
+
+
+def test_load_shedding_middleware_takes_a_shedder_and_a_key() -> None:
+    shedder = paceapi.LoadShedder({"anonymous": 0.5, "free": 1}, in_flight=100)
+    assert_type(
+        LoadSheddingMiddleware(_an_app, shedder=shedder, priority=_plan), LoadSheddingMiddleware
+    )
+    LoadSheddingMiddleware(_an_app, shedder=shedder, priority=_plan_later)
+    Starlette(middleware=[Middleware(LoadSheddingMiddleware, shedder=shedder, priority=_plan)])
+    FastAPI().add_middleware(LoadSheddingMiddleware, shedder=shedder, priority=_plan)
+    assert_type(shedder.enabled, bool)
+    shedder.enabled = False
+    assert_type(paceapi.Overloaded(shedder, headers={"X-Why": "busy"}).status_code, int)
+    # Both are needed, the shedder is a shedder, and a share is a number.
+    with pytest.raises(TypeError):
+        LoadSheddingMiddleware(_an_app, shedder=shedder)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    with pytest.raises(TypeError):
+        LoadSheddingMiddleware(_an_app, shedder=100, priority=_plan)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        LoadSheddingMiddleware(_an_app, shedder=shedder, priority="plan")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        paceapi.LoadShedder({"anonymous": "half"}, in_flight=100)  # type: ignore[dict-item]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        shedder.admit(7)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

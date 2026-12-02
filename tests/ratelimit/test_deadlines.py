@@ -6,10 +6,15 @@ import logging
 import pytest
 
 from paceapi import Limiter
-from paceapi._deadlines import passed, under
+from paceapi._deadlines import given, under
 from tests.ratelimit.failing import HungStore, Seen, Switchable
 
 pytestmark = pytest.mark.anyio
+
+
+def passed() -> bool:
+    """Whether a deadline this task runs under has passed just now."""
+    return given() is not None
 
 
 async def under_a_deadline(limiter: Limiter, seconds: float) -> None:

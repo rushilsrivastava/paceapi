@@ -31,11 +31,6 @@ def under(timeout: asyncio.Timeout) -> Generator[None, None, None]:
         _UNDER.reset(token)
 
 
-def passed() -> bool:
-    """Whether a deadline this task runs under has passed just now."""
-    return given() is not None
-
-
 def given() -> tuple[float, float] | None:
     """How long the deadline that has just passed gave, and how long ago it passed.
 

@@ -68,6 +68,11 @@ class Queued:
         self.in_line = 0
         self._room = asyncio.Semaphore(room)
 
+    @property
+    def full(self) -> bool:
+        """Whether every place at the store is taken at this moment."""
+        return self._room.locked()
+
     @asynccontextmanager
     async def turn(self, buckets: Sequence[Bucket]) -> AsyncGenerator[LimiterStore]:
         assert buckets

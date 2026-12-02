@@ -1,0 +1,94 @@
+"""How late the event loop is running: the measure load shedding goes by.
+
+On a loop whose clock the test moves by hand, so that nothing here depends on how busy
+the machine is.
+"""
+
+import pytest
+
+from paceapi.traffic._lag import Lag
+from tests.ratelimit.loops import Stepped, run, turns
+
+
+def test_a_loop_that_keeps_up_is_not_late() -> None:
+    async def scenario(loop: Stepped) -> None:
+        lag = Lag(every=0.1)
+        assert lag.read() == 0.0  # nothing has been measured yet
+        for _ in range(3):
+            loop.now += 0.1
+            await turns()  # the timer runs when it is due
+            assert lag.read() == pytest.approx(0.0)
+        assert lag.ticks == 3
+
+    run(scenario)
+
+
+def test_a_loop_that_was_held_up_is_as_late_as_it_was_held() -> None:
+    async def scenario(loop: Stepped) -> None:
+        lag = Lag(every=0.1)
+        lag.read()
+        loop.now += 0.1
+        await turns()
+        loop.now += 0.35  # something held the loop: the timer was due a quarter second ago
+        # Read before that timer has had its turn: what is overdue counts already.
+        assert lag.read() == pytest.approx(0.25)
+        await turns()  # it has run now, and noted how late it was
+        assert lag.read() == pytest.approx(0.25)
+        loop.now += 0.1
+        await turns()
+        assert lag.read() == pytest.approx(0.0)  # over as soon as the loop keeps up again
+
+    run(scenario)
+
+
+def test_nothing_is_measured_when_nobody_asks() -> None:
+    async def scenario(loop: Stepped) -> None:
+        lag = Lag(every=0.1, idle_after=0.25)
+        lag.read()
+        for _ in range(3):
+            loop.now += 0.1
+            await turns()
+        assert lag.ticks == 3  # the third found that nobody had asked for a while
+        loop.now += 5.0
+        await turns()
+        assert lag.ticks == 3  # and set no timer: none is left for an app nobody calls
+        assert lag.read() == 0.0  # what it last saw is not held against the present
+        loop.now += 0.1
+        await turns()
+        assert lag.ticks == 4  # asked again, it measures again
+
+    run(scenario)
+
+
+def test_whoever_keeps_asking_keeps_it_measuring() -> None:
+    async def scenario(loop: Stepped) -> None:
+        lag = Lag(every=0.1, idle_after=0.25)
+        for _ in range(6):
+            lag.read()
+            loop.now += 0.1
+            await turns()
+        assert lag.ticks == 6
+
+    run(scenario)
+
+
+def test_each_loop_is_measured_for_itself() -> None:
+    lag = Lag(every=0.1)
+
+    async def scenario(loop: Stepped) -> None:
+        assert lag.read() == 0.0  # a loop it has not seen: nothing is known of it yet
+        loop.now += 0.4
+        assert lag.read() == pytest.approx(0.3)
+        await turns()
+
+    run(scenario)
+    assert lag.ticks == 1
+    run(scenario)  # another loop: what the first one saw says nothing about this one
+    assert lag.ticks == 2
+
+
+def test_where_no_loop_is_running_there_is_none_to_be_late() -> None:
+    # As when something that is not async reads a shedder's load, for a metric.
+    lag = Lag()
+    assert lag.read() == 0.0
+    assert lag.ticks == 0

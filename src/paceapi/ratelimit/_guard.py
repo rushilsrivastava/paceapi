@@ -56,15 +56,23 @@ class Guard:
             "timeout": seconds("store_timeout", timeout),
             "cooldown": seconds("store_cooldown", cooldown),
         }
-        late = self._stopped
+        late, in_line = self._stopped, report.waited_in_line
         self._first = Watched(
-            store, clock=clock, late=functools.partial(late, fallback=False), **limits
+            store,
+            clock=clock,
+            late=functools.partial(late, fallback=False),
+            in_line=in_line,
+            **limits,
         )
         self._second = (
             None
             if fallback is None
             else Watched(
-                fallback, clock=clock, late=functools.partial(late, fallback=True), **limits
+                fallback,
+                clock=clock,
+                late=functools.partial(late, fallback=True),
+                in_line=in_line,
+                **limits,
             )
         )
         self._on_error: StoreErrorPolicy = on_error
