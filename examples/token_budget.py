@@ -50,8 +50,8 @@ def create_app(limiter: Limiter) -> FastAPI:
     app = FastAPI()
 
     # --8<-- [start:route]
-    # One budget for a customer, whichever route spends it: that is what the scope
-    # says. Without one, each route would keep a budget of its own.
+    # `scope=` makes both routes draw on one budget per customer; without it, each
+    # route keeps its own bucket.
     budget = limiter.meter("1000/day", key=customer_key, scope="tokens")
 
     @app.post("/chat")

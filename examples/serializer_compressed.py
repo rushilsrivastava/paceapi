@@ -25,20 +25,19 @@ async def build(month: str) -> Report:
 
 # --8<-- [start:serializer]
 class Compressed:
-    """Keeps what the JSON serializer would keep, in fewer bytes."""
+    """JSON serialization with zlib compression."""
 
     def __init__(self) -> None:
         self._json = JSONSerializer()
 
     @property
     def name(self) -> str:
-        # Kept with every value. One that was written under another name is never
-        # handed to `loads`: it is a miss, and the next value kept takes its place.
+        # Stored with every entry; entries written under another name are misses
+        # and are never passed to `loads`.
         return "json+zlib"
 
     def fingerprint(self, kind: type[object] | None) -> str:
-        # How a type is written is the JSON serializer's to say, and so is noticing
-        # that a model has changed since a value was kept.
+        # Delegate to JSONSerializer, which also detects model schema changes.
         return self._json.fingerprint(kind)
 
     def dumps(self, value: object, kind: type[object] | None) -> bytes:
@@ -48,8 +47,8 @@ class Compressed:
         try:
             plain = zlib.decompress(data)
         except zlib.error as error:
-            # ValueError says "these bytes are no value of mine", which a cache takes
-            # for a miss. Anything else is a miss too, and is logged as an error.
+            # ValueError is treated as an ordinary miss; any other exception is a
+            # miss that is also logged as an error.
             msg = "not compressed JSON"
             raise ValueError(msg) from error
         return self._json.loads(plain, kind)
@@ -62,8 +61,7 @@ def create_app(cache: Cache) -> FastAPI:
     app = FastAPI()
 
     # --8<-- [start:namespace]
-    # For one namespace. `Cache(serializer=Compressed())` is for every namespace that
-    # does not say otherwise.
+    # Per-namespace serializer; `Cache(serializer=Compressed())` sets the default.
     reports = cache.namespace("report", ttl=3600, serializer=Compressed())
 
     @app.get("/reports/{month}")

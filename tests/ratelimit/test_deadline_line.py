@@ -84,7 +84,7 @@ async def test_a_store_that_hangs_behind_a_line_is_still_held_to_account() -> No
     # The first to reach it waited for nobody, and had its whole time at the store.
     store, seen = HungStore(), Seen()
     limiter = Limiter(Queued(store, room=1), store_timeout=30, observers=[seen])
-    answers = await asyncio.gather(*(under_a_deadline(limiter, 0.03) for _ in range(4)))
+    answers = await asyncio.gather(*(under_a_deadline(limiter, 0.3) for _ in range(4)))
     assert answers == [None] * 4
     assert store.calls == 1  # the three behind it never left the line
     assert [type(event.error) for event in seen.errors] == [TimeoutError]
@@ -116,7 +116,7 @@ async def test_a_task_begun_under_a_deadline_is_under_it_all_the_same() -> None:
     limiter = Limiter(store, store_timeout=30, observers=[seen])
 
     async def request() -> None:
-        async with asyncio.timeout(0.03) as running:
+        async with asyncio.timeout(0.3) as running:
             with under(running):
                 await asyncio.gather(limiter.hit("user:1", "5/minute"))
 

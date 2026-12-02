@@ -19,19 +19,19 @@ ALWAYS = {"/healthz"}
 
 # --8<-- [start:keys]
 def plan(connection: HTTPConnection) -> str | None:
-    """What class a request is. Of no class, it is never shed."""
+    """Priority class for load shedding; `None` is never shed."""
     if connection.url.path in ALWAYS:
         return None
     return PLANS.get(connection.headers.get("x-api-key", ""), "anonymous")
 
 
 def everyone(connection: HTTPConnection) -> str | None:
-    """One lot of places for all requests, and none taken by a health check."""
+    """One shared concurrency pool; health checks take no slot."""
     return None if connection.url.path in ALWAYS else "everyone"
 
 
 async def caller(connection: HTTPConnection) -> str | None:
-    """Each address counted for itself, and a health check not counted at all."""
+    """Per-IP rate limit key; health checks are not counted."""
     return None if connection.url.path in ALWAYS else await client_ip(connection)
 
 
@@ -44,7 +44,7 @@ def create_app(
     app = FastAPI()
 
     # --8<-- [start:order]
-    # A key that names nobody, and a limit told to let nobody by.
+    # A `None` key plus `on_missing_key="skip"` exempts the health check from each limit.
     app.add_middleware(ConcurrencyMiddleware, limit=busy, key=everyone, on_missing_key="skip")
     app.add_middleware(CoalescingMiddleware)
     app.add_middleware(

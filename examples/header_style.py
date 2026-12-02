@@ -13,11 +13,10 @@ from paceapi import Decision, Limiter
 # --8<-- [start:style]
 @dataclass(frozen=True)
 class ResetAtAClockTime:
-    """The `X-RateLimit-*` headers, with the reset as seconds since 1970.
+    """`X-RateLimit-*` headers with the reset as an absolute Unix timestamp.
 
-    Some APIs send it that way, and clients written for them expect it. The
-    built-in style sends how many seconds are left, which does not depend on the
-    caller's clock agreeing with the server's.
+    Some APIs and their clients expect this form. The built-in style sends
+    seconds remaining, which does not depend on client and server clocks agreeing.
     """
 
     clock: Callable[[], float] = time.time

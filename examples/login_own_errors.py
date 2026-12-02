@@ -33,7 +33,7 @@ def create_app(limiter: Limiter) -> FastAPI:
         return JSONResponse({"detail": "Wrong username or password."}, status_code=401)
 
     # --8<-- [start:route]
-    # A meter lets a caller in while anything is left, and counts what the endpoint says.
+    # A meter admits callers with remaining budget and charges only what the endpoint reports.
     guesses = limiter.meter("5/15 minutes", key=combine(account, client_ip))
 
     @app.post("/login")
@@ -42,9 +42,8 @@ def create_app(limiter: Limiter) -> FastAPI:
     ) -> dict[str, str]:
         name = credentials.username.strip().casefold()
         if PASSWORDS.get(name) != credentials.password:
-            # Counted here, where it is known to be a wrong password. A limit that
-            # counts failures by their status would see `WrongPasswordError` go by before
-            # any handler had made a 401 of it.
+            # Charge here, where the failure is known. `count="failures"` would see
+            # `WrongPasswordError` as a 500, before the handler maps it to 401.
             await meter.charge(1)
             raise WrongPasswordError
         return {"signed in as": name}

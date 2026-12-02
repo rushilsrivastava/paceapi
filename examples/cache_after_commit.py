@@ -44,11 +44,10 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     # --8<-- [start:session]
     async def session() -> AsyncGenerator[Session]:
         opened = Session(db)
-        yield opened  # the endpoint runs here, and returns
+        yield opened  # the endpoint runs and returns here
         await opened.commit()
-        # Only now can anyone else read what was written, so only now is what was
-        # kept out of date. Invalidated before the commit, a read in between would
-        # load the old name and keep it.
+        # Invalidate only after commit: invalidating earlier lets a concurrent read
+        # reload the pre-commit value and cache it for the full TTL.
         for user_id in opened.renamed:
             await users.scope(user_id).invalidate("name")
 
@@ -61,7 +60,7 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     # --8<-- [start:write]
     @app.put("/users/{user_id}/name")
     async def rename(user_id: int, name: str, db: Annotated[Session, Depends(session)]) -> str:
-        db.renamed[user_id] = name  # nothing is invalidated here: nothing is committed yet
+        db.renamed[user_id] = name  # no invalidation here: nothing is committed yet
         return name
 
     # --8<-- [end:write]
