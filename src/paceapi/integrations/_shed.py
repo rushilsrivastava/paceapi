@@ -53,7 +53,9 @@ class LoadSheddingMiddleware:
         priority: What class a request is: a key, called with the
             connection and nothing else, that gives the class's name. A
             request it gives `None` for, or a name the shedder was not
-            given, is never turned away.
+            given, is never turned away. It is called for every request,
+            before anything is counted or turned away: keep it to what
+            the request carries, and wait for nothing in it.
 
     Raises:
         TypeError: If `shedder` is not a `LoadShedder`, or `priority` is

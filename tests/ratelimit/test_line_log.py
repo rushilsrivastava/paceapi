@@ -261,3 +261,28 @@ async def test_a_long_line_is_said_once_the_place_at_the_store_is_given_up() -> 
     finally:
         log.removeHandler(noting)
     assert noting.taken == [False]
+
+
+async def test_a_request_that_came_late_to_a_line_says_nothing_of_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Four fifths of its time on work of its own, and stopped in line a moment after it
+    # joined. The line had a fifth of its time: it is not what the request ran out of.
+    slow, seen = Gated(), Seen()
+    limiter = Limiter(Queued(slow, room=1), store_timeout=5, observers=[seen])
+    at_the_store = asyncio.ensure_future(limiter.hit("user:1", "100/minute"))
+    await asyncio.sleep(0.005)
+
+    async def request() -> None:
+        async with asyncio.timeout(0.1) as running:
+            with under(running):
+                await asyncio.sleep(0.08)
+                await limiter.hit("user:2", "100/minute")
+
+    with caplog.at_level(logging.WARNING, logger="paceapi"), pytest.raises(TimeoutError):
+        await request()
+    slow.gate.set()
+    await at_the_store
+    assert slow.calls == 1  # it never had the store
+    assert seen.errors == []
+    assert caplog.records == []

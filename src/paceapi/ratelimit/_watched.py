@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Final, final
 
-from paceapi._deadlines import given, passed
+from paceapi._deadlines import given
 from paceapi.clock import Clock
 from paceapi.ratelimit._timing import can_time, within
 from paceapi.stores.limiting import Bucket, Decision, LimiterStore, QueueingStore
@@ -104,10 +104,13 @@ class Watched:
                     ready, buckets, cost=cost, force=force, now=now, waited=waited
                 )
         except asyncio.CancelledError:
-            if in_line and passed():
-                # Its deadline passed before its turn came. That is the line's doing,
-                # and is said, or a request answered 504 here has no reason anywhere.
-                self._in_line(time.monotonic() - asked, None)
+            stopped = given() if in_line else None
+            if stopped is not None:
+                # Its deadline passed before its turn came. Where the line had the
+                # time, that is the line's doing, and is said, or a request answered
+                # 504 here has no reason anywhere.
+                gave, ago = stopped
+                self._stopped(gave, 0.0, time.monotonic() - asked - ago, None)
             raise
         if self._timeout is not None and waited > self._timeout:
             # Said once the store has answered, when it is true that it answers. And
