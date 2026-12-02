@@ -51,7 +51,7 @@ def asked(cache_control: Sequence[str], pragma: Sequence[str] = ()) -> Asked:
         cache_control: The request's `Cache-Control` lines.
         pragma: Its `Pragma` lines.
     """
-    said = _directives(cache_control or pragma)
+    said = directives(cache_control or pragma)
     if not cache_control:
         return Asked(anew="no-cache" in said, unkept=False)
     unkept = "no-store" in said
@@ -142,8 +142,8 @@ def cache_status(
     return said if after is None else f"{said}, {after}"
 
 
-def _directives(lines: Sequence[str]) -> dict[str, str | None]:
-    """Read a list of directives: names without case, each with a value or none."""
+def directives(lines: Sequence[str]) -> dict[str, str | None]:
+    """Read `Cache-Control` lines: directives by name, without case, each with a value or none."""
     found: dict[str, str | None] = {}
     for line in lines:
         for member in _members(line):

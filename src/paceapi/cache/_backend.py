@@ -123,7 +123,7 @@ class Backend:
         ttl: float,
         must: bool,
         renew: str | None = None,
-    ) -> None:
+    ) -> bool:
         """Store a value, under the tokens its writer saw or under those of this moment.
 
         Args:
@@ -136,6 +136,9 @@ class Backend:
             must: Whether a store that fails is an error for the caller. It
                 is when the caller asked for the value to be replaced.
             renew: A token to renew in the same step.
+
+        Returns:
+            Whether it was kept.
         """
         try:
             async with asyncio.timeout(self._timeout):
@@ -152,9 +155,10 @@ class Backend:
             self.failed(where.about, "set", error)
             if must:
                 raise
-            return
+            return False
         if kept:
             self.tell(where.about, "set")
+        return kept
 
     async def remove(self, where: Place, renew: str) -> None:
         """Remove one value, and renew a token in the same step."""

@@ -16,6 +16,8 @@ they are defined, along with the extension points.
 ::: paceapi.cache.cache
 
 ::: paceapi.cache.namespace
+    options:
+      inherited_members: true
 
 ::: paceapi.cache.serializers
 

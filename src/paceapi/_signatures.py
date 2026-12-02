@@ -20,7 +20,7 @@ def takes_one_connection(key: Callable[..., object]) -> bool:
     if inspect.isasyncgenfunction(key) or inspect.isgeneratorfunction(key):
         return False
     try:
-        signature = _signature(key)
+        signature = evaluated(key)
     except (TypeError, ValueError):
         return False
     parameters = list(signature.parameters.values())
@@ -33,13 +33,22 @@ def takes_one_connection(key: Callable[..., object]) -> bool:
     return _may_be_a_connection(first.annotation)
 
 
-def _signature(key: Callable[..., object]) -> inspect.Signature:
+def evaluated(function: Callable[..., object]) -> inspect.Signature:
+    """A function's signature, with its annotations as objects where they can be read.
+
+    Under `from __future__ import annotations` they are text, to be read
+    against the module they were written in. Whatever cannot be read
+    stays as text, and says nothing either way.
+
+    Raises:
+        TypeError: If it is not something that can be called.
+        ValueError: If it has no signature to read.
+    """
     try:
-        return inspect.signature(key, eval_str=True)
-    except NameError:
-        # An annotation names something that exists only for the type
-        # checker. It stays as text, and says nothing either way.
-        return inspect.signature(key)
+        return inspect.signature(function, eval_str=True)
+    except Exception:  # noqa: BLE001 - an annotation is code, and can fail as any code can
+        # Most often a name that exists only for the type checker.
+        return inspect.signature(function)
 
 
 def _is_injected(parameter: inspect.Parameter) -> bool:

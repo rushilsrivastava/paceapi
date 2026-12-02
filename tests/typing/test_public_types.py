@@ -692,3 +692,32 @@ async def test_cached_functions_keep_their_signatures() -> None:
     assert_type(await report(1), list[str])
     assert_type(await users.get_or_set("name", slow, type=str, lock=True), str)
     assert_type(await users.get_or_set("other", slow, lock=True), object)
+
+
+@pytest.mark.anyio
+async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -> None:
+    users = Cache(ttl=60).namespace("user")
+
+    def whose(user_id: int) -> int:
+        return user_id
+
+    @users.response("profile", scope=whose, key="user_id", ttl=30, client_ttl=5, private=True)
+    async def profile(user_id: int, *, fresh: bool = False) -> _Profile:
+        return _Profile("Ada")
+
+    with pytest.raises(TypeError, match="profile was called without a request"):
+        assert_type(await profile(1, fresh=True), _Profile)
+    with pytest.raises(TypeError):
+        await profile()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+
+    # An endpoint that is not async is run in a thread, and what is given back is async.
+    @users.response("page", vary=["Accept-Language"], methods=["GET"], type=object)
+    def page(request: Request) -> Response:
+        return PlainTextResponse("hello")
+
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": []}
+    )
+    sent = await page(request)
+    assert_type(sent, Response)
+    assert sent.body == b"hello"
