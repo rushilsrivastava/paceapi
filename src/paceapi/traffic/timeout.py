@@ -28,7 +28,8 @@ class Deadline:
 
     Args:
         seconds: How long an endpoint has.
-        enabled: Whether to enforce it at all.
+        enabled: Whether to enforce it at all. It can be changed at any
+            time, as `deadline.enabled = False`.
 
     Raises:
         TypeError: If an option is of the wrong kind.
@@ -36,31 +37,45 @@ class Deadline:
 
     Attributes:
         seconds: How long an endpoint has.
-        enabled: Whether the deadline is enforced. It can be changed at
-            any time.
     """
 
     def __init__(self, seconds: float, *, enabled: bool = True) -> None:
         self.seconds: Final = _seconds(seconds)
-        self.enabled: bool = _yes_or_no(enabled)
+        self._on = _yes_or_no(enabled)
+        self._blocks = 0
 
     def __repr__(self) -> str:
         return f"Deadline({self.seconds:g})"
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the deadline is enforced at this moment.
+
+        False while it is switched off, and inside a
+        [`disabled`][paceapi.traffic.timeout.Deadline.disabled] block.
+        Setting it inside such a block takes effect when the block is over.
+        """
+        return self._on and not self._blocks
+
+    @enabled.setter
+    def enabled(self, enabled: bool) -> None:
+        self._on = _yes_or_no(enabled)
 
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
         """Switch the deadline off for the length of a `with` block.
 
         Meant for tests that are not about it, and for stepping through an
-        endpoint in a debugger. The earlier setting is restored afterwards,
-        even if the block raises.
+        endpoint in a debugger. It is off for the whole process, and not
+        only for the task that opened the block. Blocks can be nested and
+        can overlap, and the deadline is enforced again when the last of
+        them is over, if it was before.
         """
-        before = self.enabled
-        self.enabled = False
+        self._blocks += 1
         try:
             yield
         finally:
-            self.enabled = before
+            self._blocks -= 1
 
     def enforced[**P, T](
         self,

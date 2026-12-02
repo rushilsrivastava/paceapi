@@ -35,6 +35,10 @@ def a_site(work: Work, deadline: Deadline) -> Starlette:
 
         return StreamingResponse(body())
 
+    async def late(request: Request) -> Response:
+        await asyncio.sleep(0.03)
+        return PlainTextResponse("made")
+
     async def own(request: Request) -> Response:
         msg = "the database gave up"
         raise TimeoutError(msg)
@@ -48,6 +52,7 @@ def a_site(work: Work, deadline: Deadline) -> Starlette:
     routes = [
         Route("/slow", slow),
         Route("/stream", stream),
+        Route("/late", late),
         Route("/own", own),
         WebSocketRoute("/ws", echo),
     ]
@@ -78,7 +83,8 @@ def test_what_is_not_a_request_has_no_deadline_and_one_switched_off_is_not_enfor
         with client.websocket_connect("/ws") as websocket:
             assert websocket.receive_text() == "hello"
         with deadline.disabled():
-            assert client.get("/stream").text == "xxx"
+            assert client.get("/late").text == "made"
+        assert client.get("/late").status_code == 504
 
 
 async def test_a_limit_whose_store_hangs_is_stopped_and_its_store_put_in_doubt() -> None:

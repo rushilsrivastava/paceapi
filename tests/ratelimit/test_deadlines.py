@@ -7,7 +7,7 @@ import pytest
 
 from paceapi import Limiter
 from paceapi._deadlines import passed, under
-from tests.ratelimit.failing import HungStore, Seen
+from tests.ratelimit.failing import HungStore, Seen, Switchable
 
 pytestmark = pytest.mark.anyio
 
@@ -93,3 +93,38 @@ async def test_a_deadline_is_known_to_have_passed_only_inside_it_and_once_it_has
             noted.append(passed())  # the outer one has not
     noted.append(passed())
     assert noted == [False, False, True, False, False]
+
+
+async def test_a_deadline_further_out_is_known_to_have_passed_as_well() -> None:
+    noted: list[bool] = []
+
+    async def waiting_under_a_long_one() -> None:
+        async with asyncio.timeout(30) as inner:
+            with under(inner):
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    noted.append(passed())  # stopped by the one outside this
+
+    async def under_a_short_one() -> None:
+        async with asyncio.timeout(0.01) as outer:
+            with under(outer):
+                await waiting_under_a_long_one()
+
+    with pytest.raises(TimeoutError):
+        await under_a_short_one()
+    assert noted == [True]
+
+
+async def test_a_deadline_that_passes_at_the_fallback_is_held_against_the_fallback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    down, hung, seen = Switchable(), HungStore(), Seen()
+    down.down = True
+    limiter = Limiter(down, fallback=hung, store_timeout=30, observers=[seen])
+    with caplog.at_level(logging.ERROR, logger="paceapi"):
+        await stopped_at_the_store(limiter)
+    assert [type(event.error) for event in seen.errors] == [TimeoutError]
+    assert hung.calls == 1
+    logged = [record.getMessage() for record in caplog.records]
+    assert any("fallback rate-limit store failed as well" in line for line in logged)

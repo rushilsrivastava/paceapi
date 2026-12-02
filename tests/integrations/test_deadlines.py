@@ -14,6 +14,7 @@ from starlette.responses import PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.websockets import WebSocket
 
+from paceapi._deadlines import passed
 from paceapi.traffic.concurrency import ConcurrencyLimit
 from paceapi.traffic.exceeded import DeadlineExceeded
 from paceapi.traffic.timeout import Deadline
@@ -33,7 +34,8 @@ class Work:
         try:
             await self.done.wait()
         except asyncio.CancelledError:
-            self.log.append("cancelled")
+            # What is cancelled can tell a deadline of its own from a client gone away.
+            self.log.append("cancelled" if passed() else "cancelled, and no deadline had passed")
             raise
         return "done"
 
@@ -166,6 +168,29 @@ async def test_waiting_for_a_place_counts_against_a_deadline_outside_it() -> Non
     work.done.set()
     await first
     assert limit.in_flight == 0
+
+
+async def test_blocks_that_switch_a_deadline_off_may_overlap() -> None:
+    deadline = Deadline(1)
+    first_in, second_in, first_out = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    seen: list[bool] = []
+
+    async def first() -> None:
+        with deadline.disabled():
+            first_in.set()
+            await second_in.wait()
+        first_out.set()
+
+    async def second() -> None:
+        await first_in.wait()
+        with deadline.disabled():
+            second_in.set()
+            await first_out.wait()
+            seen.append(deadline.enabled)
+
+    await asyncio.gather(first(), second())
+    assert seen == [False]
+    assert deadline.enabled
 
 
 def test_switched_off_an_endpoint_takes_as_long_as_it_takes() -> None:
