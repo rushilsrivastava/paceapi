@@ -70,8 +70,8 @@ class TieredStore:
         max_entries: The most copies to hold at once. At least 1.
 
     Raises:
-        TypeError: If the store is a class, or not a cache's store, or
-            `local_ttl` is not a number.
+        TypeError: If the store is a class, a `TieredStore` itself, or
+            not a cache's store, or `local_ttl` is not a number.
         ValueError: If `local_ttl` is not more than zero and finite, or
             `max_entries` is less than 1.
     """
@@ -147,9 +147,10 @@ class TieredStore:
             )
         finally:
             self._answered(key, renew)
-        if kept and seen is not None and ttl > 0:
+        if kept and seen is not None and ttl > 0 and not self._changing(key, tokens):
             # The store behind has just said those tokens stand. Written under the
-            # tokens "as they are", what they are is not known here.
+            # tokens "as they are", what they are is not known here. And not while
+            # another change to any of this is on its way, which may yet undo it.
             copy = _Copy(
                 value, tuple(tokens), tuple(seen), at, at + self._local_ttl, at + ttl, born + 1
             )

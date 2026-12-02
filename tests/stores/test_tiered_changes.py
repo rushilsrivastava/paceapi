@@ -407,3 +407,32 @@ async def test_a_read_begun_while_a_change_was_on_its_way_and_answered_after_is_
     held.set()
     await reading
     await same_as_behind(store, behind)
+
+
+@pytest.mark.parametrize("change", ["remove", "replace", "sweep"])
+async def test_what_is_written_while_another_change_is_on_its_way_is_not_remembered(
+    change: str,
+) -> None:
+    # A removal has been asked for and has not reached the store behind. A value is
+    # written meanwhile, and kept, under tokens that still stand. Remembered, it would
+    # be given out again once the removal had landed and before its answer was in.
+    behind = Slow()
+    store = TieredStore(behind, local_ttl=30.0)
+    on_its_way = behind.before[change] = asyncio.Event()
+    answered = behind.hold[change] = asyncio.Event()
+    asked: Coroutine[object, object, object]
+    if change == "remove":
+        asked = store.remove("c:a")
+    elif change == "replace":
+        asked = store.replace("t:user")
+    else:
+        asked = store.sweep("c:")
+    changing = asyncio.ensure_future(asked)
+    await asyncio.sleep(0)
+    await kept(store)  # written by this process, and kept by the store behind
+    on_its_way.set()
+    await asyncio.sleep(0)  # the other change has landed, and is not yet answered
+    await same_as_behind(store, behind)
+    answered.set()
+    await changing
+    await same_as_behind(store, behind)
