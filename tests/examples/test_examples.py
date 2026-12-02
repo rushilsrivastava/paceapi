@@ -452,6 +452,12 @@ def test_per_ip_counts_each_forwarded_caller_and_ignores_forged_headers() -> Non
     with TestClient(app, client=("203.0.113.7", 50000)) as direct:
         forged = [{"x-forwarded-for": f"1.1.1.{n}"} for n in range(6)]
         assert [direct.get("/search", headers=h).status_code for h in forged] == [200] * 5 + [429]
+    # Something else on the balancer's own network is not the balancer. Were the whole
+    # network trusted, it could say it was a new caller with every request.
+    with TestClient(app, client=("10.0.9.9", 50000)) as neighbour:
+        forged = [{"x-forwarded-for": f"1.1.2.{n}"} for n in range(6)]
+        answers = [neighbour.get("/search", headers=h).status_code for h in forged]
+        assert answers == [200] * 5 + [429]
 
 
 def test_per_user_limits_each_user_and_counts_nothing_for_strangers() -> None:

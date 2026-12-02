@@ -46,10 +46,28 @@ before it in the header, which it wrote itself, is taken for the caller.
     `--forwarded-allow-ips`, which is `127.0.0.1` unless you change it. The
     address is then already the caller's, and plain `client_ip` is enough.
 
-    List your proxies' addresses there. Do not use `*` unless nothing can reach
-    the app except through the proxy: with `*`, uvicorn believes any connection
-    and takes the first address in the header, which is the one the caller
-    wrote.
+    List your proxies' addresses there. With `*`, uvicorn believes any
+    connection and takes the first address in the header. That is safe only
+    if nothing can reach the app except through the proxy, and the proxy
+    *replaces* the header with the address it saw. A proxy that adds its own
+    entry to the end, as most do, leaves whatever the caller wrote in first
+    place, and `*` then counts every request as whoever its caller says it is.
+
+### When you cannot name the proxy
+
+On some platforms the proxy in front of your app has no address you can list:
+it changes, or it is any machine in a range that other customers share.
+`ClientIP` has no way to say "whatever is nearest is mine", and trusting every
+address makes every caller a proxy, which puts them all in one count.
+
+What works there is the header the platform sets itself, where it has one
+and removes it from what the caller sent: Cloudflare's `CF-Connecting-IP` or
+Fly's `Fly-Client-IP`, say, with
+[`RequestHeader`][paceapi.keys.RequestHeader]. Two things to know. It is
+trustworthy only while nothing reaches the app except through the platform.
+And a header's value is taken as it is written: IPv6 callers are not grouped
+by network as `ClientIP` groups them, so one subscriber can be a great many
+callers.
 
 ## Over a Unix socket
 
