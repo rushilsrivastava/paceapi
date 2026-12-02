@@ -2,6 +2,7 @@
 
 import math
 import time
+from collections.abc import Callable
 from typing import cast
 
 import pytest
@@ -89,3 +90,50 @@ def test_parsing_a_long_malformed_rate_does_not_take_long() -> None:
 )
 def test_spacing_inside_a_rate_is_flexible(text: str) -> None:
     assert Rate.parse(text).limit == int(text.split(maxsplit=1)[0].split("/", maxsplit=1)[0])
+
+
+MOST = 999_999_999_999_999
+"""The largest limit a rate can have: fifteen digits."""
+
+
+def test_the_largest_limit_is_fifteen_digits() -> None:
+    assert Rate(MOST, MINUTE).limit == MOST
+    assert Rate.parse(f"{MOST}/minute") == Rate(MOST, MINUTE)
+
+
+@pytest.mark.parametrize(
+    "rate",
+    [
+        lambda: Rate(MOST + 1, MINUTE),
+        lambda: Rate(10**400, MINUTE),  # every request would fail inside the store
+        lambda: Rate.parse(f"{MOST + 1}/minute"),
+        lambda: Rate.parse("9" * 5000 + "/minute"),  # longer than Python reads as a number
+    ],
+)
+def test_a_limit_too_large_to_count_is_refused(rate: Callable[[], Rate]) -> None:
+    with pytest.raises(InvalidRateError, match="at most 999,999,999,999,999"):
+        rate()
+
+
+def test_a_limit_written_with_zeros_before_it_is_the_number_it_says() -> None:
+    assert Rate.parse("0" * 30 + "100/minute") == Rate(100, MINUTE)
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [
+        ("100/1.1 hours", 3960.0),  # and not 3960.0000000000005
+        ("5/1.1 minutes", 66.0),
+        ("1/0.1 seconds", 0.1),
+        ("1/2.5 days", 216000.0),
+        ("1/007.50 seconds", 7.5),
+    ],
+)
+def test_a_period_with_a_fraction_is_as_many_seconds_as_it_says(text: str, seconds: float) -> None:
+    assert Rate.parse(text).period == seconds
+
+
+@pytest.mark.parametrize("count", ["9" * 400, "9" * 5000, "0." + "0" * 400 + "1"])
+def test_a_period_that_is_no_number_of_seconds_is_refused(count: str) -> None:
+    with pytest.raises(InvalidRateError):
+        Rate.parse(f"1/{count} seconds")

@@ -21,6 +21,13 @@ DAY: Final[float] = 86400.0
 """One day, in seconds."""
 
 _UNITS: Final = {"second": SECOND, "minute": MINUTE, "hour": HOUR, "day": DAY}
+
+_MOST: Final = 999_999_999_999_999
+"""The largest limit a rate can have.
+
+Fifteen digits: the most a number in a rate-limit header may have, and
+well within what every store counts exactly.
+"""
 # Each run of optional whitespace belongs to exactly one piece of the pattern.
 # Two such runs side by side would make a failed match try every way of
 # splitting the spaces between them, which takes time in the square of the length.
@@ -40,7 +47,8 @@ class Rate:
     or `Rate(10, 30 * SECOND)`.
 
     Attributes:
-        limit: How much is allowed in one period. A whole number, at least 1.
+        limit: How much is allowed in one period. A whole number, at least 1
+            and at most 999,999,999,999,999.
         period: The length of the period in seconds. Positive and finite.
 
     Raises:
@@ -51,9 +59,8 @@ class Rate:
     period: float
 
     def __post_init__(self) -> None:
-        if type(self.limit) is not int or self.limit < 1:
-            msg = f"A rate's limit must be a whole number of at least 1, not {self.limit!r}."
-            raise InvalidRateError(msg)
+        if type(self.limit) is not int or not 1 <= self.limit <= _MOST:
+            raise InvalidRateError(_not_a_limit(repr(self.limit)))
         try:
             usable = math.isfinite(self.period) and self.period > 0
         except TypeError:  # not a number at all, such as the word "minute"
@@ -103,9 +110,32 @@ def as_rate(value: RateLike) -> Rate:
 def _parse(text: str) -> Rate:
     match = _PATTERN.fullmatch(text)
     if match is not None:
-        limit = int(match["limit"])
-        period = float(match["count"] or 1) * _UNITS[match["unit"].lower()]
+        digits = match["limit"].lstrip("0")
+        if len(digits) > len(str(_MOST)):
+            # Said here, of the digits: text of any length is not made a number of first.
+            raise InvalidRateError(_not_a_limit(digits))
+        limit = int(digits or "0")
+        period = _seconds(match["count"] or "1", match["unit"].lower())
         if limit >= 1 and period > 0:
             return Rate(limit, period)
     msg = f"Invalid rate {text!r}. Expected something like '100/minute' or '10/30 seconds'."
     raise InvalidRateError(msg)
+
+
+def _seconds(count: str, unit: str) -> float:
+    """How many seconds so many of a unit are, worked out in whole numbers.
+
+    "1.1 hours" is 3960 seconds. As one float times another it is
+    3960.0000000000005, and a rate written two ways would be two rates.
+    """
+    whole, _, part = count.partition(".")
+    try:
+        return int(whole + part) * int(_UNITS[unit]) / int("1" + "0" * len(part))
+    except (OverflowError, ValueError):  # more digits than a number of seconds can have
+        return math.inf
+
+
+def _not_a_limit(given: str) -> str:
+    return (
+        f"A rate's limit must be a whole number of at least 1 and at most {_MOST:,}, not {given}."
+    )

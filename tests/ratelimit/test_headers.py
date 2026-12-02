@@ -10,7 +10,7 @@ from paceapi.ratelimit.headers import (
     IETFRateLimitHeaders,
     XRateLimitHeaders,
 )
-from paceapi.rates import MINUTE, SECOND, Rate
+from paceapi.rates import HOUR, MINUTE, SECOND, Rate
 from paceapi.stores.limiting import Decision
 
 ALLOWED = Decision(
@@ -100,9 +100,10 @@ def test_a_full_allowance_is_described_without_a_window() -> None:
 
 def test_numbers_too_long_for_a_structured_field_are_brought_down_to_the_longest() -> None:
     # A structured field's Integer has fifteen digits at most, and a strict parser refuses more.
+    # A limit is no longer than that to begin with: what is counted and timed can be.
     vast = Decision(
         allowed=True,
-        rate=Rate(10**18, 1e18),
+        rate=Rate(10**15 - 1, 1e18),
         remaining=10**18 - 1,
         reset_after=1e17,
         retry_after=0.0,
@@ -115,8 +116,8 @@ def test_numbers_too_long_for_a_structured_field_are_brought_down_to_the_longest
 
 
 def test_a_period_that_is_whole_but_for_rounding_keeps_its_window() -> None:
-    # "100/1.1 hours" is 3960.0000000000005 seconds once it has been multiplied out.
-    rate = Rate.parse("100/1.1 hours")
+    # 1.1 hours is 3960.0000000000005 seconds once it has been multiplied out.
+    rate = Rate(100, 1.1 * HOUR)
     odd = Decision(allowed=True, rate=rate, remaining=99, reset_after=10.0, retry_after=0.0)
     assert rate.period != 3960
     assert IETF_RATE_LIMIT.headers(odd)["RateLimit-Policy"] == f'"{rate}";q=100;w=3960'

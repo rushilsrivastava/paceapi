@@ -496,8 +496,9 @@ async def test_a_cost_no_rate_could_allow_is_turned_away_like_any_other_that_doe
 
 async def test_a_large_cost_that_a_rate_can_hold_is_counted_exactly() -> None:
     limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
-    decision = await limiter.hit("u", Rate(2**50, 60.0), cost=2**40)
-    assert (decision.allowed, decision.remaining) == (True, 2**50 - 2**40)
+    most = 10**15 - 1  # the largest limit a rate can have
+    decision = await limiter.hit("u", Rate(most, 60.0), cost=2**40)
+    assert (decision.allowed, decision.remaining) == (True, most - 2**40)
 
 
 @pytest.mark.parametrize("cost", [1.5, "2", None, True])

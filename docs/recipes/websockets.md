@@ -20,9 +20,10 @@ meter counts each message as it arrives:
 - **Give the meter a `scope`** when it shares a rate with the connection limit,
   or the two count against one allowance.
 - **The key has to work without a request.** A key of your own that takes
-  `request: Request` fails on a WebSocket route, because FastAPI has no request
-  to give it. Take the connection as Starlette's `HTTPConnection`, which both a
-  request and a WebSocket are, as the keys that ship with paceapi do.
+  `request: Request` fails on a WebSocket route, with an error that says so,
+  because FastAPI has no request to give it. Take the connection as Starlette's
+  `HTTPConnection`, which both a request and a WebSocket are, as the keys that
+  ship with paceapi do.
 
 The whole app is in
 [`examples/websocket_messages.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/websocket_messages.py).
