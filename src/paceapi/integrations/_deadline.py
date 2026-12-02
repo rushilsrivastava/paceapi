@@ -61,7 +61,7 @@ def _an_endpoint(endpoint: object) -> Callable[..., object]:
             raise TypeError(msg)
     # What a decorator below made of an endpoint is async whatever the endpoint is: a held
     # place, or a kept response, runs one that is not in a thread.
-    if not (is_async_endpoint(endpoint) and is_async_endpoint(inspect.unwrap(endpoint))):
+    if not (is_async_endpoint(endpoint) and is_async_endpoint(_beneath(endpoint))):
         msg = (
             f"{owner}() is not async, and work in a thread cannot be stopped: its caller "
             "would be answered 504 while it ran on. Make it async, or leave the deadline off."
@@ -73,6 +73,18 @@ def _an_endpoint(endpoint: object) -> Callable[..., object]:
             msg = f"{owner}() is a WebSocket endpoint: it has no response to be late with."
             raise TypeError(msg)
     return endpoint
+
+
+def _beneath(endpoint: object) -> object:
+    """The function under every decorator and `functools.partial` around an endpoint."""
+    while True:
+        inner: object = endpoint
+        if isinstance(inner, functools.partial):
+            inner = cast("object", inner.func)
+        inner = inspect.unwrap(cast("Callable[..., object]", inner))
+        if inner is endpoint:
+            return inner
+        endpoint = inner
 
 
 @final
