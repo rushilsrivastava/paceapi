@@ -60,8 +60,10 @@ says.
 - **A store that is slow, but answers in time.** Nothing fails, so nothing is
   given up on, and the fallback is not used. Nothing is turned away for having
   waited in line either. If more requests keep arriving than the store can
-  count, they wait longer and longer, and the log says so. What bounds the
-  wait is a [deadline](../traffic/deadlines.md) on the request.
+  count, they wait longer and longer. The log says so in one of two lines: for
+  a request that waited longer than a call may take, once the store has
+  answered it, and for a request whose own deadline passed in line. What
+  bounds the wait is a [deadline](../traffic/deadlines.md) on the request.
 - **Only some calls failing.** It takes three failures in a row to put a store
   in doubt. If one node of a cluster hangs while the others answer, the
   failures never come three in a row, and each request for that node waits out

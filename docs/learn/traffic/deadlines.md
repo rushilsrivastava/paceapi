@@ -57,12 +57,20 @@ waits for ever. The one on a route is as short as that route should be.
   to a thread itself runs on after the 504 in the same way.
 - **Cut a response short.** An endpoint that returns a streamed response in
   time has met its deadline, however long the stream then takes.
+- **See a dependency's exit through, on Starlette before 1.0.** With
+  `DeadlineMiddleware` outside a `BaseHTTPMiddleware`, which every
+  `@app.middleware("http")` is, a dependency that yields has its exit
+  cancelled at its first `await` when a request is stopped, and what it was
+  to let go of may stay held. Put the deadline inside such middleware, or
+  keep what must finish out of a dependency's exit.
 
 ## What it means for a limiter's store
 
-A rate limit asks its store before the endpoint runs. If the store has hung,
-the request waits for it, and with a deadline shorter than the limiter's
-`store_timeout` the deadline is what ends the wait. Such a stop counts
+A rate limit asks its store before the endpoint runs, so `enforced()`, whose
+time starts when the endpoint is called, does not cover it. `DeadlineMiddleware`
+does, where it is outside the limit. If the store has hung, the request waits
+for it, and with such a deadline shorter than the limiter's `store_timeout`
+the deadline is what ends the wait. Such a stop counts
 against the store, as a timeout would: after a few of them the store is left
 alone for a moment, and the limiter's `on_store_error` decides what becomes of
 requests meanwhile. It is told to the limiter's observers and logged. See

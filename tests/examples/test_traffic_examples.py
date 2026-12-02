@@ -74,19 +74,25 @@ def test_requests_answered_by_another_take_no_place_and_are_all_counted() -> Non
 def test_the_wait_for_a_place_counts_toward_the_deadline() -> None:
     site = Site(busy=ConcurrencyLimit(1, wait=30), deadline=Deadline(0.05))
 
-    async def two_reports(client: httpx.AsyncClient) -> list[httpx.Response]:
-        first = asyncio.create_task(client.get("/reports/2026-10"))
-        await asyncio.sleep(0.01)
-        second = asyncio.create_task(client.get("/reports/2026-11"))  # waits for the place
-        return [await first, await second]
+    async def a_report(client: httpx.AsyncClient) -> tuple[httpx.Response, int]:
+        # The one place is held for the whole of this, by nobody the deadline can stop:
+        # the request can only be waiting for it when its time runs out.
+        held = await site.busy.take()
+        assert held is not None
+        try:
+            report = await asyncio.wait_for(client.get("/reports/2026-11"), 5)
+            return report, site.busy.in_flight
+        finally:
+            held.release()
 
     began = time.monotonic()
-    first, second = site.run(two_reports)
+    report, in_flight = site.run(a_report)
     late = {"detail": "The request took longer than its deadline of 0.05 seconds."}
-    assert (first.status_code, first.json()) == (504, late)
     # Not a 503 half a minute on: its time ran while it waited, and ran out.
-    assert (second.status_code, second.json()) == (504, late)
+    assert (report.status_code, report.json()) == (504, late)
     assert time.monotonic() - began < 5
+    assert in_flight == 1  # the place was still held when it was answered
+    assert site.db.asked == []  # and it was the wait that was stopped, not the endpoint
     assert site.busy.in_flight == 0
     assert site.shedder.in_flight == 0
 

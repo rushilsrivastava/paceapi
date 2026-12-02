@@ -39,7 +39,9 @@ another way.
 With `wait=`, a request that finds every place held waits that many seconds
 for one before it is turned away. Whoever waits is given the next place that
 is let go, in the order they came, and a request that arrives cannot go ahead
-of those who wait. A request whose caller has gone leaves the line at once.
+of those who wait. A request that is cancelled while it waits leaves the line
+at once. Not every server cancels a request when its caller goes: where it
+does not, the request waits until it is given a place or `wait=` runs out.
 
 Keep the wait short. A request that waits is still a request in flight, with
 its connection open and whatever its route's dependencies opened still held.
@@ -73,7 +75,9 @@ there is no number of callers that is too many.
 A request that is answered without the endpoint being called takes no place:
 one answered by
 [`@ns.response`][paceapi.cache.namespace.Namespace.response] with what it
-kept, for one.
+kept, for one. That takes `@ns.response` written above `@held()`. The other
+way round, a place is taken before the cache is looked in, and a request the
+cache could have answered is turned away when every place is held.
 
 ## For the whole app
 

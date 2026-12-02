@@ -88,9 +88,10 @@ sends its next piece, what was kept back goes out with it.
   not counted.
 - **A wait can be for nothing.** Whoever waits for a response that is not
   shared has waited as long as the first took to start answering, and then
-  asks for itself: up to twice as long as without this. Where no response is
-  ever shared, a route that always says `no-store`, sets a cookie or fails,
-  the wait is all this adds. Keep such routes out.
+  asks for itself. That wait is the first request's, however quick its own
+  answer would have been. Where no response is ever shared, a route that
+  always says `no-store`, sets a cookie or fails, the wait is all this adds.
+  Keep such routes out.
 
 ## Some routes and not others
 
@@ -108,8 +109,12 @@ of those that asked together.
   cookie is added after a copy has been made, and the second visitor is sent
   a page made for the first.
 - **A limit that is to count every request goes outside.**
-- **A concurrency limit or a load shedder goes inside**, or whoever is only
-  waiting holds a place.
+- **A concurrency limit goes inside**, or whoever is only waiting holds a
+  place.
+- **A load shedder goes outermost all the same**, as [its page](load-shedding.md)
+  says: what it turns away should have cost nothing. Its count of what is in
+  flight then takes in whoever is waiting here, which is a request the
+  process is holding, though not one at work. Allow for them in `in_flight=`.
 - **A deadline goes outside**, so that the wait counts against it.
 
 [Putting them together](together.md) has the whole order.

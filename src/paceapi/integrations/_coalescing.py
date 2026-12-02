@@ -112,8 +112,10 @@ class CoalescingMiddleware:
       inside, where this sees what it did: sessions, and anything else
       that sets a cookie.
     - A limit that is to count every request goes outside.
-    - A concurrency limit or a load shedder that counts requests at work
-      goes inside: outside, whoever is only waiting holds a place.
+    - A concurrency limit goes inside: outside, whoever is only waiting
+      holds a place.
+    - A load shedder goes outermost, as it does anywhere. Whoever is
+      waiting here is then counted as in flight.
     - A deadline goes outside, so that the wait counts against it.
 
     To do this for some routes and not others, give those routes an app
