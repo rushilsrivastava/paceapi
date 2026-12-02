@@ -8,13 +8,14 @@ import pytest
 from fastapi import BackgroundTasks, FastAPI, Header
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocket
 
 from paceapi import RequestHeader, client_ip
+from paceapi.errors import MissingKeyError
 from paceapi.integrations.starlette import ConcurrencyMiddleware
 from paceapi.traffic.concurrency import ConcurrencyLimit
 from tests.integrations.test_held_places import Door, Sent, asking, until
@@ -55,12 +56,13 @@ async def test_the_whole_app_has_only_so_many_places() -> None:
 
 async def test_with_a_key_each_caller_has_places_of_their_own() -> None:
     limit, door = ConcurrencyLimit(1), Door()
-    app = a_site(door, limit=limit, key=RequestHeader("X-API-Key"))
+    by_key = RequestHeader("X-API-Key")
+    app = a_site(door, limit=limit, key=by_key, on_missing_key="skip")
     ada = asyncio.create_task(asking(app, "/a", "/b", **{"X-API-Key": "ada"}))
     grace = asyncio.create_task(asking(app, "/a", **{"X-API-Key": "grace"}))
     nobody = asyncio.create_task(asking(app, "/a", "/b"))
     await until(lambda: door.inside == 4)
-    assert limit.in_flight == 2  # a request that names nobody takes no place
+    assert limit.in_flight == 2  # told to let by a request that names nobody
     door.open.set()
     assert sorted(answer.status_code for answer in await ada) == [200, 503]
     assert [answer.status_code for answer in await grace] == [200]
@@ -125,6 +127,30 @@ def test_what_is_not_a_request_takes_no_place_and_a_limit_switched_off_holds_non
     assert limit.in_flight == 0
 
 
+async def test_a_request_that_names_nobody_fails_unless_the_middleware_is_told_to_let_it_by() -> (
+    None
+):
+    # An address is a key that can come out as nothing: behind a Unix socket there is
+    # none. Left to pass, the limit would limit nobody and say nothing.
+    limit, door = ConcurrencyLimit(1), Door()
+    door.open.set()
+
+    def numbered(connection: HTTPConnection) -> int | None:
+        return 7 if "x-user" in connection.headers else None
+
+    strict = a_site(door, limit=limit, key=RequestHeader("X-API-Key"))
+    with pytest.raises(MissingKeyError, match="The key of ConcurrencyMiddleware named nobody"):
+        await asking(strict, "/a")
+    with limit.disabled():
+        assert [answer.status_code for answer in await asking(strict, "/a")] == [200]
+    by_number = a_site(door, limit=limit, key=numbered, on_missing_key="skip")
+    assert [answer.status_code for answer in await asking(by_number, "/a")] == [200]
+    assert [answer.status_code for answer in await asking(by_number, "/a", **{"X-User": "a"})] == [
+        200
+    ]
+    assert limit.in_flight == 0
+
+
 def by_tenant(x_tenant: Annotated[str | None, Header()] = None) -> str | None:
     return x_tenant
 
@@ -136,12 +162,13 @@ def by_tenant(x_tenant: Annotated[str | None, Header()] = None) -> str | None:
         ({"limit": ConcurrencyLimit}, "limit must be a ConcurrencyLimit"),
         ({"limit": ConcurrencyLimit(1), "key": "user"}, "key must be a key"),
         ({"limit": ConcurrencyLimit(1), "key": by_tenant}, "by_tenant needs more than the conn"),
+        ({"limit": ConcurrencyLimit(1), "on_missing_key": "x"}, "on_missing_key must be 'error'"),
     ],
 )
 def test_options_that_make_no_sense_are_refused(options: dict[str, object], message: str) -> None:
     async def app(scope: object, receive: object, send: object) -> None: ...
 
-    with pytest.raises(TypeError, match=message):
+    with pytest.raises((TypeError, ValueError), match=message):
         ConcurrencyMiddleware(app, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
 

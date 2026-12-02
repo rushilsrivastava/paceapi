@@ -16,6 +16,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Scope
 from starlette.websockets import WebSocket
 
+from paceapi.errors import MissingKeyError
 from paceapi.traffic.concurrency import ConcurrencyLimit
 from tests.integrations import postponed_places
 
@@ -95,7 +96,7 @@ async def test_each_caller_has_places_of_their_own() -> None:
         return x_user
 
     @app.get("/export")
-    @limit.held(key="user")
+    @limit.held(key="user", on_missing_key="skip")
     async def export(user: Annotated[str | None, Depends(current_user)]) -> int:
         return await door.through()
 
@@ -103,7 +104,7 @@ async def test_each_caller_has_places_of_their_own() -> None:
     grace = asyncio.create_task(asking(app, "/export", **{"X-User": "grace"}))
     nobody = asyncio.create_task(asking(app, "/export", "/export"))
     await until(lambda: door.inside == 4)  # one of hers, Grace's, and both that are nobody's
-    assert limit.in_flight == 2  # a request that names nobody takes no place
+    assert limit.in_flight == 2  # told to let by a request that names nobody
     door.open.set()
     assert sorted(answer.status_code for answer in await ada) == [200, 503]
     assert [answer.status_code for answer in await grace] == [200]
@@ -282,7 +283,12 @@ async def test_a_response_that_fails_on_its_way_out_lets_its_place_go() -> None:
         return StreamingResponse(body())
 
     for _ in range(2):
-        with pytest.raises(RuntimeError, match="the source dried up"):
+        # Raised as it is by a newer Starlette, and inside a group by an older one.
+        with pytest.RaisesGroup(
+            pytest.RaisesExc(RuntimeError, match="the source dried up"),
+            allow_unwrapped=True,
+            flatten_subgroups=True,
+        ):
             await asking(app, "/stream")
         assert limit.in_flight == 0
 
@@ -384,13 +390,56 @@ async def test_a_key_that_is_neither_text_nor_a_number_is_an_error_for_the_reque
 
     @app.get("/export")
     @limit.held(key="tags")
-    async def export(tags: Annotated[list[str] | None, Header()] = None) -> int:
+    async def export(tags: Annotated[list[str], Header()]) -> int:
         return 1
 
-    assert [answer.status_code for answer in await asking(app, "/export")] == [200]  # nobody
     with pytest.raises(TypeError, match=r"key gave a list for export\(\)"):
         await asking(app, "/export", tags="a")
     assert limit.in_flight == 0
+
+
+async def test_a_request_that_names_nobody_fails_unless_the_limit_says_to_let_it_by() -> None:
+    # A key that comes out as nothing, or as blank text, names nobody. A place of
+    # nobody's would be shared by all of them, and no place at all is no limit: so it is
+    # an error, as it is for a rate limit, unless the limit says otherwise.
+    limit, app = ConcurrencyLimit(1), FastAPI()
+
+    @app.get("/strict")
+    @limit.held(key="x_user")
+    async def strict(x_user: Annotated[str | None, Header()] = None) -> int:
+        return limit.in_flight
+
+    @app.get("/lenient")
+    @limit.held(key="x_user", on_missing_key="skip")
+    async def lenient(x_user: Annotated[str | None, Header()] = None) -> int:
+        return limit.in_flight
+
+    for nobody in ({}, {"X-User": "   "}):
+        with pytest.raises(
+            MissingKeyError, match=r"The key of the concurrency limit on strict\(\)"
+        ):
+            await asking(app, "/strict", **nobody)
+        assert [answer.json() for answer in await asking(app, "/lenient", **nobody)] == [0]
+    assert [answer.json() for answer in await asking(app, "/strict", **{"X-User": "ada"})] == [1]
+    with limit.disabled():  # switched off, nobody is asked who they are
+        assert [answer.json() for answer in await asking(app, "/strict")] == [0]
+    assert vars(limit)["_pools"] == {}
+
+
+async def test_a_key_may_give_a_whole_number() -> None:
+    limit, door, app = ConcurrencyLimit(1), Door(), FastAPI()
+
+    @app.get("/users/{user_id}/export")
+    @limit.held(key="user_id")
+    async def export(user_id: int) -> int:
+        return await door.through()
+
+    all_three = asyncio.create_task(
+        asking(app, "/users/1/export", "/users/1/export", "/users/2/export")
+    )
+    await until(lambda: door.inside == 2)
+    door.open.set()
+    assert sorted(answer.status_code for answer in await all_three) == [200, 200, 503]
 
 
 async def an_async_generator() -> AsyncIterator[bytes]:
@@ -420,10 +469,11 @@ class AClass:
         (an_endpoint, {"key": by_tenant_and_user}, "key takes 'tenant', which is not an argument"),
         (an_endpoint, {"key": 7}, "key must be the name of an argument or a function"),
         (an_endpoint, {"key": ["user_id"]}, "key must be the name of an argument or a function"),
+        (an_endpoint, {"on_missing_key": "ignore"}, "on_missing_key must be 'error' or 'skip'"),
     ],
 )
 def test_what_cannot_hold_a_place_is_refused_when_it_is_decorated(
     endpoint: Callable[..., Awaitable[object]], options: dict[str, object], message: str
 ) -> None:
-    with pytest.raises(TypeError, match=message):
+    with pytest.raises((TypeError, ValueError), match=message):
         ConcurrencyLimit(1).held(**options)(endpoint)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

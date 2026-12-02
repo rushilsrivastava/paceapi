@@ -6,6 +6,7 @@ on every FastAPI this supports: an older one runs a dependency's exit
 before the response is sent, and a newer one after.
 """
 
+import asyncio
 import functools
 import inspect
 from collections.abc import Awaitable, Callable, Mapping
@@ -19,8 +20,9 @@ from starlette.websockets import WebSocket
 from paceapi._signatures import evaluated
 from paceapi.cache._declared import chosen
 from paceapi.cache._keys import arguments
+from paceapi.errors import MissingKeyError
 from paceapi.integrations._endpoints import is_async_endpoint
-from paceapi.traffic.concurrency import ConcurrencyLimit, HeldEndpoint, Key
+from paceapi.traffic.concurrency import ConcurrencyLimit, HeldEndpoint, Key, MissingKeyPolicy
 from paceapi.traffic.exceeded import ConcurrencyLimitExceeded
 
 
@@ -33,17 +35,34 @@ class Sent(Response):
     that ends, `done` is called. Whatever is read from it or set on it,
     a background task for one, is read from or set on the response
     itself.
+
+    A response an endpoint returned is not always sent. A decorator above
+    may answer with one of its own, and whatever runs between the endpoint
+    and the sending may fail. So `done` is also called when nobody has
+    this any more.
     """
 
     def __init__(self, inner: Response, done: Callable[[], None]) -> None:
-        # Nothing of its own but these two: the rest is the response's.
-        vars(self).update(_inner=inner, _done=done)
+        # Nothing of its own but these: the rest is the response's. What kind it is
+        # has to be put here, since `Response` has a kind of its own that would hide it.
+        vars(self).update(
+            _inner=inner, _done=done, media_type=inner.media_type, charset=inner.charset
+        )
 
     def __getattr__(self, name: str) -> object:
-        return cast("object", getattr(vars(self)["_inner"], name))
+        try:
+            inner = vars(self)["_inner"]
+        except KeyError:  # asked before it has a response, as a copy of it is
+            raise AttributeError(name) from None
+        return cast("object", getattr(inner, name))
 
     def __setattr__(self, name: str, value: object) -> None:
         setattr(vars(self)["_inner"], name, value)
+
+    def __del__(self) -> None:
+        done = cast("Callable[[], None] | None", vars(self).get("_done"))
+        if done is not None:
+            done()  # dropped unsent: letting go a second time does nothing
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Send the response, and say so when it is over."""
@@ -55,13 +74,17 @@ class Sent(Response):
             done()
 
 
-def held(limit: ConcurrencyLimit, *, key: Key | None) -> HeldEndpoint:
+def held(
+    limit: ConcurrencyLimit, *, key: Key | None, on_missing_key: MissingKeyPolicy
+) -> HeldEndpoint:
     """Make the decorator that `ConcurrencyLimit.held` returns.
 
     Raises:
         TypeError: If `key` is neither the name of an argument nor a function.
+        ValueError: If `on_missing_key` is not a known choice.
     """
     _a_key(key)
+    skip = skips(on_missing_key)
 
     def decorate(given: object) -> Callable[..., object]:
         endpoint = _a_function(given)
@@ -73,11 +96,15 @@ def held(limit: ConcurrencyLimit, *, key: Key | None) -> HeldEndpoint:
 
         @functools.wraps(endpoint)
         async def wrapper(*args: object, **kwargs: object) -> object:
+            if not limit.enabled:
+                return await _call(endpoint, args, kwargs, is_async=is_async)
             name: str | None = None
             if whose is not None:
-                name = _named(whose(arguments(own, args, kwargs)), owner)
+                name = named(whose(arguments(own, args, kwargs)), f"{owner}()")
                 if name is None:
                     # About nobody: a place of nobody's would be shared by all of them.
+                    if not skip:
+                        raise MissingKeyError(nobody(f"the concurrency limit on {owner}()"))
                     return await _call(endpoint, args, kwargs, is_async=is_async)
             place = await limit.take(name)
             if place is None:
@@ -88,7 +115,8 @@ def held(limit: ConcurrencyLimit, *, key: Key | None) -> HeldEndpoint:
                 place.release()
                 raise
             if isinstance(made, Response):
-                return Sent(made, place.release)  # held until it has been sent
+                # Held until it has been sent, or until the request is over without it.
+                return Sent(made, _at_the_latest(place.release))
             # A value: FastAPI makes the response of it, after this has returned.
             place.release()
             return made
@@ -97,6 +125,23 @@ def held(limit: ConcurrencyLimit, *, key: Key | None) -> HeldEndpoint:
         return wrapper
 
     return cast("HeldEndpoint", decorate)
+
+
+def _at_the_latest(let_go: Callable[[], None]) -> Callable[[], None]:
+    """Let a place go when asked, or at the latest when the task the request runs in is over.
+
+    A response an endpoint returned is not always sent: a dependency fails as it
+    closes, or the request is cancelled just then, and nothing ever calls it.
+    """
+    # Inside a coroutine there is always a task: the one the request runs in.
+    task = cast("asyncio.Task[object]", asyncio.current_task())
+
+    def over(_: object = None) -> None:
+        let_go()
+        task.remove_done_callback(over)
+
+    task.add_done_callback(over)
+    return over
 
 
 async def _call(
@@ -120,17 +165,42 @@ def _a_key(key: object) -> None:
         raise TypeError(msg)
 
 
-def _named(found: object, owner: str) -> str | None:
-    """What a key gave, as the text a place is taken under, or `None` for nobody."""
+def named(found: object, where: str) -> str | None:
+    """What a key gave, as the text a place is taken under, or `None` for nobody.
+
+    Blank text names nobody, as `None` does.
+    """
     if found is None:
         return None
     if isinstance(found, bool) or not isinstance(found, (str, int)):
         msg = (
-            f"key gave a {type(found).__name__} for {owner}(), and a caller is named by text "
+            f"key gave a {type(found).__name__} for {where}, and a caller is named by text "
             "or a whole number."
         )
         raise TypeError(msg)
-    return str(found)
+    name = str(found)
+    return name if name.strip() else None
+
+
+def nobody(of: str) -> str:
+    """What to say of a request whose key named nobody."""
+    return (
+        f"The key of {of} named nobody for this request, so there was no one to hold a "
+        'place for. Give it a key that names every caller, or pass on_missing_key="skip" '
+        "if such requests are not to be limited."
+    )
+
+
+def skips(on_missing_key: object) -> bool:
+    """Whether a request that names nobody is let by.
+
+    Raises:
+        ValueError: If it is neither choice.
+    """
+    if on_missing_key not in ("error", "skip"):
+        msg = f"on_missing_key must be 'error' or 'skip', not {on_missing_key!r}."
+        raise ValueError(msg)
+    return on_missing_key == "skip"
 
 
 def _a_function(endpoint: object) -> Callable[..., object]:

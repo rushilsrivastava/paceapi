@@ -7,10 +7,13 @@ import math
 from collections import deque
 from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
-from typing import Final, Protocol, final, overload
+from typing import Final, Literal, Protocol, final, overload
 
 type Key = str | Callable[..., str | int | None]
 """Whose place a request takes: the name of an argument of its endpoint, or a function of some."""
+
+type MissingKeyPolicy = Literal["error", "skip"]
+"""What to do with a request whose key names nobody: fail it, or let it by with no place."""
 
 
 class HeldEndpoint(Protocol):
@@ -97,7 +100,8 @@ class ConcurrencyLimit:
         retry_after: How many seconds a request that got no place is told
             to wait before it tries again.
         enabled: Whether to limit at all. When false everyone is given a
-            place, and nothing is counted.
+            place, and nothing is counted. It can be changed at any time,
+            as `limit.enabled = False`.
 
     Raises:
         TypeError: If an option is of the wrong kind.
@@ -109,7 +113,6 @@ class ConcurrencyLimit:
         wait: How many seconds a request waits for a place.
         retry_after: How many seconds a request that got no place is told
             to wait.
-        enabled: Whether the limit is limiting. It can be changed at any time.
     """
 
     def __init__(
@@ -118,7 +121,8 @@ class ConcurrencyLimit:
         self.limit: Final = _at_least_one(limit)
         self.wait: Final = _seconds("wait", wait, least="zero or more")
         self.retry_after: Final = _seconds("retry_after", retry_after, least="more than zero")
-        self.enabled: bool = _yes_or_no(enabled)
+        self._on = _yes_or_no(enabled)
+        self._blocks = 0
         self._pools: dict[str | None, _Pool] = {}
         self._in_flight = 0
 
@@ -131,21 +135,39 @@ class ConcurrencyLimit:
         """How many places are held at this moment, by everyone together."""
         return self._in_flight
 
+    @property
+    def enabled(self) -> bool:
+        """Whether the limit is limiting at this moment.
+
+        False while it is switched off, and inside a
+        [`disabled`][paceapi.traffic.concurrency.ConcurrencyLimit.disabled]
+        block. Setting it inside such a block takes effect when the block
+        is over.
+        """
+        return self._on and not self._blocks
+
+    @enabled.setter
+    def enabled(self, enabled: bool) -> None:
+        self._on = _yes_or_no(enabled)
+
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
         """Switch the limit off for the length of a `with` block.
 
-        Meant for tests that are not about it. The earlier setting is
-        restored afterwards, even if the block raises.
+        Meant for tests that are not about it. The limit is off for the
+        whole process, and not only for the task that opened the block.
+        Blocks can be nested and can overlap, and the limit is on again
+        when the last of them is over, if it was on before.
         """
-        before = self.enabled
-        self.enabled = False
+        self._blocks += 1
         try:
             yield
         finally:
-            self.enabled = before
+            self._blocks -= 1
 
-    def held(self, *, key: Key | None = None) -> HeldEndpoint:
+    def held(
+        self, *, key: Key | None = None, on_missing_key: MissingKeyPolicy = "error"
+    ) -> HeldEndpoint:
         """Hold a place for each request to an endpoint.
 
         ```python
@@ -164,7 +186,14 @@ class ConcurrencyLimit:
         last piece of a streamed one, a background task that goes with it,
         or the client going away. For one that returns a value, which
         FastAPI makes a response of afterwards, it is when the endpoint
-        returns.
+        returns. A response that is never sent, because something after
+        the endpoint failed or answered in its place, lets its place go no
+        later than the end of the request.
+
+        An endpoint that is not `async` is run in a thread, as FastAPI
+        runs it. What FastAPI does with its result afterwards, checking it
+        against a response model for one, then happens on the event loop
+        and not in that thread.
 
         Under a decorator that answers without calling the endpoint, as
         [`Namespace.response`][paceapi.cache.namespace.Namespace.response]
@@ -173,8 +202,12 @@ class ConcurrencyLimit:
         Args:
             key: Whose place a request takes, where each caller has places
                 of their own: the name of an argument of the endpoint, or
-                a function of some. A request it gives `None` for is about
-                nobody, and takes no place.
+                a function of some, giving text or a whole number.
+            on_missing_key: What to do with a request the key gives `None`
+                or blank text for, which is about nobody. `"error"` fails
+                it with [`MissingKeyError`][paceapi.errors.MissingKeyError],
+                so that a key which names nobody cannot switch the limit
+                off unnoticed. `"skip"` lets it by, with no place taken.
 
         Returns:
             A decorator for an endpoint, async or not. What it gives back
@@ -185,10 +218,11 @@ class ConcurrencyLimit:
                 the endpoint is decorated, if `key` names something that is
                 not one of its arguments, or the endpoint yields its
                 response or is a WebSocket endpoint.
+            ValueError: If `on_missing_key` is not a known choice.
         """
         from paceapi.integrations import _places  # noqa: PLC0415 - only this needs a response
 
-        return _places.held(self, key=key)
+        return _places.held(self, key=key, on_missing_key=on_missing_key)
 
     async def take(self, key: str | None = None) -> Place | None:
         """Take a place, waiting for one if the limit says to.

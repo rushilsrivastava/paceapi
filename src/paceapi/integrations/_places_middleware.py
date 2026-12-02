@@ -6,8 +6,10 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from paceapi.errors import MissingKeyError
+from paceapi.integrations._places import named, nobody, skips
 from paceapi.keys import Key, resolve, takes_connection
-from paceapi.traffic.concurrency import ConcurrencyLimit
+from paceapi.traffic.concurrency import ConcurrencyLimit, MissingKeyPolicy
 from paceapi.traffic.exceeded import ConcurrencyLimitExceeded
 
 
@@ -35,33 +37,49 @@ class ConcurrencyMiddleware:
         limit: The limit that hands out the places.
         key: Whose place a request takes, where each caller has places of
             their own. It is called with the connection and nothing else,
-            so it cannot be a key that depends on FastAPI's injection. A
-            request it names nobody for takes no place. `None` means one
-            lot of places for everyone.
+            so it cannot be a key that depends on FastAPI's injection.
+            `None` means one lot of places for everyone.
+        on_missing_key: What to do with a request the key names nobody
+            for, as [`client_ip`][paceapi.keys.client_ip] does behind a
+            Unix socket. `"error"` fails it with
+            [`MissingKeyError`][paceapi.errors.MissingKeyError], so that
+            the limit is never switched off unnoticed. `"skip"` lets it
+            by, with no place taken.
 
     Raises:
         TypeError: If `limit` is not a `ConcurrencyLimit`, or the key is
             not one that can be called with the connection alone.
+        ValueError: If `on_missing_key` is not a known choice.
     """
 
-    def __init__(self, app: ASGIApp, *, limit: ConcurrencyLimit, key: Key | None = None) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        limit: ConcurrencyLimit,
+        key: Key | None = None,
+        on_missing_key: MissingKeyPolicy = "error",
+    ) -> None:
         self._app = app
         self._limit = _a_limit(limit)
         self._key = _a_key(key)
+        self._skip = skips(on_missing_key)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Handle one ASGI connection."""
-        if scope["type"] != "http":
+        if scope["type"] != "http" or not self._limit.enabled:
             await self._app(scope, receive, send)
             return
         whose: str | None = None
         if self._key is not None:
-            named = await resolve(self._key, HTTPConnection(scope))
-            if not named or not named.strip():
+            found = cast("object", await resolve(self._key, HTTPConnection(scope)))
+            whose = named(found, "ConcurrencyMiddleware")
+            if whose is None:
                 # About nobody: a place of nobody's would be shared by all of them.
+                if not self._skip:
+                    raise MissingKeyError(nobody("ConcurrencyMiddleware"))
                 await self._app(scope, receive, send)
                 return
-            whose = named
         place = await self._limit.take(whose)
         if place is None:
             # The app's own error handlers sit inside this middleware and never see
