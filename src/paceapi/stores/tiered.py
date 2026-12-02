@@ -135,6 +135,11 @@ class TieredStore:
     ) -> bool:
         """Write to the store behind, and remember a value it kept under tokens that were seen."""
         at = time.monotonic() if now is None else now
+        # A change is counted twice. When it is asked for, so that from then on nobody
+        # here is answered from a copy it may have overtaken. And when it is answered,
+        # so that a read that was on its way meanwhile, and may have fetched what was
+        # there before the change landed, is not believed.
+        self._change(key, renew)
         born = self._changes
         try:
             kept = await self._store.write(
@@ -153,6 +158,7 @@ class TieredStore:
 
     async def remove(self, key: str, *, renew: str | None = None) -> None:
         """Remove a value from the store behind, and its copy from memory."""
+        self._change(key, renew)
         try:
             await self._store.remove(key, renew=renew)
         finally:
@@ -160,6 +166,7 @@ class TieredStore:
 
     async def replace(self, token: str) -> None:
         """Give a token a new value in the store behind. Every copy under it is gone by no more."""
+        self._change(token)
         try:
             await self._store.replace(token)
         finally:
@@ -167,12 +174,17 @@ class TieredStore:
 
     async def sweep(self, prefix: str) -> int:
         """Remove every value under a prefix from the store behind, and every copy from memory."""
+        self._swept()
         try:
             return await self._store.sweep(prefix)
         finally:
-            self._copies.clear()
-            self._changes += 1
-            self._forgotten = self._changes
+            self._swept()
+
+    def _swept(self) -> None:
+        """Count a change to everything: no copy is gone by, and no read on its way believed."""
+        self._copies.clear()
+        self._changes += 1
+        self._forgotten = self._changes
 
     def _stands(self, key: str) -> bool:
         """Whether nothing a copy is filed under has been changed here since it was read."""
@@ -203,6 +215,13 @@ class TieredStore:
 def _a_store(store: object) -> CacheStore:
     if isinstance(store, type):
         msg = f"store must be an instance, not a class; write {store.__name__}()."
+        raise TypeError(msg)
+    if isinstance(store, TieredStore):
+        msg = (
+            "store is a TieredStore already. Each of the two would go by its copies for its "
+            "own time, and another process's change could go unseen for both: give this "
+            "one the store behind that one."
+        )
         raise TypeError(msg)
     missing = [name for name in _METHODS if not callable(getattr(store, name, None))]
     if missing:

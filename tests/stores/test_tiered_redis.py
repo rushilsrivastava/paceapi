@@ -93,11 +93,16 @@ async def test_a_change_by_another_process_is_unseen_for_no_longer_than_the_stor
     )
     with elsewhere:
         assert elsewhere.stdout is not None
-        ready = await asyncio.to_thread(elsewhere.stdout.readline)
-        assert await slow.get_or_set("home", make) == 1
-        assert await quick.get_or_set("home", make) == 1
-        read_at = time.monotonic()
-        _, errors = await asyncio.to_thread(elsewhere.communicate, "now\n", 60)
+        try:
+            # Neither wait is without end: a child that has stalled is a failure, not a hang.
+            ready = await asyncio.wait_for(asyncio.to_thread(elsewhere.stdout.readline), 60)
+            assert await slow.get_or_set("home", make) == 1
+            assert await quick.get_or_set("home", make) == 1
+            read_at = time.monotonic()
+            _, errors = await asyncio.to_thread(elsewhere.communicate, "now\n", 60)
+        finally:
+            if elsewhere.poll() is None:
+                elsewhere.kill()  # or leaving this block would wait for it for ever
         assert (ready, elsewhere.returncode) == ("ready\n", 0), errors
     # Invalidated by another process, and this one still goes by its copy.
     assert await slow.get_or_set("home", make) == 1

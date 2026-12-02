@@ -1,7 +1,7 @@
 """A tiered store while the store behind is slow, fails, or is changed by this process."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 
 import pytest
 
@@ -260,3 +260,51 @@ async def test_a_copy_remembered_again_is_the_last_to_make_room() -> None:
     entry, current = await store.read("c:a", T, now=1000.0)
     assert entry is not None
     assert entry.tokens == current  # from memory still
+
+
+@pytest.mark.parametrize("change", ["write", "remove", "replace", "sweep"])
+async def test_a_copy_is_gone_by_no_more_from_the_moment_a_change_is_asked_for(change: str) -> None:
+    # The store behind has made the change and has not yet answered. Whoever reads in
+    # that moment, in this same process, must not be given the copy from before it.
+    behind = Slow()
+    store = TieredStore(behind, local_ttl=30.0)
+    await kept(store)  # remembered
+    held = behind.hold[change] = asyncio.Event()
+    asked: Coroutine[object, object, object]
+    if change == "write":
+        asked = store.write(
+            "c:a", b"two", tokens=T, seen=None, ttl=60.0, now=1000.0, renew="t:user"
+        )
+    elif change == "remove":
+        asked = store.remove("c:a", renew="t:user")
+    elif change == "replace":
+        asked = store.replace("t:user")
+    else:
+        asked = store.sweep("c:")
+    changing = asyncio.ensure_future(asked)
+    await asyncio.sleep(0)  # made by the store behind, and its answer on the way
+    del behind.hold[change]
+    await same_as_behind(store, behind)
+    held.set()
+    await changing
+    await same_as_behind(store, behind)
+
+
+async def test_a_value_written_under_seen_tokens_is_still_remembered_at_once() -> None:
+    # A change is counted when it is asked for and again when it is answered. The copy a
+    # write leaves is as new as the second, or it would never be gone by.
+    behind = Behind()
+    store = TieredStore(behind, local_ttl=30.0)
+    await kept(store)
+    before = behind.reads
+    entry, current = await store.read("c:a", T, now=1000.0)
+    assert entry is not None
+    assert entry.tokens == current
+    assert behind.reads == before  # from memory
+
+
+def test_a_tiered_store_is_not_put_over_another() -> None:
+    # Each would go by its copy for its own time: a change could go unseen for both.
+    inner = TieredStore(Behind(), local_ttl=2.0)
+    with pytest.raises(TypeError, match="store is a TieredStore already"):
+        TieredStore(inner, local_ttl=2.0)
