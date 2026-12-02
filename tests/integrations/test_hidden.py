@@ -89,3 +89,14 @@ def test_a_plain_starlette_endpoint_is_handed_the_request_and_nothing_else() -> 
 def test_a_call_with_no_request_says_what_is_wrong() -> None:
     with pytest.raises(TypeError, match="plain was called without a request"):
         Hidden(endpoints.plain).taken((), {"item_id": 1})
+
+
+def test_an_annotation_that_fails_in_any_way_at_all_is_left_as_it_is() -> None:
+    # An annotation is code. One that names nothing is the usual failure, and not the only one.
+    def endpoint(item_id: object, odd: object) -> object: ...
+
+    endpoint.__annotations__ = {"item_id": "int", "odd": "int.nothing", "return": "str"}
+    signature = Hidden(endpoint).signature
+    assert signature.parameters["item_id"].annotation is int
+    assert signature.parameters["odd"].annotation == "int.nothing"
+    assert signature.return_annotation is str

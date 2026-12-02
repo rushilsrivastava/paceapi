@@ -125,11 +125,14 @@ def test_private_needs_something_to_tell_one_users_response_from_the_next() -> N
     kept = Kept()
     with pytest.raises(TypeError, match="private=True says a response is for one user"):
         kept.pages.response("me", private=True)
+    with pytest.raises(TypeError, match="private=True says a response is for one user"):
+        kept.pages.response("me", private=True, vary=["Accept-Language"])  # not who it is from
     # Any of these says whose it is.
     kept.users.response("me", private=True, scope=user_id)
     kept.users.scope(1).response("me", private=True)
     kept.pages.response("me", private=True, key=user_name)
     kept.pages.response("me", private=True, vary=["Authorization"])
+    kept.pages.response("me", private=True, vary=["Accept-Language", "cookie"])
     with pytest.raises(TypeError, match="shared must be True or False"):
         kept.pages.response("me", shared="yes")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
