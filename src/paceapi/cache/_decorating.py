@@ -87,8 +87,10 @@ class Decorating:
         Raises:
             TypeError: If no time to live was given anywhere; and, when the
                 function is decorated, if it is not async, `scope` or `key`
-                names something that is not one of its arguments, or what
-                it returns cannot be worked out or kept.
+                names something that is not one of its arguments or is a
+                function that could not be called with them by name (an
+                async one, or one that takes an argument by position
+                only), or what it returns cannot be worked out or kept.
             ValueError: If the resource is empty, a time is not more than
                 zero and finite, or `refresh_after` is not less than the
                 time to live.

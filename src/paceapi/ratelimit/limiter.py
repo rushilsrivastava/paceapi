@@ -10,7 +10,7 @@ from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
 from paceapi.ratelimit._behind import Behind
 from paceapi.ratelimit._buckets import combine, part
 from paceapi.ratelimit._guard import Guard, open_decision
-from paceapi.ratelimit._options import check_options, check_text, whole_cost
+from paceapi.ratelimit._options import check_options, check_text, whole_cost, yes_or_no
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit._timing import can_time
 from paceapi.ratelimit.algorithms import SlidingWindow
@@ -95,8 +95,8 @@ class Limiter:
 
     Raises:
         TypeError: If `store`, `fallback` or `algorithm` is a class instead
-            of an instance, an observer's methods are async, or a timeout
-            is not a number.
+            of an instance, an observer's methods are async, a timeout is
+            not a number, or `enabled` is not `True` or `False`.
         ValueError: If `on_store_error` is not one of the three policies,
             or a timeout is not more than zero.
 
@@ -120,7 +120,7 @@ class Limiter:
         fallback: LimiterStore | None = None,
     ) -> None:
         check_options(store, fallback, algorithm, on_store_error, observers)
-        self._on = enabled
+        self._on = yes_or_no(enabled)
         self._blocks = 0
         self.headers: Final[HeaderStyle | None] = headers
         self._report = Reporter()
@@ -330,13 +330,18 @@ class Limiter:
         False while it is switched off, and inside a
         [`disabled`][paceapi.ratelimit.limiter.Limiter.disabled] block.
         It can be set at any time. Setting it inside such a block takes
-        effect when the block is over.
+        effect when the block is over: it does not end the block. Inside
+        one it reads False whatever it was set to, so what is read there
+        is not what to set it back to afterwards.
+
+        Raises:
+            TypeError: If it is set to anything but `True` or `False`.
         """
         return self._on and not self._blocks
 
     @enabled.setter
     def enabled(self, enabled: bool) -> None:
-        self._on = enabled
+        self._on = yes_or_no(enabled)
 
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
@@ -345,7 +350,9 @@ class Limiter:
         Meant for tests that are not about rate limits. It is off for the
         whole process, and not only for the task that opened the block.
         Blocks can be nested and can overlap, and the limiter limits
-        again when the last of them is over, if it did before.
+        again when the last of them is over, if it did before. To limit
+        in one test among others that do not, leave that test out of the
+        block: setting `enabled` inside one does not end it.
         """
         self._blocks += 1
         try:

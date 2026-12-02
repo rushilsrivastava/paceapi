@@ -31,10 +31,13 @@ class Namespace(Decorating):
         """Narrow the handle to one entity, such as one user.
 
         Args:
-            entity: Which one, as text or a whole number: a user's id, say.
+            entity: Which one, as text, a whole number or a UUID: a
+                user's id, say. A UUID is kept as its text, so it and
+                that text are one entity.
 
         Raises:
-            TypeError: If the entity is neither, or this handle already has a scope.
+            TypeError: If the entity is none of these, or this handle
+                already has a scope.
             ValueError: If the entity is empty.
         """
         if self._handle.entity is not None:

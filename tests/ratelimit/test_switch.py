@@ -1,8 +1,13 @@
 """Switching a limiter off and on again, in blocks that may overlap."""
 
+from typing import TYPE_CHECKING, cast
+
 import pytest
 
 from paceapi import Limiter
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.anyio
 
@@ -54,4 +59,17 @@ def test_a_block_that_fails_switches_the_limiter_back_on() -> None:
     limiter = Limiter()
     with pytest.raises(RuntimeError), limiter.disabled():
         raise RuntimeError
+    assert limiting(limiter)
+
+
+@pytest.mark.parametrize("given", ["no", 0, None])
+def test_a_switch_is_true_or_false_and_nothing_else(given: object) -> None:
+    # Out of a setting, "no" is text that counts as true, and a setting that is missing
+    # is a None that counts as false: limits left on, or off, with nobody having said so.
+    make = cast("Callable[..., Limiter]", Limiter)
+    with pytest.raises(TypeError, match="enabled must be True or False"):
+        make(enabled=given)
+    limiter = Limiter()
+    with pytest.raises(TypeError, match="enabled must be True or False"):
+        setattr(limiter, "enabled", given)  # noqa: B010 - a value no type checker would pass
     assert limiting(limiter)

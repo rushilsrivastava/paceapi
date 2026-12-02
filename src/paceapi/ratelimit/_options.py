@@ -86,6 +86,18 @@ def whole_cost(cost: object) -> int:
     return min(cost, _LARGEST_COST)
 
 
+def yes_or_no(value: object) -> bool:
+    """Check a switch: `True` or `False`, and nothing that only counts as one.
+
+    Read out of a setting, `"no"` is text and counts as true, and a setting
+    that is missing is a `None` that counts as false.
+    """
+    if not isinstance(value, bool):
+        msg = f"enabled must be True or False; got {value!r}."
+        raise TypeError(msg)
+    return value
+
+
 def check_text(**parts: object) -> None:
     """Make sure the key and scope are strings, and say so plainly if not."""
     for name, value in parts.items():

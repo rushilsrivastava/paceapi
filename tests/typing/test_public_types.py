@@ -396,6 +396,7 @@ def test_limits_have_the_documented_types() -> None:
     assert_type(limiter.headers, HeaderStyle | None)
     assert_type(Limiter(headers=None).headers, HeaderStyle | None)
     assert_type(limiter.enabled, bool)
+    limiter.enabled = False  # set as an attribute is, though it is a property
     with limiter.disabled() as nothing:
         assert_type(nothing, None)
 
@@ -649,6 +650,20 @@ async def test_typed_cache_values_have_the_documented_types() -> None:
 
     # With no type declared, what comes back is whatever the serializer read.
     assert_type(await users.get_or_set("name", make_text, ttl=10), object)
+
+
+@pytest.mark.anyio
+async def test_a_scope_can_be_worked_out_as_a_uuid() -> None:
+    accounts = Cache(ttl=60).namespace("account")
+
+    def of_account(account: uuid.UUID) -> uuid.UUID:
+        return account
+
+    @accounts.cached("plan", scope=of_account, type=object)
+    async def plan(account: uuid.UUID) -> str:
+        return "free"
+
+    assert_type(await plan(uuid.UUID(int=7)), str)
 
 
 @pytest.mark.anyio
