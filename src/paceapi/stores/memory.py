@@ -7,7 +7,7 @@ from collections import OrderedDict
 from collections.abc import Sequence
 from typing import final
 
-from paceapi.stores._memory_cache import CacheTable
+from paceapi.stores._memory_cache import CacheTable, LockTable
 from paceapi.stores.caching import Entry
 from paceapi.stores.limiting import Bucket, Decision, State, evaluate
 
@@ -54,6 +54,7 @@ class MemoryStore:
                 raise ValueError(msg)
         self._max_entries = max_entries
         self._cached = CacheTable(max_cached)
+        self._locks = LockTable(max_cached + _SLACK)
         # Ordered by when each key was last written, oldest first.
         self._entries: OrderedDict[str, tuple[State, float]] = OrderedDict()
         # A heap of (expires_at, key), soonest first. An item can be out of
@@ -118,6 +119,17 @@ class MemoryStore:
     async def replace(self, token: str) -> None:
         """Give a token a new value, which makes everything written under it stale."""
         self._cached.replace(token)
+
+    async def acquire(self, name: str, *, ttl: float) -> str | None:
+        """Take a lock for a cache, if nobody in this process holds it.
+
+        The rules are set out on [`LockingStore`][paceapi.stores.caching.LockingStore].
+        """
+        return self._locks.acquire(name, ttl, time.monotonic())
+
+    async def release(self, name: str, held: str) -> None:
+        """Let go of a lock, if it is still the holding that `held` proves."""
+        self._locks.release(name, held)
 
     async def sweep(self, prefix: str) -> int:
         """Remove every cached value whose key starts with `prefix`.

@@ -3,7 +3,7 @@
 from hypothesis import given
 from hypothesis import strategies as st
 
-from paceapi.cache._names import keys_under, place
+from paceapi.cache._names import keys_under, lock_name, place
 from paceapi.stores._names import part
 
 
@@ -85,3 +85,24 @@ def test_what_a_sweep_looks_for_ends_where_a_name_ends() -> None:
     assert place("pace", "user", "42", "x").key.startswith(keys_under("pace", "user", "42"))
     assert place("pace", "user", "42", "x").key.startswith(keys_under("pace", "user"))
     assert place("pace", "user", None, "x").key.startswith(keys_under("pace", "user"))
+
+
+def test_a_lock_is_named_after_its_value_and_the_tokens_it_was_looked_for_under() -> None:
+    where = place("pace", "user", "1", "profile", ("app.load", "i1-7"), release="v2")
+    assert where.key == "pace:c:{user:e=1}:r=v2:profile:app.load:i1-7"
+    before, after = lock_name(where, ("a", "b", "c", "d")), lock_name(where, ("a", "b", "c", "e"))
+    assert before.startswith("pace:l:{user:e=1}:r=v2:profile:app.load:i1-7:")
+    assert tag(before) == tag(where.key)
+    assert len(before.rsplit(":", 1)[1]) == 16
+    assert before == lock_name(where, ["a", "b", "c", "d"])  # the same for whoever saw the same
+    # Whoever asks after an invalidation takes another lock than whoever asked before it.
+    assert before != after
+    assert lock_name(where, ("ab", "c")) != lock_name(where, ("a", "bc"))
+
+
+def test_a_lock_is_not_among_the_values_a_purge_removes() -> None:
+    where = place("pace", "user", "1", "profile")
+    lock = lock_name(where, ("a",))
+    for under in (keys_under("pace"), keys_under("pace", "user"), keys_under("pace", "user", "1")):
+        assert where.key.startswith(under)
+        assert not lock.startswith(under)

@@ -83,6 +83,14 @@ class Cache:
             takes longer raises `TimeoutError`, though the store may have
             made it all the same. `None` waits for as long as the store
             takes. A purge is not timed.
+        lock_ttl: For values made with `lock=True`: how many seconds the
+            store's lock is held before it lets go of itself, in case the
+            process that took it is gone. Longer than such a value takes
+            to make.
+        lock_wait: For values made with `lock=True`: how many seconds a
+            caller waits for a value another process is making before it
+            makes it as well. Shorter than your callers are themselves
+            willing to wait: one that gives up first gets nothing.
         observers: Told about everything the cache does, and every failure
             of its store. Their methods are called synchronously. One that
             raises is logged, and the call carries on.
@@ -109,6 +117,8 @@ class Cache:
         jitter: float = 0.0,
         release: str | None = None,
         store_timeout: float | None = 1.0,
+        lock_ttl: float = 30.0,
+        lock_wait: float = 5.0,
         observers: Sequence[CacheObserver] = (),
     ) -> None:
         an_instance("store", store)
@@ -121,7 +131,15 @@ class Cache:
         chosen = MemoryStore() if store is None else store
         a_cache_store(chosen)
         watching = plain_observers(observers)
-        self._backend = Backend(chosen, clock, part(named("prefix", prefix)), watching, timeout)
+        self._backend = Backend(
+            chosen,
+            clock,
+            part(named("prefix", prefix)),
+            watching,
+            timeout,
+            lock_ttl=seconds("lock_ttl", lock_ttl),
+            lock_wait=seconds("lock_wait", lock_wait),
+        )
 
     def namespace(  # noqa: PLR0913 - each option is independent and keyword-only
         self,

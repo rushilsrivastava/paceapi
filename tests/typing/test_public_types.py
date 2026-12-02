@@ -62,7 +62,7 @@ from paceapi.ratelimit.headers import (
 )
 from paceapi.ratelimit.limiter import MeterDependency, RateLimitDependency
 from paceapi.rates import as_rate
-from paceapi.stores.caching import CacheStore, Entry
+from paceapi.stores.caching import CacheStore, Entry, LockingStore
 from paceapi.stores.limiting import (
     Algorithm,
     Bucket,
@@ -203,6 +203,11 @@ async def test_the_memory_store_keeps_a_caches_values_as_well() -> None:
     assert_type(entry.tokens, tuple[str, ...])
     assert_type(entry.expires_in, float)
     assert_type(await store.sweep("k"), int)
+    locks: LockingStore = store
+    held = await locks.acquire("lock", ttl=30.0)
+    assert_type(held, str | None)
+    assert held is not None
+    assert_type(await locks.release("lock", held), None)
 
 
 @pytest.mark.anyio
@@ -248,10 +253,13 @@ def test_cache_events_have_the_documented_types() -> None:
     assert_type(happened.resource, str | None)
     assert_type(
         happened.outcome,
-        Literal["hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip"],
+        Literal["hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip", "wait"],
     )
     failed = CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))
-    assert_type(failed.operation, Literal["get", "set", "delete", "invalidate", "purge", "refresh"])
+    assert_type(
+        failed.operation,
+        Literal["get", "set", "delete", "invalidate", "purge", "refresh", "lock"],
+    )
     assert_type(failed.error, Exception)
     watcher = _as_cache_observer(_CacheWatcher())
     assert_type(Cache(observers=[watcher]), Cache)
@@ -665,10 +673,22 @@ async def test_cached_functions_keep_their_signatures() -> None:
     assert_type(await close(), None)
 
     @users.cached("slow", ttl=60, stale=30, refresh_after=45)
-    async def slow(user_id: int) -> str:
+    async def slow_for(user_id: int) -> str:
         return "Ada"
 
-    assert_type(await slow(1), str)
-    cache = Cache(jitter=0.1)
+    assert_type(await slow_for(1), str)
+
+    async def slow() -> str:
+        return "Ada"
+
+    cache = Cache(jitter=0.1, lock_ttl=10, lock_wait=2)
     assert_type(cache.namespace("user", jitter=0.2), Namespace)
     assert_type(await cache.drain(), None)
+
+    @users.cached("report", lock=True)
+    async def report(user_id: int) -> list[str]:
+        return ["Ada"]
+
+    assert_type(await report(1), list[str])
+    assert_type(await users.get_or_set("name", slow, type=str, lock=True), str)
+    assert_type(await users.get_or_set("other", slow, lock=True), object)

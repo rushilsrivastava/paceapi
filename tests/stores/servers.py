@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from redis.asyncio import Redis, RedisCluster
 
 from paceapi.rates import Rate
-from paceapi.stores.caching import CacheStore, Entry
+from paceapi.stores.caching import CacheStore, Entry, LockingStore
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore, State
 
 SERVERS = {
@@ -172,3 +172,17 @@ class PrefixedCache:
 
     async def sweep(self, prefix: str) -> int:
         return await self._inner.sweep(self.key(prefix))
+
+
+class PrefixedLocks:
+    """A store's locks under names no other test uses."""
+
+    def __init__(self, inner: LockingStore, prefix: str) -> None:
+        self._inner = inner
+        self._prefix = prefix
+
+    async def acquire(self, name: str, *, ttl: float) -> str | None:
+        return await self._inner.acquire(f"{{{self._prefix}}}:{name}", ttl=ttl)
+
+    async def release(self, name: str, held: str) -> None:
+        await self._inner.release(f"{{{self._prefix}}}:{name}", held)

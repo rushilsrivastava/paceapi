@@ -1,19 +1,21 @@
 """One namespace, or one entity within it, as the cache's own code works with it."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from typing import NamedTuple, final
 
-from paceapi.cache._backend import About, Backend
+from paceapi.cache._backend import Backend, Flying
 from paceapi.cache._checks import named
 from paceapi.cache._names import (
     Place,
     entity_token,
     keys_under,
+    lock_name,
     namespace_token,
     place,
     resource_token,
 )
+from paceapi.cache._once import made_again, made_once
 from paceapi.cache._values import Codec, Keeping, lifetime
 
 
@@ -44,11 +46,15 @@ class Times:
         stale: How many seconds past that it may be served while another is made.
         refresh_after: The age, in seconds, from which another is made
             behind it although its time is not up, or `None`.
+        lock: Whether the store's lock is taken while it is made, so that
+            one process at a time makes it.
     """
 
     keep: float
     stale: float = 0.0
     refresh_after: float | None = None
+    _: KW_ONLY
+    lock: bool = False
 
     def due(self, fresh_for: float, spread: Callable[[float], float]) -> bool:
         """Whether a value with this long left of its time should be made again behind.
@@ -148,7 +154,23 @@ class Handle:
         self, where: Place, codec: Codec, times: "Times", make: Callable[[], Awaitable[object]]
     ) -> object:
         """Get a value, making and keeping it first if there is none."""
+
+        async def keep(seen: tuple[str, ...] | None) -> bytes:
+            made = codec.pack(await make())
+            if seen is not None:
+                # Written under the tokens seen before the value was made, so that an
+                # invalidation in the meantime leaves it out of date and it is not
+                # kept. If the store could not be read there are none to go by.
+                life = times.kept_for(self.how.spread)
+                await self.backend.write(where, made, seen=seen, ttl=life, must=False)
+            return made
+
         found = await self.look(where, codec, times.stale)
+        if found.seen is None:
+            # The store could not be read. Without the tokens there is no telling this
+            # question from one asked before an invalidation, so nobody else's load
+            # will do: this caller makes the value for itself, as with no cache at all.
+            return codec.unpack(await keep(None))
         seen = found.seen
         # Whoever asks for the same value before a load is over waits for it. The tokens
         # are part of what "the same" means: someone who asks after an invalidation saw
@@ -156,30 +178,23 @@ class Handle:
         flying = (where.key, codec.stamp, seen)
 
         async def load() -> bytes:
-            made = codec.pack(await make())
-            if seen is not None:
-                # Written under the tokens seen before the value was made, so that an
-                # invalidation in the meantime leaves it stale from the start. If the
-                # store could not be read there are none to go by, and it is not kept.
-                keep = times.kept_for(self.how.spread)
-                await self.backend.write(where, made, seen=seen, ttl=keep, must=False)
-            return made
+            if not times.lock:
+                return await keep(seen)
+            return await made_once(self.backend, where, codec, seen, keep)
 
-        async def behind() -> None:
-            # Nobody is waiting for this, so nobody can be handed its error.
-            try:
-                await self.backend.flight.run(flying, load)
-            except Exception as error:  # noqa: BLE001 - told, and the old value goes on
-                self.backend.not_refreshed(where, error)
-            finally:
-                self.backend.refreshing.discard(flying)
+        async def again() -> bytes:
+            if not times.lock:
+                return await keep(seen)
+            return await made_again(
+                self.backend,
+                where,
+                codec,
+                seen,
+                keep,
+                due=lambda left: times.due(left - times.stale, self.how.spread),
+            )
 
         if not found.there:
-            if seen is None:
-                # The store could not be read. Without the tokens there is no telling this
-                # question from one asked before an invalidation, so nobody else's load
-                # will do: this caller makes the value for itself, as with no cache at all.
-                return codec.unpack(await load())
             made, _ = await self.backend.flight.run(flying, load)
             return codec.unpack(made)
         if (
@@ -190,8 +205,35 @@ class Handle:
             # Noted before the task is begun: everyone else served this value in the
             # meantime finds it being seen to, and begins nothing.
             self.backend.refreshing.add(flying)
-            self.backend.spawn(behind())
+            lock = lock_name(where, seen) if times.lock else ""
+            self.backend.spawn(self._behind(where, flying, again, lock))
         return found.value
+
+    async def _behind(
+        self, where: Place, flying: Flying, load: Callable[[], Awaitable[bytes]], lock: str
+    ) -> None:
+        """Make a value again behind the call that was served the one running out.
+
+        Nobody is waiting for this, so nobody can be handed its error: it
+        is told to the observers. `lock` names the store's lock to make it
+        under, and is empty for none. A process that does not get the lock
+        leaves the value to the one that did, and for a while does not ask
+        again.
+        """
+        held: str | None = ""
+        try:
+            if lock:
+                held = await self.backend.locks.acquire(where.about, lock)
+                if held is None:
+                    self.backend.put_off(where.key)
+                    return
+            await self.backend.flight.run(flying, load)
+        except Exception as error:  # noqa: BLE001 - told, and the old value goes on
+            self.backend.not_refreshed(where, error)
+        finally:
+            self.backend.refreshing.discard(flying)
+            if held:
+                await self.backend.finish(self.backend.locks.release(where.about, lock, held))
 
     async def put(self, where: Place, data: bytes, keep: float) -> None:
         """Keep a value that has been written, in place of whatever was there."""
@@ -213,7 +255,7 @@ class Handle:
 
     async def purge(self) -> int:
         """Invalidate everything this handle covers, and remove it from the store."""
-        about: About = (self.name, self.entity, None)
+        about = (self.name, self.entity, None)
         await self.backend.replace(self._token(None), about, "purge")
         under = keys_under(self.backend.prefix, self.name, self.entity)
         removed = await self.backend.sweep(under, about)

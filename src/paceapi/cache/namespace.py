@@ -5,7 +5,7 @@ from typing import final, overload
 
 from paceapi.cache import decorators
 from paceapi.cache._checks import entity_text
-from paceapi.cache._handle import Handle, Times
+from paceapi.cache._handle import Handle
 
 
 @final
@@ -118,7 +118,12 @@ class Namespace:
 
     @overload
     async def get_or_set(
-        self, resource: str, make: Callable[[], Awaitable[object]], *, ttl: float | None = None
+        self,
+        resource: str,
+        make: Callable[[], Awaitable[object]],
+        *,
+        ttl: float | None = None,
+        lock: bool = False,
     ) -> object: ...
     @overload
     async def get_or_set[T](
@@ -128,6 +133,7 @@ class Namespace:
         *,
         ttl: float | None = None,
         type: type[T],
+        lock: bool = False,
     ) -> T: ...
     async def get_or_set(
         self,
@@ -136,6 +142,7 @@ class Namespace:
         *,
         ttl: float | None = None,
         type: type[object] | None = None,
+        lock: bool = False,
     ) -> object:
         """Get a value, making and keeping it first if there is none.
 
@@ -151,6 +158,14 @@ class Namespace:
             ttl: How many seconds to keep a value that had to be made.
             type: The type `make` returns, which the value is kept and
                 comes back as.
+            lock: Whether to make the value once across every process that
+                shares the store, and not once in each: the store's lock
+                is taken before `make` is called, and a process that does
+                not get it waits up to the cache's `lock_wait` seconds for
+                the value to appear before making it as well. For a value
+                that is costly to make: on every miss it costs three more
+                calls to the store, to take the lock, look again for the
+                value, and let go.
 
         Returns:
             The value as the cache keeps it, whether it was found or made:
@@ -165,8 +180,8 @@ class Namespace:
             ValueError: If the time to live is not more than zero and finite.
         """
         here = self._handle
-        where, times = here.place(resource), Times(here.keep("get_or_set", ttl))
-        return await here.get_or_make(where, here.how.codec(type), times, make)
+        times = decorators.times(here, here.keep("get_or_set", ttl), lock=lock)
+        return await here.get_or_make(here.place(resource), here.how.codec(type), times, make)
 
     async def invalidate(self, resource: str | None = None) -> None:
         """Make what is cached here stale, in one step.
@@ -213,6 +228,7 @@ class Namespace:
         type: type[object] | None = None,
         stale: float | None = None,
         refresh_after: float | None = None,
+        lock: bool = False,
     ) -> Callable[[decorators.AsyncFunction[P, T]], decorators.AsyncFunction[P, T]]:
         """Cache what an async function returns, by its arguments.
 
@@ -254,6 +270,11 @@ class Namespace:
                 in its time is returned and replaced the same way, so that
                 one in steady use never runs out. Less than the time to
                 live.
+            lock: Whether the function is called once across every process
+                that shares the store, as for
+                [`get_or_set`][paceapi.cache.namespace.Namespace.get_or_set].
+                With `stale` or `refresh_after`, one process replaces a
+                value that is running out and the others leave it to it.
 
         A call behind is made after the call that set it off has returned,
         with that call's arguments. So with `stale` or `refresh_after` the
@@ -277,7 +298,9 @@ class Namespace:
                 time to live.
         """
         here = self._handle
-        times = decorators.times(here.keep("cached", ttl), stale, refresh_after)
+        times = decorators.times(
+            here, here.keep("cached", ttl), stale=stale, refresh_after=refresh_after, lock=lock
+        )
         return decorators.cached(here, resource, scope=scope, key=key, times=times, kind=type)
 
     def invalidates[**P, T](

@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Coroutine, Sequence
 from typing import Final, final
 
+from paceapi.cache._locks import About, Locks
 from paceapi.cache._names import Place
 from paceapi.clock import Clock
 from paceapi.flight import Flight
@@ -23,7 +24,8 @@ _LOG_EVERY: Final = 60.0
 """A store that keeps failing is logged once in this many seconds, and so is an observer."""
 
 _RETRY_REFRESH: Final = 5.0
-"""How many seconds a value is left alone after loading it again behind has failed."""
+"""How many seconds a value is left alone after loading it again behind has failed,
+or has been left to another process."""
 
 _REMEMBERED_FAILURES: Final = 1024
 """How many values' failed loads are remembered at once."""
@@ -33,9 +35,6 @@ monotonic = time.monotonic
 
 type Flying = tuple[str, bytes, tuple[str, ...] | None]
 """What a load in flight is known by: the value's key, its stamp, and the tokens its caller saw."""
-
-type About = tuple[str | None, str | None, str | None]
-"""A namespace, an entity and a resource, any of which may be left out."""
 
 
 @final
@@ -53,16 +52,20 @@ class Backend:
             already escaped.
         flight: What makes a missing value be loaded once for everyone who
             asks for it at the same moment.
+        locks: The store's locks, for values made once across processes.
         refreshing: The values that are being loaded again behind a call.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - a cache's settings, handed over once
         self,
         store: CacheStore,
         clock: Clock | None,
         prefix: str,
         observers: Sequence[CacheObserver],
         timeout: float | None = None,
+        *,
+        lock_ttl: float = 30.0,
+        lock_wait: float = 5.0,
     ) -> None:
         self._store = store
         self._timeout = timeout
@@ -79,6 +82,14 @@ class Backend:
         self._not_refreshed: dict[str, float] = {}
         # What is running behind the calls that began it, held so that it is not dropped.
         self._behind: set[asyncio.Future[None] | asyncio.Future[Exception | None]] = set()
+        self.locks: Locks = Locks(
+            store,
+            ttl=lock_ttl,
+            longest_wait=lock_wait,
+            timeout=timeout,
+            failed=self.failed,
+            spawn=self.spawn,
+        )
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:
         """Tell the observers what the cache did."""
@@ -219,21 +230,30 @@ class Backend:
             await asyncio.wait(self._behind)
 
     def may_refresh(self, key: str) -> bool:
-        """Whether a value may be loaded again behind: not if that has just failed.
+        """Whether a value may be loaded again behind: not if it has just been put off.
 
         A function that fails keeps failing for a while, and every request
         for a value that is running out would otherwise call it again.
         """
-        failed_at = self._not_refreshed.get(key)
-        return failed_at is None or monotonic() - failed_at >= _RETRY_REFRESH
+        put_off_at = self._not_refreshed.get(key)
+        return put_off_at is None or monotonic() - put_off_at >= _RETRY_REFRESH
+
+    def put_off(self, key: str) -> None:
+        """Leave a value alone for a while: it is not loaded again behind until then.
+
+        For one that another process holds the lock for, as well as one
+        that could not be loaded. Every request for it in the meantime
+        would otherwise ask the store for the lock again.
+        """
+        self._not_refreshed.pop(key, None)
+        self._not_refreshed[key] = monotonic()
+        if len(self._not_refreshed) > _REMEMBERED_FAILURES:
+            del self._not_refreshed[next(iter(self._not_refreshed))]
 
     def not_refreshed(self, where: Place, error: Exception) -> None:
         """Note that a value could not be loaded again, tell observers, and log it now and then."""
+        self.put_off(where.key)
         now = monotonic()
-        self._not_refreshed.pop(where.key, None)
-        self._not_refreshed[where.key] = now
-        if len(self._not_refreshed) > _REMEMBERED_FAILURES:
-            del self._not_refreshed[next(iter(self._not_refreshed))]
         event = CacheErrorEvent(*where.about, "refresh", error)
         self._each(lambda observer: observer.on_cache_error(event))
         if now - self._refresh_logged >= _LOG_EVERY:

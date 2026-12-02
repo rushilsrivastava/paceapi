@@ -9,10 +9,11 @@ import pytest
 from redis.asyncio import Redis, RedisCluster
 
 from paceapi.stores._redis_cache import RedisCache
-from paceapi.stores.caching import CacheStore
+from paceapi.stores.caching import CacheStore, LockingStore
 from paceapi.stores.redis import RedisStore
 from tests.stores.cache_conformance import CacheStoreContract
-from tests.stores.servers import SERVERS, Counting, PrefixedCache, address
+from tests.stores.lock_conformance import LockingStoreContract
+from tests.stores.servers import SERVERS, Counting, PrefixedCache, PrefixedLocks, address
 
 pytestmark = pytest.mark.anyio
 
@@ -306,3 +307,27 @@ async def test_something_else_at_a_values_key_is_nothing_and_is_replaced(
     entry, _ = await store.read(key, [token], now=None)
     assert entry is not None
     assert entry.value == b"value"
+
+
+class TestRedisStoreLocks(LockingStoreContract):
+    @pytest.fixture
+    def locks(self, redis_client: Redis, prefix: str) -> LockingStore:
+        return PrefixedLocks(RedisStore(redis_client), prefix)
+
+
+class TestRedisStoreLocksOnACluster(LockingStoreContract):
+    @pytest.fixture
+    def locks(self, cluster_client: RedisCluster, prefix: str) -> LockingStore:
+        return PrefixedLocks(RedisStore(cluster_client), prefix)
+
+
+async def test_a_lock_runs_out_on_the_server_and_is_gone_when_it_is_let_go(
+    redis_client: Redis, prefix: str
+) -> None:
+    store = RedisStore(redis_client)
+    name = f"{{{prefix}}}:c:a:lock"
+    held = await store.acquire(name, ttl=30.0)
+    assert held is not None
+    assert 29_000 < await redis_client.pttl(name) <= 30_000
+    await store.release(name, held)
+    assert await redis_client.exists(name) == 0

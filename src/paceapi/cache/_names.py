@@ -15,12 +15,15 @@ be reading what this one wrote.
     <prefix>:t:{<namespace>:e=<entity>}:<resource>   a resource's, of one entity
     <prefix>:t:{<namespace>:-:<resource>}            a resource's, of none
 
+    <prefix>:l:<a value's name, from its tag on>:<tokens>   the lock a value is made under
+
 The braces are a hash tag: on Redis Cluster a value, its entity's token and
 its resource's token land in one slot, and can be read in one step.
 
 Every part is escaped, so no part holds a ":" or an "=" of its own.
 """
 
+import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import final
@@ -38,6 +41,7 @@ class Place:
         entity: The entity within the namespace, or `None`.
         resource: The resource's name.
         key: The value's key in the store.
+        lock: What the name of a lock it is made under starts with.
         tokens: The names of the tokens the value is written under, widest first.
     """
 
@@ -45,6 +49,7 @@ class Place:
     entity: str | None
     resource: str
     key: str
+    lock: str
     tokens: tuple[str, ...]
 
     @property
@@ -99,14 +104,28 @@ def place(  # noqa: PLR0913 - the parts of a name
     if entity is not None:
         tokens.append(entity_token(prefix, namespace, entity))
     tokens.append(resource_token(prefix, namespace, entity, resource))
-    home, rest = _home(namespace, entity, resource)
-    key = f"{prefix}:c:{home}"
+    name, rest = _home(namespace, entity, resource)
     if release is not None:
-        key = f"{key}:r={part(release)}"  # an escaped part never holds "=", as with "e="
-    key = f"{key}{rest}"
+        name = f"{name}:r={part(release)}"  # an escaped part never holds "=", as with "e="
+    name = f"{name}{rest}"
     for further in within:
-        key = f"{key}:{part(further)}"
-    return Place(namespace, entity, resource, key, tuple(tokens))
+        name = f"{name}:{part(further)}"
+    return Place(
+        namespace, entity, resource, f"{prefix}:c:{name}", f"{prefix}:l:{name}", tuple(tokens)
+    )
+
+
+def lock_name(where: Place, seen: Sequence[str]) -> str:
+    """The name of the lock a value is made under by whoever saw these tokens.
+
+    The tokens are part of it. Someone who asks after an invalidation has
+    seen other tokens, and takes another lock than the one held by whoever
+    is still making the value from before it: nobody waits for a value
+    that is out of date already. And it is not among the values, where a
+    purge would find it and count it as one.
+    """
+    told = hashlib.sha256("\n".join(seen).encode()).hexdigest()[:16]
+    return f"{where.lock}:{told}"
 
 
 def keys_under(prefix: str, namespace: str | None = None, entity: str | None = None) -> str:
