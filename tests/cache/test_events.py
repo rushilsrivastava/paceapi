@@ -326,3 +326,12 @@ def test_something_that_cannot_keep_values_is_refused_when_the_cache_is_made() -
     )
     with pytest.raises(TypeError, match=r"str cannot keep a cache's values: it has no read, "):
         Cache(cast("MemoryStore", "redis://localhost"))
+
+
+async def test_observers_given_one_at_a_time_are_all_kept() -> None:
+    # A generator can be gone through once. Checking the observers must not use it up.
+    recorders = [Recorder(), Recorder()]
+    one_at_a_time = cast("Sequence[CacheObserver]", (recorder for recorder in recorders))
+    cache = Cache(ttl=60, observers=one_at_a_time)
+    await cache.namespace("n").set("a", 1)
+    assert [len(recorder.events) for recorder in recorders] == [1, 1]

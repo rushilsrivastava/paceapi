@@ -17,6 +17,8 @@ they are defined, along with the extension points.
 
 ::: paceapi.cache.namespace
 
+::: paceapi.cache.serializers
+
 ## FastAPI
 
 ::: paceapi.integrations.fastapi

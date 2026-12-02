@@ -5,6 +5,7 @@ also run under pytest, so every example here is real, working code.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, assert_type
 
 import pytest
@@ -37,6 +38,7 @@ from paceapi import (
     first_of,
 )
 from paceapi.cache.namespace import Namespace
+from paceapi.cache.serializers import JSONSerializer, PickleSerializer, Serializer
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
 from paceapi.integrations.otel import OTelObserver
@@ -543,3 +545,71 @@ if TYPE_CHECKING:
     limited(Limiter(), 5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     limited(Limiter(), "5/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     limited(Limiter(), "5/minute")(_returns_no_response)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+class _Reversing:
+    """A serializer, written against nothing but the protocol's shape."""
+
+    name = "reversing"
+
+    def fingerprint(self, kind: type[object] | None) -> str:
+        return "-"
+
+    def dumps(self, value: object, kind: type[object] | None) -> bytes:
+        return str(value)[::-1].encode()
+
+    def loads(self, data: bytes, kind: type[object] | None) -> object:
+        return data.decode()[::-1]
+
+
+def _as_serializer(serializer: Serializer) -> Serializer:
+    return serializer
+
+
+def test_serializers_have_the_documented_types() -> None:
+    for serializer in (JSONSerializer(), PickleSerializer(), _Reversing()):
+        fitted = _as_serializer(serializer)
+        assert_type(fitted.name, str)
+        assert_type(fitted.fingerprint(None), str)
+        assert_type(fitted.dumps("value", None), bytes)
+        assert_type(fitted.loads(fitted.dumps("value", str), str), object)
+    cache = Cache(serializer=_as_serializer(_Reversing()))
+    assert_type(cache, Cache)
+    assert_type(cache.namespace("blob", serializer=PickleSerializer(), schema=2), Namespace)
+
+
+@dataclass
+class _Profile:
+    name: str
+
+
+@pytest.mark.anyio
+async def test_typed_cache_values_have_the_documented_types() -> None:
+    users = Cache(ttl=60).namespace("user")
+    ada = _Profile("Ada")
+    assert_type(await users.set("profile", ada, type=_Profile), None)
+    assert_type(await users.get("profile", type=_Profile), _Profile | None)
+    assert_type(await users.get("profile", 0, type=_Profile), _Profile | int)
+    assert_type(await users.get("profile", default=0, type=_Profile), _Profile | int)
+    assert_type(await users.get("profiles", type=list[_Profile]), list[_Profile] | None)
+    assert_type(await users.get("profile"), object)
+
+    async def make() -> _Profile:
+        return ada
+
+    async def make_many() -> list[_Profile]:
+        return [ada]
+
+    assert_type(await users.get_or_set("profile", make, type=_Profile), _Profile)
+    assert_type(await users.get_or_set("profiles", make_many, type=list[_Profile]), list[_Profile])
+
+    async def make_text() -> str:
+        return "Ada"
+
+    # A type that `make` does not return: mypy refuses it, pyright takes the two together,
+    # and either way it is refused when it runs.
+    with pytest.raises(TypeError, match="cannot be kept as the str it was declared as"):
+        await users.get_or_set("profile", make, type=str)  # type: ignore[arg-type]
+
+    # With no type declared, what comes back is whatever the serializer read.
+    assert_type(await users.get_or_set("name", make_text, ttl=10), object)

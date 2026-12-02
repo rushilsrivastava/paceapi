@@ -70,7 +70,7 @@ class Backend:
         try:
             entry, current = await self._store.read(where.key, where.tokens, now=self._now())
         except Exception as error:  # noqa: BLE001 - a store that fails is a miss
-            self._failed(where.about, "get", error)
+            self.failed(where.about, "get", error)
             return None, None
         if entry is None or entry.tokens != current:
             return None, current
@@ -94,7 +94,7 @@ class Backend:
                 where.key, value, tokens=where.tokens, seen=seen, ttl=ttl, now=self._now()
             )
         except Exception as error:
-            self._failed(where.about, "set", error)
+            self.failed(where.about, "set", error)
             if must:
                 raise
             return
@@ -105,7 +105,7 @@ class Backend:
         try:
             await self._store.remove(where.key)
         except Exception as error:
-            self._failed(where.about, "delete", error)
+            self.failed(where.about, "delete", error)
             raise
         self.tell(where.about, "delete")
 
@@ -114,7 +114,7 @@ class Backend:
         try:
             await self._store.replace(token)
         except Exception as error:
-            self._failed(about, doing, error)
+            self.failed(about, doing, error)
             raise
 
     async def sweep(self, prefix: str, about: About) -> int:
@@ -126,19 +126,23 @@ class Backend:
         try:
             return await self._store.sweep(prefix)
         except Exception as error:
-            self._failed(about, "purge", error)
+            self.failed(about, "purge", error)
             raise
 
-    def _failed(self, about: About, doing: CacheOperation, error: Exception) -> None:
+    def failed(
+        self, about: About, doing: CacheOperation, error: Exception, *, what: str = "store"
+    ) -> None:
+        """Tell the observers that the store, or a serializer, failed, and log it now and then."""
         event = CacheErrorEvent(*about, doing, error)
         self._each(lambda observer: observer.on_cache_error(event))
         now = monotonic()
         if now - self._failure_logged >= _LOG_EVERY:
             self._failure_logged = now
             _logger.error(
-                "The cache's store failed on %s. A read that fails is a miss, and a change "
+                "The cache's %s failed on %s. A read that fails is a miss, and a change "
                 "that fails is raised to its caller. "
                 "This is logged at most once every %d seconds while it lasts.",
+                what,
                 doing,
                 _LOG_EVERY,
                 exc_info=error,
