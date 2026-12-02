@@ -29,6 +29,8 @@ names where they are defined, along with the extension points.
 
 ::: paceapi.traffic.timeout
 
+::: paceapi.traffic.shed
+
 ::: paceapi.traffic.exceeded
 
 ## FastAPI

@@ -30,6 +30,7 @@ from paceapi import (
     Decision,
     FixedWindow,
     Limiter,
+    LoadShedder,
     MemoryStore,
     Rate,
     TieredStore,
@@ -87,6 +88,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "fastapi_users",
         "from_fastapi_cache",
         "from_slowapi",
+        "load_shedding",
         "logging_observer",
         "login_attempts",
         "openapi_429",
@@ -112,6 +114,8 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
             assert isinstance(module.limit, ConcurrencyLimit)
         elif name == "deadline":
             assert isinstance(module.deadline, Deadline)
+        elif name == "load_shedding":
+            assert isinstance(module.shedder, LoadShedder)
         else:
             assert isinstance(module.limiter, Limiter)
 
@@ -318,6 +322,34 @@ def test_deadline_stops_the_work_and_answers_504_on_a_route_and_on_the_whole_app
     assert (report.status_code, report.json()) == (504, {"detail": late.format("0.02")})
     assert (export.status_code, export.json()) == (504, {"detail": late.format("0.05")})
     assert db.log == ["stopped 2026-11", "stopped 2026-11"]  # neither was left running
+
+
+def test_load_shedding_turns_away_the_anonymous_first_and_never_who_pays() -> None:
+    module = load("load_shedding")
+    kitchen = module.Kitchen()
+    app = module.create_app(LoadShedder({"anonymous": 0.5, "free": 1.0}, in_flight=4), kitchen)
+    paid, free = {"X-API-Key": "key-paid"}, {"X-API-Key": "key-free"}
+
+    async def a_busy_minute() -> list[httpx.Response]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            first = [asyncio.create_task(client.get("/menu", headers=paid)) for _ in range(2)]
+            await asyncio.sleep(0.02)  # two at work: half of what the process can do
+            anonymous = await client.get("/menu")
+            more = [asyncio.create_task(client.get("/menu", headers=free)) for _ in range(2)]
+            await asyncio.sleep(0.02)  # four at work: all it can do
+            free_now = await client.get("/menu", headers=free)
+            still = asyncio.create_task(client.get("/menu", headers=paid))
+            await asyncio.sleep(0.02)
+            kitchen.serve.set()
+            return [anonymous, free_now, *[await each for each in (*first, *more, still)]]
+
+    anonymous, free_now, *served = asyncio.run(a_busy_minute())
+    assert anonymous.status_code == 503
+    assert anonymous.json() == {"detail": "The server is busy. Try again in 1 second."}
+    assert free_now.status_code == 503
+    assert [reply.status_code for reply in served] == [200] * 5
+    assert kitchen.cooking == 5  # neither of the two that were turned away reached the app
 
 
 def test_cache_typed_gives_orders_back_as_orders() -> None:

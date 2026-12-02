@@ -823,3 +823,19 @@ async def test_a_deadline_keeps_an_endpoints_type() -> None:
     # by the type checkers, and when it is decorated.
     with pytest.raises(TypeError, match="is not async"):
         deadline.enforced()(plain)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+def test_a_load_shedder_admits_or_turns_away() -> None:
+    shedder = paceapi.LoadShedder({"anonymous": 0.5}, in_flight=100, lag=0.25, retry_after=2)
+    assert_type(shedder.load, float)
+    assert_type(shedder.in_flight, int)
+    assert_type(shedder.retry_after, float)
+    place = shedder.admit("anonymous")
+    assert_type(place, Place | None)
+    error = paceapi.Overloaded(shedder)
+    assert_type(error.shedder, paceapi.LoadShedder)
+    with shedder.disabled() as nothing:
+        assert_type(nothing, None)
+    # A share is a number, and there has to be something to tell load by.
+    with pytest.raises(TypeError, match="Give in_flight, lag or both"):
+        paceapi.LoadShedder({"anonymous": 0.5})

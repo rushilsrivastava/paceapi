@@ -28,8 +28,14 @@ class Lag:
         self.ticks = 0
 
     def read(self) -> float:
-        """How many seconds late the loop is running, as far as is known."""
-        loop = asyncio.get_running_loop()
+        """How many seconds late the loop is running, as far as is known.
+
+        Where no loop is running there is none to be late, and it is nothing.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return 0.0
         now = loop.time()
         self._asked = now
         if self._loop is not loop:

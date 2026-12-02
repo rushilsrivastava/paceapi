@@ -85,3 +85,10 @@ def test_each_loop_is_measured_for_itself() -> None:
     assert lag.ticks == 1
     run(scenario)  # another loop: what the first one saw says nothing about this one
     assert lag.ticks == 2
+
+
+def test_where_no_loop_is_running_there_is_none_to_be_late() -> None:
+    # As when something that is not async reads a shedder's load, for a metric.
+    lag = Lag()
+    assert lag.read() == 0.0
+    assert lag.ticks == 0
