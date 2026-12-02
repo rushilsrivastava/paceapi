@@ -2,7 +2,13 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol, final
+from typing import Final, Protocol, final
+
+RENEW_WITH_SEEN: Final = (
+    "renew goes with a write under the tokens as they are: pass seen=None, or leave renew out. "
+    "A token renewed first could never match what was seen."
+)
+"""What a store says when a write names both a token to renew and the tokens its writer saw."""
 
 
 @final
@@ -35,7 +41,11 @@ class CacheStore(Protocol):
       has never had. A store may drop a token at any time: the next one of
       that name is new, which makes everything written under the old one
       stale and can never make a stale value fresh.
-    - `read` gives the value and the tokens as they are at one moment.
+    - `read` gives the value and the tokens as they are at one moment. A
+      store whose names are spread over several servers may read a token a
+      moment before the value, and never after it: a token that is a little
+      old can make a value look stale, and cannot make a stale one look
+      fresh.
     - A value is gone once its time to live has passed.
     - `now=None` means the store's own clock.
     """
@@ -85,10 +95,14 @@ class CacheStore(Protocol):
             renew: One of the tokens, to be given a new value first, in the
                 same step. Whatever is being worked out under the old one
                 is then out of date, which is what setting a value means.
+                Only with `seen=None`.
 
         Returns:
             Whether the value was kept. `False` only for one whose `seen`
             no longer stands.
+
+        Raises:
+            ValueError: If both `renew` and `seen` are given.
         """
         ...
 

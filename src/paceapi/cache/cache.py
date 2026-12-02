@@ -73,13 +73,16 @@ class Cache:
             made it: while two releases run side by side, as they do when
             one is being replaced, neither reads what the other cached,
             and nothing has to be cleared when a release goes out. An
-            invalidation by either still reaches both. The price is a
-            cache that starts empty with every release. A namespace made
+            invalidation by either still reaches both, and so does a
+            `set` or a `delete`, which says the data has changed: the
+            other release's value for that name is then a miss. The price
+            is a cache that starts empty with every release. A namespace made
             with `persistent=True` is kept from one release to the next.
         store_timeout: The longest one call to the store may take, in
             seconds. A read that takes longer is a miss, and a change that
-            takes longer raises `TimeoutError`. `None` waits for as long
-            as the store takes. A purge is not timed.
+            takes longer raises `TimeoutError`, though the store may have
+            made it all the same. `None` waits for as long as the store
+            takes. A purge is not timed.
         observers: Told about everything the cache does, and every failure
             of its store. Their methods are called synchronously. One that
             raises is logged, and the call carries on.

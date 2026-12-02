@@ -11,7 +11,7 @@ from typing import Final, Protocol, final
 from uuid import uuid4
 
 from paceapi.stores._redis_values import LONGEST_LIFE, OWN_CLOCK_GRACE, text
-from paceapi.stores.caching import Entry
+from paceapi.stores.caching import RENEW_WITH_SEEN, Entry
 
 _BATCH: Final = 500
 """How many keys a sweep asks for, and removes, at a time."""
@@ -89,6 +89,8 @@ class RedisCache:
         now: float | None,
         renew: str | None,
     ) -> bool:
+        if renew is not None and seen is not None:
+            raise ValueError(RENEW_WITH_SEEN)
         near = self._near(key, tokens)
         if renew is not None and not near[tokens.index(renew)]:
             await self.replace(renew)  # a token in another slot is renewed by itself, first

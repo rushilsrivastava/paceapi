@@ -101,9 +101,9 @@ async def test_something_in_the_store_that_cannot_be_read_back_is_told_as_a_miss
     store, clock = MemoryStore(), FrozenClock()
     recorder = Recorder()
     users = Cache(store, clock=clock, ttl=60, observers=[recorder]).namespace("user")
-    tokens = ["pace:t", "pace:t:user", "pace:t:{user:-}:count"]
+    tokens = ["pace:t", "pace:t:user", "pace:t:{user:-:count}"]
     await store.write(
-        "pace:c:{user:-}:count", b"not json", tokens=tokens, seen=None, ttl=60, now=clock.now()
+        "pace:c:{user:-:count}", b"not json", tokens=tokens, seen=None, ttl=60, now=clock.now()
     )
     assert await users.get("count") is None
     assert recorder.told() == [("user", None, "count", "miss")]

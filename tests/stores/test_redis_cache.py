@@ -1,5 +1,7 @@
 """The Redis store, as a cache keeps values in it, against real servers."""
 
+import asyncio
+import time
 from collections.abc import AsyncIterator, Sequence
 from typing import cast
 
@@ -10,7 +12,7 @@ from paceapi.stores._redis_cache import RedisCache
 from paceapi.stores.caching import CacheStore
 from paceapi.stores.redis import RedisStore
 from tests.stores.cache_conformance import CacheStoreContract
-from tests.stores.servers import SERVERS, PrefixedCache, address
+from tests.stores.servers import SERVERS, Counting, PrefixedCache, address
 
 pytestmark = pytest.mark.anyio
 
@@ -174,3 +176,133 @@ async def test_a_reply_that_is_not_the_scripts_is_an_error_and_not_a_value() -> 
     cache = RedisCache(Odd(), 3600)
     with pytest.raises(TypeError, match="reply was not what the cache's script gives: str"):
         await cache.read("c:a", ["t"], None)
+
+
+async def test_a_burst_of_calls_waits_for_room_in_the_clients_pool(prefix: str) -> None:
+    # A pool that is full raises. The store has a line for a limiter's calls, and a
+    # cache's have to stand in it too.
+    client = Redis.from_url(address("redis8", SERVERS["redis8"]), max_connections=4)  # pyright: ignore[reportUnknownMemberType]
+    try:
+        store = RedisStore(client)
+        key, token = f"{{{prefix}}}:c:a", f"{{{prefix}}}:t"
+        await store.write(key, b"value", tokens=[token], seen=None, ttl=60.0, now=None)
+        read = await asyncio.gather(*(store.read(key, [token], now=None) for _ in range(200)))
+        assert all(entry is not None for entry, _ in read)
+        await asyncio.gather(*(store.replace(f"{token}:{n}") for n in range(200)))
+        kept = await asyncio.gather(
+            *(
+                store.write(f"{key}:{n}", b"v", tokens=[token], seen=None, ttl=60.0, now=None)
+                for n in range(200)
+            )
+        )
+        assert all(kept)
+        await asyncio.gather(*(store.remove(f"{key}:{n}") for n in range(200)))
+        assert await store.sweep(f"{{{prefix}}}:c:") == 1
+    finally:
+        await client.aclose()
+
+
+async def test_a_token_made_by_a_read_is_soon_gone_and_one_under_a_value_outlives_it(
+    redis_client: Redis, prefix: str
+) -> None:
+    # Asking for something that was never cached makes its tokens. Kept for long, the
+    # tokens of every id anyone ever asked about would fill the server.
+    store = RedisStore(redis_client)
+    key, tokens = f"{{{prefix}}}:c:a", [f"{{{prefix}}}:t", f"{{{prefix}}}:t:a"]
+    await store.read(key, tokens, now=None)
+    for token in tokens:
+        assert 0 < await redis_client.pttl(token) <= 300_000
+    await store.write(key, b"value", tokens=tokens, seen=None, ttl=3600.0, now=None)
+    for token in tokens:
+        assert await redis_client.pttl(token) > 3_600_000
+
+
+async def test_every_token_is_made_to_run_out(redis_client: Redis, prefix: str) -> None:
+    store = RedisStore(redis_client, token_ttl=600)
+    key = f"{{{prefix}}}:c:a"
+    made = {
+        "by a write": f"{{{prefix}}}:t:1",
+        "by a renewal with a write": f"{{{prefix}}}:t:2",
+        "by a renewal with a removal": f"{{{prefix}}}:t:3",
+        "by a replacement": f"{{{prefix}}}:t:4",
+    }
+    await store.write(key, b"v", tokens=[made["by a write"]], seen=None, ttl=1.0, now=None)
+    renewed = made["by a renewal with a write"]
+    await store.write(key, b"v", tokens=[renewed], seen=None, ttl=1.0, now=None, renew=renewed)
+    await store.remove(key, renew=made["by a renewal with a removal"])
+    await store.replace(made["by a replacement"])
+    for how, token in made.items():
+        assert 0 < await redis_client.pttl(token) <= 600_000, how
+
+
+async def test_on_a_cluster_a_token_in_another_slot_is_made_to_run_out_and_to_outlive_its_values(
+    cluster_client: RedisCluster, prefix: str
+) -> None:
+    store = RedisStore(cluster_client, token_ttl=5)
+    key, far = f"{prefix}:c:{{user:1}}:profile", f"{prefix}:t:elsewhere"
+    await store.read(key, [far], now=None)
+    assert 0 < await cluster_client.pttl(far) <= 5_000
+    await store.write(key, b"v", tokens=[far], seen=None, ttl=600.0, now=None)
+    assert await cluster_client.pttl(far) > 600_000
+    await store.write(key, b"v", tokens=[far], seen=None, ttl=1.0, now=None)
+    assert await cluster_client.pttl(far) > 600_000  # and a shorter value does not cut it short
+
+
+async def test_on_one_server_each_call_is_one_round_trip(redis_client: Redis, prefix: str) -> None:
+    counting = Counting(redis_client)
+    store = RedisStore(counting.as_client())
+    key = f"{prefix}:c:{{user:1}}:profile"
+    tokens = [
+        f"{prefix}:t",
+        f"{prefix}:t:user",
+        f"{prefix}:t:{{user:1}}",
+        f"{prefix}:t:{{user:1}}:p",
+    ]
+    await store.read(key, tokens, now=None)  # which loads the script, as a first call does
+    counting.round_trips = 0
+    _, saw = await store.read(key, tokens, now=None)
+    assert counting.round_trips == 1
+    await store.write(key, b"v", tokens=tokens, seen=saw, ttl=60.0, now=None)
+    assert counting.round_trips == 2
+    await store.write(key, b"v", tokens=tokens, seen=None, ttl=60.0, now=None, renew=tokens[3])
+    assert counting.round_trips == 3
+    await store.remove(key, renew=tokens[3])
+    assert counting.round_trips == 4
+    await store.replace(tokens[0])
+    assert counting.round_trips == 5
+
+
+async def test_the_servers_clock_is_read_to_the_microsecond(
+    redis_client: Redis, prefix: str
+) -> None:
+    store = RedisStore(redis_client)
+    key, token = f"{{{prefix}}}:c:a", f"{{{prefix}}}:t"
+    await store.write(key, b"value", tokens=[token], seen=None, ttl=60.0, now=None)
+    entry, _ = await store.read(key, [token], now=time.time())  # this machine's clock
+    assert entry is not None
+    assert 55 < entry.expires_in < 65  # the two clocks agree to within a few seconds
+
+
+async def test_a_time_to_live_longer_than_the_server_can_count_is_kept_as_long_as_it_can_be(
+    redis_client: Redis, prefix: str
+) -> None:
+    store = RedisStore(redis_client)
+    key, token = f"{{{prefix}}}:c:a", f"{{{prefix}}}:t"
+    assert await store.write(key, b"value", tokens=[token], seen=None, ttl=1e18, now=None)
+    assert await redis_client.pttl(key) > 0  # not kept for ever, and not refused half done
+    entry, _ = await store.read(key, [token], now=None)
+    assert entry is not None
+
+
+async def test_something_else_at_a_values_key_is_nothing_and_is_replaced(
+    redis_client: Redis, prefix: str
+) -> None:
+    store = RedisStore(redis_client)
+    key, token = f"{{{prefix}}}:c:a", f"{{{prefix}}}:t"
+    await redis_client.set(key, "not a cached value")
+    entry, saw = await store.read(key, [token], now=None)
+    assert entry is None
+    assert await store.write(key, b"value", tokens=[token], seen=saw, ttl=60.0, now=None)
+    entry, _ = await store.read(key, [token], now=None)
+    assert entry is not None
+    assert entry.value == b"value"

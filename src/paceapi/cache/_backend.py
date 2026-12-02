@@ -78,7 +78,7 @@ class Backend:
         # When loading a value again behind last failed, by the value's key, oldest first.
         self._not_refreshed: dict[str, float] = {}
         # What is running behind the calls that began it, held so that it is not dropped.
-        self._behind: set[asyncio.Future[None]] = set()
+        self._behind: set[asyncio.Future[None] | asyncio.Future[Exception | None]] = set()
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:
         """Tell the observers what the cache did."""
@@ -188,11 +188,27 @@ class Backend:
         For what must not be left half done: an invalidation that follows
         a change which has already been made. A caller that is cancelled
         stops waiting, and the work goes on.
+
+        Raises:
+            Exception: Whatever the work raised, if the caller is still
+                there to be told.
         """
-        task = asyncio.ensure_future(work)
+
+        async def to_the_end() -> Exception | None:
+            # The error is handed back, not raised: with its caller gone there would
+            # be nobody to raise it to, and asyncio reports a task that fails unheard.
+            try:
+                await work
+            except Exception as error:  # noqa: BLE001 - raised again below, by whoever waited
+                return error
+            return None
+
+        task = asyncio.ensure_future(to_the_end())
         self._behind.add(task)
         task.add_done_callback(self._behind.discard)
-        await asyncio.shield(task)
+        error = await asyncio.shield(task)
+        if error is not None:
+            raise error
 
     async def drain(self) -> None:
         """Wait for everything that is running behind."""

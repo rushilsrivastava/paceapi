@@ -35,8 +35,8 @@ READ: Final = (
         end
         current[i - 1] = token
     end
-    local held = redis.call('HMGET', KEYS[1], 'v', 't', 'x')
-    if not held[1] or not held[3] or tonumber(held[3]) <= now then
+    local held = redis.pcall('HMGET', KEYS[1], 'v', 't', 'x')
+    if held.err or not held[1] or not held[3] or tonumber(held[3]) <= now then
         return {false, false, false, current}
     end
     return {held[1], held[2], string.format('%.17g', tonumber(held[3]) - now), current}
@@ -47,7 +47,8 @@ READ: Final = (
 Arguments: the time, how long a new token lives in milliseconds, then for
 each token key a value to give it if it has to be made. The reply is the
 value, the tokens it was written under and how long it has left, each false
-if there is no value, and then the tokens as they are.
+if there is no value, and then the tokens as they are. Something at the key
+that is not one of these values reads as no value.
 """
 
 WRITE: Final = (
@@ -83,7 +84,8 @@ WRITE: Final = (
         redis.call('DEL', KEYS[1])
         return 1
     end
-    local keep = math.ceil(ttl * 1000) + tonumber(ARGV[4])
+    local keep = math.min(math.ceil(ttl * 1000) + tonumber(ARGV[4]), 3162240000000)
+    redis.call('DEL', KEYS[1])
     redis.call('HSET', KEYS[1], 'v', ARGV[8], 't', table.concat(under, '\\n'),
         'x', string.format('%.17g', now + ttl))
     redis.call('PEXPIRE', KEYS[1], keep)
@@ -106,6 +108,9 @@ then three for each token, in the order the caller named them: 'k' if it is
 the next key or 'v' if its value is given, the value to make it with (or the
 value itself), and what the writer saw. The reply is 1 if the value was kept
 and 0 if a token had changed. A token is made to outlive what is under it.
+Whatever was at the key goes first, so that something which is not one of
+these values is replaced and not added to. A life longer than the server can
+count is cut to the longest it can: a hundred years, as the limiter's is.
 """
 
 REMOVE: Final = """

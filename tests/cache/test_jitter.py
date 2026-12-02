@@ -28,7 +28,7 @@ async def test_a_value_that_was_made_is_kept_for_a_little_less_than_its_time() -
     things = Cache(store, clock=clock, ttl=100, jitter=0.2).namespace("thing")
     for number in range(50):
         await things.get_or_set(f"made-{number}", one)
-    kept = await lives(store, clock, [f"pace:c:{{thing:-}}:made-{number}" for number in range(50)])
+    kept = await lives(store, clock, [f"pace:c:{{thing:-:made-{number}}}" for number in range(50)])
     assert all(80 <= life <= 100 for life in kept)
     assert len(set(kept)) > 40  # and hardly any two alike
     assert min(kept) < 90 < max(kept)
@@ -38,7 +38,7 @@ async def test_a_value_that_was_set_is_kept_for_exactly_what_was_said() -> None:
     store, clock = MemoryStore(), FrozenClock()
     things = Cache(store, clock=clock, ttl=100, jitter=0.2).namespace("thing")
     await things.set("set", 1)
-    assert await lives(store, clock, ["pace:c:{thing:-}:set"]) == [100]
+    assert await lives(store, clock, ["pace:c:{thing:-:set}"]) == [100]
 
 
 async def test_a_namespace_can_have_a_jitter_of_its_own() -> None:
@@ -47,7 +47,7 @@ async def test_a_namespace_can_have_a_jitter_of_its_own() -> None:
     steady = cache.namespace("steady", jitter=0)
     await steady.get_or_set("made", one)
     await steady.scope(1).get_or_set("made", one)
-    assert await lives(store, clock, ["pace:c:{steady:-}:made", "pace:c:{steady:e=1}:made"]) == [
+    assert await lives(store, clock, ["pace:c:{steady:-:made}", "pace:c:{steady:e=1}:made"]) == [
         100,
         100,
     ]
@@ -69,7 +69,7 @@ async def test_a_cached_functions_values_are_spread_and_the_time_they_may_be_sta
     cached = things.cached("made", stale=30)(made)
     for number in range(20):
         await cached(number)
-    under = "pace:c:{thing:-}:made:tests.cache.test_jitter.made"
+    under = "pace:c:{thing:-:made}:tests.cache.test_jitter.made"
     keys = [f"{under}:s6-numberi{len(str(n))}-{n}" for n in range(20)]
     kept = await lives(store, clock, keys)
     assert all(110 <= life <= 130 for life in kept)  # the time to live, spread, and then 30
@@ -83,7 +83,7 @@ async def test_a_value_that_is_made_again_at_an_age_is_kept_for_its_whole_time()
     cached = things.cached("made", refresh_after=50, stale=30)(made)
     for number in range(20):
         await cached(number)
-    under = "pace:c:{thing:-}:made:tests.cache.test_jitter.made"
+    under = "pace:c:{thing:-:made}:tests.cache.test_jitter.made"
     keys = [f"{under}:s6-numberi{len(str(n))}-{n}" for n in range(20)]
     assert await lives(store, clock, keys) == [130] * 20
 

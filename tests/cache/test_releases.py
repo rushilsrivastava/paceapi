@@ -1,6 +1,7 @@
 """A cache that keeps each release's values apart, and one that waits only so long for its store."""
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable, Sequence
 
 import pytest
@@ -55,7 +56,7 @@ async def test_a_namespace_can_be_kept_from_one_release_to_the_next() -> None:
     await old.namespace("geo", persistent=True).set("countries", ["NZ"])
     assert await new.namespace("geo", persistent=True).get("countries") == ["NZ"]
     assert await new.namespace("geo", persistent=True).scope(1).get("countries") is None
-    entry, _ = await store.read("pace:c:{geo:-}:countries", [], now=clock.now())
+    entry, _ = await store.read("pace:c:{geo:-:countries}", [], now=clock.now())
     assert entry is not None
     # Without a release there is nothing to keep apart, and the names are as ever.
     plain = Cache(store, clock=clock, ttl=60)
@@ -175,8 +176,10 @@ async def test_a_change_the_store_takes_too_long_over_is_an_error(stuck: str) ->
         "remove": lambda: users.delete("name"),
         "replace": users.invalidate,
     }
+    began = time.perf_counter()
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(changes[stuck](), 5)
+    assert time.perf_counter() - began < 2  # the cache's own timeout, and not this test's
 
 
 async def test_a_purge_is_given_as_long_as_it_needs() -> None:

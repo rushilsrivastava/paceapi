@@ -184,6 +184,18 @@ class CacheStoreContract:
         assert after[:2] == before[:2]
         assert after[2] != before[2]
 
+    async def test_renewing_a_token_goes_with_a_write_under_the_tokens_as_they_are(
+        self, store: CacheStore
+    ) -> None:
+        # Renewing first and then checking what was seen could never keep anything.
+        _, saw = await store.read("c:a", TOKENS, now=1000.0)
+        with pytest.raises(ValueError, match="renew"):
+            await store.write(
+                "c:a", b"value", tokens=TOKENS, seen=saw, ttl=60.0, now=1000.0, renew="t:user:42"
+            )
+        _, after = await store.read("c:a", TOKENS, now=1000.0)
+        assert after == saw  # and nothing was renewed
+
     async def test_removing_can_renew_a_token_as_well(self, store: CacheStore) -> None:
         await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
         _, before = await store.read("c:a", TOKENS, now=1000.0)

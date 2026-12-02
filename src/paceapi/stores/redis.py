@@ -241,8 +241,9 @@ class RedisStore:
     caller waits.
 
     The store has at most half of the client's connection pool in use at
-    once, and no more than 64 calls. A burst waits in line, where the pool
-    on its own would raise once it ran out. A limiter does not count that
+    once, and no more than 64 calls, a limiter's and a cache's together. A
+    burst waits in line, where the pool on its own would raise once it ran
+    out. A limiter does not count that
     wait against its `store_timeout`. Each store takes half of its client's
     pool, so limiters that share a client should share the store as well.
 
@@ -259,15 +260,19 @@ class RedisStore:
         client: A redis-py asyncio client, standalone or cluster, that your
             app created. The store uses it as it is and never closes it.
         token_ttl: How many seconds a cache's token is kept when nothing is
-            written under it. A write makes its tokens outlive it, so this
-            only needs raising for values kept longer than thirty days and
-            read without ever being rewritten.
+            written under it. Asking for a value that is not cached makes
+            its tokens, and this is how long they stay if nothing follows:
+            five minutes, so that requests for things that do not exist
+            leave nothing behind for long. A value that is kept makes its
+            tokens outlive it, whatever this is. It has to be longer than
+            the slowest thing a cache loads, or that value's tokens are
+            gone before it arrives and it is not kept.
 
     Raises:
         ValueError: If `token_ttl` is not more than zero and finite.
     """
 
-    def __init__(self, client: Redis | RedisCluster, *, token_ttl: float = 30 * 86400) -> None:
+    def __init__(self, client: Redis | RedisCluster, *, token_ttl: float = 300.0) -> None:
         self._direct = _Direct(client)
         self._cached = RedisCache(_Server(client), seconds_of("token_ttl", token_ttl))
         self._room = asyncio.Semaphore(_most_at_once(client))
@@ -282,7 +287,8 @@ class RedisStore:
 
         The rules are set out on [`CacheStore`][paceapi.stores.caching.CacheStore].
         """
-        return await self._cached.read(key, tokens, now)
+        async with self._room:
+            return await self._cached.read(key, tokens, now)
 
     async def write(  # noqa: PLR0913 - the protocol's own arguments
         self,
@@ -296,21 +302,25 @@ class RedisStore:
         renew: str | None = None,
     ) -> bool:
         """Store a cached value, unless it was worked out under tokens that have changed."""
-        return await self._cached.write(
-            key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
-        )
+        async with self._room:
+            return await self._cached.write(
+                key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
+            )
 
     async def remove(self, key: str, *, renew: str | None = None) -> None:
         """Remove a cached value, if it is there."""
-        await self._cached.remove(key, renew)
+        async with self._room:
+            await self._cached.remove(key, renew)
 
     async def replace(self, token: str) -> None:
         """Give a token a new value, which makes everything written under it stale."""
-        await self._cached.replace(token)
+        async with self._room:
+            await self._cached.replace(token)
 
     async def sweep(self, prefix: str) -> int:
         """Remove every cached value whose key starts with `prefix`, 500 at a time."""
-        return await self._cached.sweep(prefix)
+        async with self._room:
+            return await self._cached.sweep(prefix)
 
     async def apply(
         self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None = None

@@ -26,7 +26,7 @@ async def test_a_value_is_kept_behind_a_stamp_of_what_wrote_it() -> None:
     store, clock = MemoryStore(), FrozenClock()
     cache = Cache(store, clock=clock, ttl=60)
     await cache.namespace("n").set("a", {"x": 1})
-    assert await kept(store, "pace:c:{n:-}:a", clock) == b'["json","-",1]\n{"x":1}'
+    assert await kept(store, "pace:c:{n:-:a}", clock) == b'["json","-",1]\n{"x":1}'
 
 
 async def test_a_value_under_another_schema_number_is_a_miss() -> None:
@@ -143,7 +143,7 @@ async def test_a_serializer_of_ones_own_is_used() -> None:
     store, clock = MemoryStore(), FrozenClock()
     words = Cache(store, clock=clock, ttl=60, serializer=as_serializer(Backwards())).namespace("w")
     await words.set("a", "stressed")
-    assert await kept(store, "pace:c:{w:-}:a", clock) == b'["backwards","-",1]\ndesserts'
+    assert await kept(store, "pace:c:{w:-:a}", clock) == b'["backwards","-",1]\ndesserts'
     assert await words.get("a") == "stressed"
     with pytest.raises(TypeError, match="only text"):
         await words.set("a", 5)

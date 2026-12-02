@@ -6,7 +6,7 @@ Redis's own.
 
 import asyncio
 import os
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from typing import cast
 from urllib.parse import urlsplit
@@ -72,8 +72,14 @@ class Counting:
         self.round_trips += 1
         return cast("object", await self._client.eval(script, numkeys, *keys_and_args))
 
+    async def execute_command(self, *args: str | bytes) -> object:
+        self.round_trips += 1
+        # redis-py leaves this method's extra keyword arguments untyped.
+        run = cast("Callable[..., Awaitable[object]]", self._client.execute_command)  # pyright: ignore[reportUnknownMemberType]
+        return await run(*args)
+
     def as_client(self) -> Redis:
-        """Itself, as the store's type for a client. It has the two methods the store uses."""
+        """Itself, as the store's type for a client. It has the methods the store uses."""
         return cast("Redis", self)
 
 
