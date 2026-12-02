@@ -2,8 +2,9 @@
 
 A caller who has given up is still being worked for, unless something stops
 the work. A deadline gives a request only so long. When its time is up the
-work is cancelled, whatever it held is free again, and the caller is answered
-504.
+work is cancelled and the caller is answered 504. Work that lets itself be
+stopped lets go of whatever it held: [what a deadline cannot do](#what-a-deadline-cannot-do)
+is below.
 
 ## A deadline for one route
 

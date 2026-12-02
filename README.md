@@ -165,9 +165,9 @@ And for traffic:
   for each caller or for the whole app. One more waits a moment for a place,
   and is then answered 503 and told when to come back.
 - **Deadlines:** a request is given only so long before its response
-  starts. When its time is up the work is cancelled, what it held is free
-  again, and the caller is answered 504. A response that has started is not
-  cut short.
+  starts. When its time is up the work is cancelled and the caller is
+  answered 504. Work that lets itself be stopped lets go of what it held. A
+  response that has started is not cut short.
 - **Load shedding:** when a process has more to do than it can, the requests
   that matter least are turned away first, by how many are in flight and by
   how late the event loop is running.
