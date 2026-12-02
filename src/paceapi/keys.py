@@ -52,7 +52,10 @@ class ClientIP:
     name. Say `trust_unix_socket=True` for that.
 
     Args:
-        trusted_proxies: The addresses or CIDR ranges of your own proxies.
+        trusted_proxies: The addresses or CIDR ranges of your own proxies,
+            and of nothing else. An address named here is skipped when the
+            caller is read from the header, so a caller inside a range that
+            is too wide is counted as whoever it says it is.
         ipv6_prefix: IPv6 callers are grouped by a prefix of this many bits,
             since one subscriber controls a whole /64. Use 128 for exact
             addresses.

@@ -33,6 +33,11 @@ The header is read from right to left, skipping your proxies. The first address
 that is not yours is the caller. Anything further left is only what the caller
 claimed.
 
+So name your proxies and nothing else. A range that also holds an address a
+caller can use, the whole of a private network for one, makes that caller a
+proxy: its own address is skipped like any other proxy's, and the address
+before it in the header, which it wrote itself, is taken for the caller.
+
 !!! warning "If your server rewrites the address itself"
 
     Some servers replace the connection's address with the forwarded one before
