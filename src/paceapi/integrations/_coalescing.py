@@ -1,36 +1,25 @@
 """Requests for the same thing at the same moment, answered by one: `CoalescingMiddleware`."""
 
 import asyncio
+import contextlib
+import re
 from collections.abc import Sequence
-from typing import NamedTuple, cast, final
+from contextvars import ContextVar
+from typing import Final, cast, final
 
 from starlette.datastructures import Headers
-from starlette.responses import Response
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
-from paceapi.integrations._held import Held
-from paceapi.integrations._kept_responses import all_of, may_be_kept
+from paceapi.cache._http import directives
+from paceapi.integrations._copies import Asking, Passing, Shared
 
+_ANSWERING: Final[ContextVar[frozenset[tuple[object, ...]]]] = ContextVar(
+    "paceapi_coalescing", default=frozenset()
+)
+"""What the code that is running now is the first request for."""
 
-class _Shared(NamedTuple):
-    """A response to send to everyone who asked for it together."""
-
-    response: Response
-    asked: Headers
-    """The headers of the request it was made for."""
-    depends_on: tuple[str, ...]
-    """The request headers its own `Vary` names."""
-
-
-@final
-class _Asking:
-    """A request the app is answering, and the requests waiting to be sent its response."""
-
-    __slots__ = ("decided", "waiting")
-
-    def __init__(self, decided: "asyncio.Future[_Shared | None]") -> None:
-        self.decided = decided
-        self.waiting = 0
+_A_NAME: Final = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+"""What a header's name is made of."""
 
 
 @final
@@ -42,61 +31,92 @@ class CoalescingMiddleware:
     ```
 
     While a GET is being answered, another GET for the same thing waits
-    for it, and is sent the same response: its status, headers and
-    bytes. A hundred requests for one slow page cost the app one.
+    for it, and is sent a copy of the same response: its status, headers
+    and bytes. A hundred requests for one slow page cost the app one.
     Nothing is kept: once the response is out, the next request reaches
-    the app again. Whatever the app puts on a response for one request
-    alone, a request id for one, is the first request's on them all.
+    the app again.
 
     Two requests are for the same thing when they ask for the same
-    scheme, host, path and query, and carry the same values in the
-    headers named in `credentials` and `vary`. So one caller's requests
-    are answered by one another, and never by another caller's.
+    scheme, host, path and query, come from the same `Origin`, and carry
+    the same values in the headers named in `credentials` and `vary`.
 
-    **It knows a caller only by those headers.** If your app tells
-    callers apart by anything else, an `X-API-Key` header for one, give
+    **It knows a caller only by the headers in `credentials`.** Callers
+    your app tells apart by those are never sent one another's
+    responses. If it tells them apart by anything else, an `X-API-Key`
+    header for one, or the `X-Forwarded-For` a proxy sets, give
     `credentials` the whole list, that header and the two: what you give
-    takes the place of the default. A caller told apart by address, or
-    by a client certificate, cannot be seen from here at all: keep such
-    routes out of this.
+    takes the place of the default. A caller told apart by what is in no
+    header, a client certificate or the address of the connection itself,
+    is not seen here: keep such routes out of this.
 
-    **A request that waits is not answered by the app.** Nothing in the
-    app sees it: not the route's dependencies, not a limit on the route,
-    which counts the one request that reached it. And it is sent what
-    the app read for the first request, which can be older than itself by
-    as long as the first has been in flight: a request that comes just
-    after a write can be sent what was read just before it. Where a read
-    must see every write before it, keep the route out of this.
+    **A request that waits is not seen by the app.** Not by a route's
+    dependencies, and not by a limit on the route, which counts the one
+    request that reached it. What the app puts on a response for one
+    request alone, a request id for one, is the first request's on every
+    copy. A rate limit's headers are the exception: they are left off the
+    copies, since whoever waited was not counted.
 
-    Only a response the response cache would keep is shared: one that
-    succeeded, sets no cookie, and does not say `no-store` or
-    `no-cache`, nor `private` unless the request carried one of the
-    `credentials`. It has to say how long it is, in `Content-Length`,
-    and be no longer than `max_body`: one that does not say is taken for
-    a stream, and passed on as it comes. If it names request headers in
-    a `Vary` of its own, it is sent only to a request that carries the
-    same values in them. Whoever is waiting for a response that turns
-    out not to be shared asks the app itself, at once. So does everyone
-    when the first request fails or is cancelled before its response is
-    whole.
+    **A request that waits can be sent what was read before a write.** It
+    is sent what the app read for the first request, which can be older
+    than itself by as long as the first has been in flight: someone who
+    saves and at once reads can be answered by a read that began before
+    the save. A request that says `Cache-Control: no-cache` or `no-store`
+    always reaches the app, which is how a client asks to read its own
+    write. Where every read must see every write before it, keep the
+    route out of this.
 
-    A response is held only while someone is waiting for it, and until
-    its last byte. With nobody waiting, it is passed on as it comes.
+    **Only a response the response cache would keep is shared**: one that
+    succeeded, sets no cookie, and does not say `no-store` or `no-cache`,
+    nor `private` unless the request carried one of the `credentials`. It
+    has to say how long it is, in `Content-Length`, and be no longer than
+    `max_body`: one that does not say is taken for a stream. If it names
+    request headers in a `Vary` of its own, a copy goes only to a request
+    that carries the same values in them.
+
+    **Whoever waits for a response that is not shared has waited for
+    nothing**, for as long as the first took to start answering, and
+    then asks the app itself. So does everyone when the first request
+    fails, or is cancelled, before its response is whole. Where no
+    response is ever shared, a route that always says `no-store` or sets
+    a cookie, the wait is all this adds: keep such routes out.
+
+    The first request's response starts when the app starts it, whoever
+    is waiting. With nobody waiting at that moment, the rest goes out as
+    it comes, untouched. With someone waiting, the body is kept back
+    until it is whole, so that the app is never held up by how fast one
+    caller reads while others wait on the app.
+
+    **Where it goes among your middleware.** What is outside this sees
+    every request. What is inside sees one of those that asked together.
+
+    - Whatever makes a response one caller's own on its way out goes
+      inside, where this sees what it did: sessions, and anything else
+      that sets a cookie.
+    - A limit that is to count every request goes outside.
+    - A concurrency limit or a load shedder that counts requests at work
+      goes inside: outside, whoever is only waiting holds a place.
+    - A deadline goes outside, so that the wait counts against it.
 
     To do this for some routes and not others, give those routes an app
     of their own and mount it, or give a Starlette `Route` or `Mount`
     this as its `middleware`.
+
+    Only GET is answered this way. A GET that says it has a body, with
+    `Content-Length` or `Transfer-Encoding`, always reaches the app. One
+    whose body is not announced, as HTTP/2 allows, is not told from one
+    without.
 
     Args:
         app: The app to wrap.
         vary: Request headers the responses depend on.
         credentials: The request headers that say who a request is from,
             all of them: the list takes the place of the default.
-        max_body: The longest body, in bytes, that is held and shared.
+        max_body: The longest body, in bytes, that is copied and shared.
 
     Raises:
         TypeError: If an option is of the wrong kind.
-        ValueError: If `max_body` is less than 1.
+        ValueError: If `max_body` is less than 1, or a header's name is
+            not one a header can have.
     """
 
     def __init__(
@@ -109,31 +129,26 @@ class CoalescingMiddleware:
     ) -> None:
         self._app = app
         self._credentials = _header_names("credentials", credentials)
-        self._told_by = (*_header_names("vary", vary), *self._credentials)
+        # `Origin` always: an app that answers by it need not say so on a response to a
+        # request that sent none, and a browser must not be handed that response.
+        self._told_by = (*_header_names("vary", vary), *self._credentials, "origin")
         self._most = _whole_bytes(max_body)
-        self._asking: dict[tuple[object, ...], _Asking] = {}
+        self._asking: dict[tuple[object, ...], Asking] = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Answer a request with the response another is being sent, or pass it on to the app."""
+        """Answer a request with a copy of the response to another, or pass it on to the app."""
         if scope["type"] != "http" or scope["method"] != "GET":
             await self._app(scope, receive, send)
             return
-        headers = Headers(scope=scope)
-        if headers.get("content-length", "0") != "0" or "transfer-encoding" in headers:
-            # A GET with a body: what it asks for is not all in its address and headers.
+        # A list of its own: what the app does to the request's headers afterwards does
+        # not change what was asked.
+        headers = Headers(raw=list(scope["headers"]))
+        what = self._asked_for(scope, headers)
+        if what is None or what in _ANSWERING.get():
+            # Its own to be answered. And an endpoint that asks its own app for the very
+            # request it is answering would wait for itself.
             await self._app(scope, receive, send)
             return
-        what = (
-            # What one event loop is waiting on cannot be waited on from another, as a
-            # second thread's test client has: each loop's requests are among themselves.
-            asyncio.get_running_loop(),
-            scope.get("scheme", "http"),
-            headers.get("host", "").lower(),
-            scope.get("root_path", ""),
-            scope["path"],
-            scope.get("query_string", b""),
-            *(tuple(headers.getlist(name)) for name in self._told_by),
-        )
         asking = self._asking.get(what)
         if asking is None:
             await self._first(what, headers, scope, receive, send)
@@ -144,68 +159,59 @@ class CoalescingMiddleware:
             shared = await asyncio.shield(asking.decided)
         finally:
             asking.waiting -= 1
-        if shared is None or not _for(shared, headers):
+        if shared is None or not shared.is_for(headers):
             await self._app(scope, receive, send)
             return
-        await shared.response(scope, receive, send)
+        await shared.to(send)
+
+    def _asked_for(self, scope: Scope, headers: Headers) -> tuple[object, ...] | None:
+        """What tells a request from every other, or `None` for one that is the app's alone."""
+        if headers.get("content-length", "0") != "0" or "transfer-encoding" in headers:
+            return None  # a GET with a body: what it asks for is not all in its headers
+        wants = directives(headers.getlist("cache-control"))
+        if "no-cache" in wants or "no-store" in wants:
+            # It asks for an answer made for it. Not `max-age=0`, which a browser sends
+            # with every reload: a page that many reload at once is the case this is for.
+            return None
+        return (
+            # What one event loop is waiting on cannot be waited on from another, as a
+            # second thread's test client has: each loop's requests are among themselves.
+            asyncio.get_running_loop(),
+            scope.get("scheme", "http"),
+            headers.get("host", "").lower(),
+            scope.get("root_path", ""),
+            scope["path"],
+            scope.get("query_string", b""),
+            *(tuple(headers.getlist(name)) for name in self._told_by),
+        )
 
     async def _first(
         self, what: tuple[object, ...], headers: Headers, scope: Scope, receive: Receive, send: Send
     ) -> None:
-        """Pass a request on to the app, and share its response with whoever asks meanwhile."""
-        asking = _Asking(asyncio.get_running_loop().create_future())
+        """Pass a request on to the app, and copy its response for whoever asks meanwhile."""
+        asking = Asking(asyncio.get_running_loop().create_future())
         self._asking[what] = asking
-        carried = any(name in headers for name in self._credentials)
-        depends_on: list[str] = []
 
-        def decide(shared: _Shared | None) -> None:
+        def decide(shared: Shared | None) -> None:
             if not asking.decided.done():
                 # From here on a request for the same thing begins again: it is no
                 # longer in flight, whatever is still being sent of it.
                 del self._asking[what]
                 asking.decided.set_result(shared)
 
-        def passed(start: Message) -> Message:
-            decide(None)
-            return start
-
-        def worth_holding(start: Message, read: Sequence[tuple[str, str]]) -> bool:
-            depends_on[:] = _named(all_of(read, "vary"))
-            return (
-                asking.waiting > 0
-                and not start.get("trailers")
-                and self._short_enough(all_of(read, "content-length"))
-                and "*" not in depends_on
-                and may_be_kept(start["status"], read, for_one=carried, varying=depends_on)
-            )
-
-        async def whole(response: Response) -> None:
-            decide(_Shared(response, headers, tuple(depends_on)))
-            await response(scope, receive, send)
-
-        held = Held(send, self._most, passed, worth_holding, whole)
+        # An empty credential names nobody.
+        for_one = any(headers.get(name) for name in self._credentials)
+        passing = Passing(send, asking, decide, headers, for_one=for_one, most=self._most)
+        mark = _ANSWERING.set(_ANSWERING.get() | {what})
         try:
-            await self._app(scope, receive, held.send)
-            await held.over()
+            await self._app(scope, receive, passing.send)
+            await passing.over()  # an app that is done without having finished its response
         finally:
-            decide(None)  # it ended with no response to share: the others ask for themselves
-
-    def _short_enough(self, lengths: Sequence[str]) -> bool:
-        """Whether a response says how long it is, and is no longer than is held."""
-        if len(lengths) != 1:
-            return False
-        (length,) = lengths
-        return length.isascii() and length.isdigit() and int(length) <= self._most
-
-
-def _for(shared: _Shared, headers: Headers) -> bool:
-    """Whether a response made for one request is one for another that asked for the same."""
-    return all(headers.getlist(name) == shared.asked.getlist(name) for name in shared.depends_on)
-
-
-def _named(lines: Sequence[str]) -> list[str]:
-    """The names in a response's `Vary`, in lower case."""
-    return [name.strip().lower() for line in lines for name in line.split(",") if name.strip()]
+            decide(None)  # it ended with nothing whole to share: the others ask for themselves
+            # Collected unfinished, this runs wherever the collector does, and there
+            # is nothing of this request's to put back there.
+            with contextlib.suppress(ValueError):
+                _ANSWERING.reset(mark)
 
 
 def _header_names(what: str, given: object) -> tuple[str, ...]:
@@ -215,7 +221,12 @@ def _header_names(what: str, given: object) -> tuple[str, ...]:
     names = cast("Sequence[object]", given)
     if not all(isinstance(name, str) for name in names):
         raise TypeError(described)
-    return tuple(cast("Sequence[str]", names))
+    texts = cast("Sequence[str]", names)
+    if not all(_A_NAME.fullmatch(name) for name in texts):
+        # Two names in one piece of text, or a name with a space or a colon, would
+        # match no header, and callers it was to tell apart would be taken for one.
+        raise ValueError(described)
+    return tuple(texts)
 
 
 def _whole_bytes(given: object) -> int:

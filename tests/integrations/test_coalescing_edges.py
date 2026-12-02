@@ -314,24 +314,6 @@ async def test_a_response_nobody_is_waiting_for_is_passed_on_as_it_comes() -> No
     assert late.messages[-1]["body"] == b"made"
 
 
-async def test_a_response_someone_is_waiting_for_is_held_until_it_is_whole() -> None:
-    inner, first, second = Slow(), Recorded(), Recorded()
-    app = CoalescingMiddleware(inner)
-    one = asyncio.create_task(app(request_for(), nothing_more, first.take))
-    other = asyncio.create_task(app(request_for(), nothing_more, second.take))
-    await asyncio.sleep(0.01)
-    assert inner.calls == 1
-    assert first.messages == []  # held: the start alone does not say it will end well
-    inner.finish.set()
-    await asyncio.gather(one, other)
-    for sent in (first, second):
-        assert [message["type"] for message in sent.messages] == [
-            "http.response.start",
-            "http.response.body",
-        ]
-        assert sent.messages[1]["body"] == b"made"
-
-
 @pytest.mark.parametrize(
     ("headers", "more"),
     [

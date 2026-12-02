@@ -30,7 +30,9 @@ def create_app(db: Warehouse) -> FastAPI:
     # response is out, asks the warehouse again.
     #
     # Requests are told apart by what they ask for, and by their `Authorization` and
-    # `Cookie` headers, so one caller is never sent what was made for another.
+    # `Cookie` headers, so callers your app tells apart by those are never sent one
+    # another's. Whoever waits is sent what the first request read: keep a route out of
+    # this where a read must see a write that came just before it.
     app.add_middleware(CoalescingMiddleware)
     # --8<-- [end:coalescing]
 

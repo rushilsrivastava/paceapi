@@ -79,12 +79,15 @@ def all_of(headers: Headers, name: str) -> list[str]:
     return [value for each, value in headers if each == name]
 
 
+def of_a_limit(name: str) -> bool:
+    """Whether a header, named in lower case, is a rate limit's: about one request alone."""
+    return name.startswith(_OF_A_LIMIT)
+
+
 def lasting(headers: Headers) -> tuple[tuple[str, str], ...]:
     """The headers that are kept with a response and sent with it again."""
     return tuple(
-        (name, value)
-        for name, value in headers
-        if name not in _NOT_KEPT and not name.startswith(_OF_A_LIMIT)
+        (name, value) for name, value in headers if name not in _NOT_KEPT and not of_a_limit(name)
     )
 
 
