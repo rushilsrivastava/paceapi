@@ -198,7 +198,7 @@ def test_a_response_longer_than_is_kept_is_passed_on_as_it_comes() -> None:
             streamed = client.get("/stream")
             assert streamed.content == b"y" * 4000 + number.encode()
             assert streamed.headers["cache-status"] == MADE
-    with TestClient(site(kept)) as client:  # with room for them, they are kept
+    with TestClient(site(kept, max_body=3001)) as client:  # with just room for it, it is kept
         assert [client.get("/big").content[-1:] for _ in range(2)] == [b"5", b"5"]
 
 
