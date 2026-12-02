@@ -18,7 +18,7 @@ from typing import Final, cast, final
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.stores import _redis_cache_scripts as cache_scripts
 from paceapi.stores import _redis_scripts as scripts
-from paceapi.stores._redis_cache import RedisCache, decodes
+from paceapi.stores._redis_cache import RedisCache, reads_as
 from paceapi.stores._redis_values import (
     OWN_CLOCK_GRACE,
     change,
@@ -95,7 +95,7 @@ class _Server:
     def __init__(self, client: Redis | RedisCluster) -> None:
         self._client = client
         self.cluster = isinstance(client, RedisCluster)
-        self.decodes = decodes(client)
+        self.reads_as = reads_as(client)
 
     async def script(self, name: str, keys: Sequence[str], args: Sequence[str | bytes]) -> object:
         return await _CACHE[name].run(self._client, keys, args)

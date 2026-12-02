@@ -36,8 +36,8 @@ class Server(Protocol):
         ...
 
     @property
-    def decodes(self) -> bool:
-        """Whether the client reads every reply as text, and so cannot hand back other bytes."""
+    def reads_as(self) -> str | None:
+        """The encoding the client reads replies as text in, or `None` if it hands back bytes."""
         ...
 
     async def script(self, name: str, keys: Sequence[str], args: Sequence[str | bytes]) -> object:
@@ -88,7 +88,8 @@ class RedisCache:
         if value is None:
             return None, current
         written_under = tuple(text(under).split("\n")) if text(under) else ()
-        return Entry(_bytes(value), written_under, float(text(left))), current
+        value = _bytes(value, self._server.reads_as)
+        return Entry(value, written_under, float(text(left))), current
 
     async def write(  # noqa: PLR0913 - the protocol's own arguments
         self,
@@ -103,7 +104,8 @@ class RedisCache:
     ) -> bool:
         if renew is not None and seen is not None:
             raise ValueError(RENEW_WITH_SEEN)
-        if self._server.decodes and not _is_text(value):
+        encoding = self._server.reads_as
+        if encoding is not None and not _is_text(value, encoding):
             raise ValueError(_NOT_TEXT)
         near = self._near(key, tokens)
         if renew is not None and not near[tokens.index(renew)]:
@@ -205,27 +207,30 @@ def _sequence(reply: object) -> Sequence[object]:
     return reply  # pyright: ignore[reportUnknownVariableType] - whatever the server sent
 
 
-def decodes(client: object) -> bool:
-    """Whether a redis-py client reads every reply as text: `decode_responses=True`.
+def reads_as(client: object) -> str | None:
+    """The encoding a redis-py client reads every reply as text in: `decode_responses=True`.
 
-    Asked of the client as redis-py's own code asks. Something that
-    stands in for a client and cannot say is taken not to.
+    `None` for a client that hands back bytes. Asked of the client as
+    redis-py's own code asks. Something that stands in for a client and
+    cannot say is taken to hand back bytes.
     """
     encoder: object = getattr(client, "get_encoder", lambda: None)()
-    return bool(getattr(encoder, "decode_responses", False))
+    if not getattr(encoder, "decode_responses", False):
+        return None
+    return str(getattr(encoder, "encoding", "utf-8"))
 
 
-def _is_text(value: bytes) -> bool:
+def _is_text(value: bytes, encoding: str) -> bool:
+    """Whether a client that reads replies in an encoding could hand these bytes back."""
     try:
-        value.decode()
-    except UnicodeDecodeError:
+        return value.decode(encoding).encode(encoding) == value
+    except (UnicodeError, LookupError):
         return False
-    return True
 
 
-def _bytes(value: object) -> bytes:
-    """A value as bytes: a client that decodes replies hands back text."""
-    return value if isinstance(value, bytes) else str(value).encode()
+def _bytes(value: object, encoding: str | None) -> bytes:
+    """A value as bytes: a client that decodes replies hands back text, in its own encoding."""
+    return value if isinstance(value, bytes) else str(value).encode(encoding or "utf-8")
 
 
 def _escaped(prefix: str) -> str:

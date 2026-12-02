@@ -1,22 +1,28 @@
 """Responses kept in front of an app: `ResponseCacheMiddleware`, for routes anyone may read."""
 
 from collections.abc import AsyncIterator
+from typing import Annotated
 
 import anyio
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Header
 from fastapi.testclient import TestClient
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response, StreamingResponse
-from starlette.routing import Route, WebSocketRoute
+from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocket
 
-from paceapi import Cache, RequestHeader
+from paceapi import Cache, ClientIP, RequestHeader, client_ip
 from paceapi.integrations.starlette import ResponseCacheMiddleware
 from tests.integrations.responses import BYPASSED, MADE, STORED, Kept
+
+
+def by_tenant_header(x_tenant: Annotated[str | None, Header()] = None) -> str | None:
+    """A key as FastAPI resolves one: called with the request alone, it would see no header."""
+    return x_tenant
 
 
 class Pages:
@@ -73,7 +79,7 @@ def site(kept: Kept, **options: object) -> Starlette:
         Route("/cookie", pages.cookie),
         Route("/big", pages.big),
         Route("/stream", pages.stream),
-        Route("/small-stream", pages.small_stream),
+        Route("/small-stream", pages.small_stream, methods=["GET", "POST"]),
         Route("/varies", pages.varies),
         Route("/fails", pages.fails),
         WebSocketRoute("/ws", pages.echo),
@@ -121,6 +127,9 @@ def test_a_client_that_has_it_is_told_so_and_one_that_asks_gets_one_made() -> No
         apart = client.get("/hello/ada", headers={"Cache-Control": "no-store"})
         assert apart.text == "hello ada 3"
         assert apart.headers["cache-status"] == BYPASSED
+        # And what nothing is kept of is not held either: it comes as the app sends it.
+        streamed = client.get("/small-stream", headers={"Cache-Control": "no-store"})
+        assert "content-length" not in streamed.headers
         assert client.get("/hello/ada").text == "hello ada 2"
 
 
@@ -144,10 +153,12 @@ def test_only_get_and_head_are_kept() -> None:
         assert posted.text == "hello ada 2"
         assert "cache-status" not in posted.headers  # left quite alone
         assert client.get("/hello/ada").text == "hello ada 3"
-        headed = client.head("/hello/ada")
-        assert headed.headers["cache-status"] == STORED  # kept apart from GET
-        assert client.head("/hello/ada").headers["cache-status"].startswith("paceapi; hit")
-    assert kept.calls == 4
+        # HEAD is left alone as well: a body that was never sent cannot be kept.
+        assert "cache-status" not in client.head("/hello/ada").headers
+        assert "cache-status" not in client.head("/hello/ada").headers
+        # And what is left alone is not held either: it comes as the app sends it.
+        assert "content-length" not in client.post("/small-stream").headers
+    assert kept.calls == 6
 
 
 @pytest.mark.parametrize("says_who", [{"Authorization": "Bearer ada"}, {"Cookie": "session=ada"}])
@@ -168,13 +179,14 @@ def test_a_request_that_says_who_it_is_from_is_passed_on_and_nothing_of_it_kept(
 
 def test_with_a_key_each_caller_has_responses_of_their_own() -> None:
     kept = Kept()
-    with TestClient(site(kept, scope=RequestHeader("Authorization"), private=True)) as client:
+    with TestClient(site(kept, scope=RequestHeader("Authorization"), client_ttl=30)) as client:
         ada, grace = {"Authorization": "Bearer ada"}, {"Authorization": "Bearer grace"}
         assert client.get("/hello/ada", headers=ada).text == "hello ada 1"
         assert client.get("/hello/ada", headers=grace).text == "hello ada 2"
         hers = client.get("/hello/ada", headers=ada)
         assert hers.text == "hello ada 1"
-        assert hers.headers["cache-control"] == "private"
+        # Kept for one caller, it says so to every cache on the way, whatever else it says.
+        assert hers.headers["cache-control"] == "private, max-age=30"
         # With nobody named there is nobody to keep it for.
         assert client.get("/hello/ada").text == "hello ada 3"
         nobody = client.get("/hello/ada")
@@ -273,9 +285,15 @@ def test_what_is_kept_is_invalidated_through_the_namespace() -> None:
     ("options", "message"),
     [
         ({"namespace": Cache(ttl=60)}, "namespace must be a namespace of a cache"),
-        ({"max_body": 0}, "max_body must be a whole number of bytes, at least 1"),
-        ({"max_body": 1.5}, "max_body must be a whole number of bytes, at least 1"),
+        ({"max_body": 0}, "max_body must be at least 1"),
+        ({"max_body": 1.5}, "max_body must be a whole number of bytes"),
+        ({"max_body": True}, "max_body must be a whole number of bytes"),
         ({"scope": "user"}, "scope must be a key"),
+        ({"scope": by_tenant_header}, "by_tenant_header needs more than the connection"),
+        ({"scope": client_ip}, "an address does not say whose a response is"),
+        ({"scope": ClientIP(trusted_proxies=["10.0.0.1"])}, "an address does not say whose"),
+        ({"credentials": "Authorization"}, "credentials must be a list of header names"),
+        ({"credentials": [b"Authorization"]}, "credentials must be a list of header names"),
         ({"resource": ""}, "resource"),
     ],
 )
@@ -356,14 +374,17 @@ def test_an_app_that_never_finishes_its_response_has_what_it_sent_passed_on() ->
     assert kept.watching.told[:2] == ["miss", "miss"]
 
 
-def test_a_request_that_says_who_it_is_from_is_marked_as_passed_on() -> None:
+@pytest.mark.parametrize("says_who", [{"Authorization": "Bearer ada"}, {"Cookie": "session=ada"}])
+def test_a_request_that_says_who_it_is_from_is_marked_as_passed_on(
+    says_who: dict[str, str],
+) -> None:
     kept = Kept()
     whole: Message = {"type": "http.response.body", "body": b"theirs"}
     client = TestClient(through(raw(START, whole), kept))
-    got = client.get("/", headers={"Authorization": "Bearer ada"})
+    got = client.get("/", headers=says_who)
     assert got.text == "theirs"
     assert got.headers["cache-status"] == "ExampleCDN; hit, paceapi; fwd=bypass"
-    assert kept.watching.told == []
+    assert kept.watching.told == []  # passed on before anything was looked for
 
 
 def test_an_app_that_sends_nothing_at_all_sends_nothing_through_this_either() -> None:
@@ -424,3 +445,207 @@ def test_a_response_too_long_to_keep_is_let_go_just_as_the_app_sent_it() -> None
     # In two: what was held goes on with the piece that was one too many, and is the end too.
     assert pieces[1] == {"type": "http.response.body", "body": b"1234567890", "more_body": False}
     assert len(pieces) == 2
+
+
+def test_a_response_is_told_by_what_was_asked_for_wherever_the_app_is_mounted() -> None:
+    # Mounted, the route a request matched is the mount itself: every path under it.
+    kept = Kept()
+    pages = Pages(kept)
+    shop = Starlette(
+        routes=[Route("/{name}", pages.hello)],
+        middleware=[Middleware(ResponseCacheMiddleware, namespace=kept.pages, resource="shop")],
+    )
+    inner = Middleware(ResponseCacheMiddleware, namespace=kept.pages, resource="mounted")
+    app = Starlette(
+        routes=[
+            Mount("/shop", app=shop),
+            Mount("/also", routes=[Route("/{name}", pages.hello)], middleware=[inner]),
+        ]
+    )
+    with TestClient(app) as client:
+        for under in ("/shop", "/also"):
+            tea = client.get(f"{under}/tea").text
+            assert tea.startswith("hello tea")
+            assert client.get(f"{under}/cups").text.startswith("hello cups")  # not the tea
+            assert client.get(f"{under}/tea").text == tea
+
+
+def test_a_response_is_told_by_the_host_that_was_asked() -> None:
+    kept = Kept()
+
+    async def home(request: Request) -> Response:
+        return PlainTextResponse(f"home of {request.headers['host']} {kept.called()}")
+
+    with TestClient(through(Starlette(routes=[Route("/", home)]), kept)) as client:
+        ours = client.get("/", headers={"Host": "a.example.org"}).text
+        assert ours == "home of a.example.org 1"
+        assert client.get("/", headers={"Host": "b.example.org"}).text == "home of b.example.org 2"
+        assert client.get("/", headers={"Host": "A.Example.org"}).text == ours  # a name has no case
+
+
+def test_a_key_that_names_nobody_is_as_good_as_none() -> None:
+    kept = Kept()
+
+    async def blank(request: Request) -> str | None:
+        return "  " if "x-blank" in request.headers else None
+
+    with TestClient(site(kept, scope=blank)) as client:
+        for headers in ({"X-Blank": "1"}, {}):
+            assert client.get("/hello/ada", headers=headers).headers["cache-status"] == BYPASSED
+    assert kept.calls == 2
+
+
+def test_other_headers_that_say_who_a_request_is_from_can_be_named() -> None:
+    kept = Kept()
+    with TestClient(site(kept)) as client:
+        # Not known to say who: kept for anyone, and sent to anyone. The docstring says so.
+        assert client.get("/hello/ada", headers={"X-API-Key": "ada"}).text == "hello ada 1"
+        assert client.get("/hello/ada", headers={"X-API-Key": "grace"}).text == "hello ada 1"
+    named = ["Authorization", "Cookie", "X-API-Key"]
+    with TestClient(site(kept, credentials=named)) as client:
+        assert client.get("/hello/ada").text == "hello ada 2"
+        theirs = client.get("/hello/ada", headers={"x-api-key": "ada"})
+        assert theirs.text == "hello ada 3"
+        assert theirs.headers["cache-status"] == BYPASSED
+        # Whoever keeps this further on is told what it was answered by.
+        assert client.get("/hello/ada").headers["vary"] == "Authorization, Cookie, X-API-Key"
+    with TestClient(site(kept, vary=["Accept-Language"])) as client:
+        assert client.get("/varies").headers["vary"] == "Accept-Language, Authorization, Cookie"
+
+
+def test_a_time_to_live_of_the_middlewares_own_comes_before_the_namespaces() -> None:
+    kept = Kept()
+    with TestClient(site(kept, ttl=5)) as client:
+        assert client.get("/hello/ada").text == "hello ada 1"
+        assert client.get("/hello/ada").headers["cache-status"] == "paceapi; hit; ttl=5"
+        kept.clock.advance(6)
+        assert client.get("/hello/ada").text == "hello ada 2"
+
+
+def record() -> tuple[list[Message], Send, Receive]:
+    sent: list[Message] = []
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b""}
+
+    return sent, send, receive
+
+
+SCOPE: Scope = {"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": []}
+
+
+def test_a_response_is_sent_on_as_soon_as_it_is_whole_and_not_when_the_app_is_done() -> None:
+    # What an app does after its last byte, a background task for one, is no part of
+    # its response: the client is not kept waiting for it.
+    kept = Kept()
+    sent, send, receive = record()
+    order: list[str] = []
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"all of it"})
+        order.append(f"sent {len(sent)} before its task")
+        msg = "the task after it failed"
+        raise RuntimeError(msg)
+
+    async def run() -> None:
+        with pytest.raises(RuntimeError, match="the task after it failed"):
+            await through(app, kept)(SCOPE, receive, send)
+        await through(app, kept)(SCOPE, receive, send)  # kept all the same, and sent from there
+
+    anyio.run(run)
+    assert order == ["sent 2 before its task"]
+    assert [each["type"] for each in sent] == ["http.response.start", "http.response.body"] * 2
+    assert (b"cache-status", b"paceapi; hit; ttl=60") in sent[2]["headers"]
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        {"status": 200, "headers": [(b"content-type", b"text/event-stream; charset=utf-8")]},
+        {"status": 200, "headers": [(b"Content-Length", b"70000")]},  # longer than is kept
+        {"status": 404, "headers": []},
+        {"status": 200, "headers": [(b"set-cookie", b"session=ada")]},
+        {"status": 200, "headers": [(b"cache-control", b"no-store")]},
+        {"status": 200, "headers": [(b"vary", b"Accept-Language")]},
+        {"status": 200, "headers": [], "trailers": True},
+    ],
+)
+def test_a_response_that_will_not_be_kept_is_not_held_at_all(start: Message) -> None:
+    # Events sent as they happen, above all: held, the client would see none of them.
+    kept = Kept()
+    sent, send, receive = record()
+    seen: list[int] = []
+    first: Message = {"type": "http.response.body", "body": b"data: 1\n\n", "more_body": True}
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", **start})
+        await send(first)
+        seen.append(len(sent))  # how much had reached the client while more was to come
+        await send({"type": "http.response.body", "body": b"data: 2\n\n"})
+
+    async def run() -> None:
+        await through(app, kept, max_body=65_536)(SCOPE, receive, send)
+
+    anyio.run(run)
+    assert seen == [2]
+    assert sent[1] == first
+    assert kept.watching.told == ["miss"]
+
+
+def test_what_an_app_sends_before_its_response_starts_is_passed_on_and_the_response_kept() -> None:
+    # As Starlette's templates do under a test client. A test could not see caching otherwise.
+    kept = Kept()
+    sent, send, receive = record()
+    note: Message = {"type": "http.response.debug", "info": {"template": "home.html"}}
+    start: Message = {"type": "http.response.start", "status": 200, "headers": []}
+    body: Message = {"type": "http.response.body", "body": b"home"}
+
+    async def run() -> None:
+        for _ in range(2):
+            await through(raw(note, start, body), kept)(SCOPE, receive, send)
+
+    anyio.run(run)
+    assert sent[0] == note
+    assert kept.watching.told == ["miss", "set", "hit"]
+
+
+def test_header_names_are_taken_without_their_case() -> None:
+    kept = Kept()
+    start: Message = {
+        "type": "http.response.start",
+        "status": 200,
+        "headers": [(b"ETag", b'"own"'), (b"Vary", b"Accept"), (b"Content-Length", b"4")],
+    }
+    body: Message = {"type": "http.response.body", "body": b"home"}
+    client = TestClient(through(raw(start, body), kept, vary=["Accept"]))
+    for _ in range(2):
+        got = client.get("/")
+        assert got.headers.get_list("etag") == ['"own"']
+        assert got.headers.get_list("vary") == ["Accept, Authorization, Cookie"]
+        assert got.headers.get_list("content-length") == ["4"]
+        assert len(got.headers.get_list("cache-status")) == 1
+
+
+def test_an_app_that_starts_twice_or_sends_a_body_first_is_passed_on_as_it_is() -> None:
+    kept = Kept()
+    sent, send, receive = record()
+    start: Message = {"type": "http.response.start", "status": 200, "headers": []}
+    body: Message = {"type": "http.response.body", "body": b"home"}
+
+    async def run() -> None:
+        await through(raw(start, start, body), kept)(SCOPE, receive, send)
+        await through(raw(body, start, body), kept)(SCOPE, receive, send)
+
+    anyio.run(run)
+    assert [each["type"].rpartition(".")[2] for each in sent] == [
+        "start",
+        "start",
+        "body",  # the first app, let go when it started again
+        "body",
+        "start",
+        "body",  # the second: its early body passed on, and then a response like any other
+    ]

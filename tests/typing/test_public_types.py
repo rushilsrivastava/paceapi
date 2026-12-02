@@ -745,8 +745,8 @@ def test_a_middleware_that_keeps_responses_takes_a_namespace() -> None:
         ttl=30,
         scope=RequestHeader("X-API-Key"),
         client_ttl=10,
-        private=True,
         vary=["Accept-Language"],
+        credentials=["Authorization", "Cookie", "X-API-Key"],
         max_body=65_536,
     )
     assert_type(kept, ResponseCacheMiddleware)

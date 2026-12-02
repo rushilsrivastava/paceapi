@@ -8,7 +8,7 @@ from typing import cast
 import pytest
 from redis.asyncio import Redis, RedisCluster
 
-from paceapi.stores._redis_cache import RedisCache
+from paceapi.stores._redis_cache import RedisCache, reads_as
 from paceapi.stores.caching import CacheStore, LockingStore
 from paceapi.stores.redis import RedisStore
 from tests.stores.cache_conformance import CacheStoreContract
@@ -135,6 +135,51 @@ async def test_on_a_cluster_a_token_in_another_slot_can_be_renewed_with_a_write_
     assert last != after
 
 
+async def test_a_client_that_decodes_replies_its_own_way_hands_back_what_was_written(
+    prefix: str,
+) -> None:
+    # Told to read replies as Latin-1, a client turns each byte into one character:
+    # written back the same way, any bytes at all come back as they went in.
+    client = Redis.from_url(  # pyright: ignore[reportUnknownMemberType]
+        address("redis8", SERVERS["redis8"]), decode_responses=True, encoding="latin-1"
+    )
+    try:
+        store = RedisStore(client)
+        key, token = f"{{{prefix}}}:c:a", f"{{{prefix}}}:t"
+        for value in ("Zoë ☕".encode(), b"\x80\x04 a pickle"):
+            await store.write(key, value, tokens=[token], seen=None, ttl=60.0, now=None)
+            entry, _ = await store.read(key, [token], now=None)
+            assert entry is not None
+            assert entry.value == value
+    finally:
+        await client.aclose()
+
+
+async def test_a_refused_value_changes_nothing_on_a_cluster_either(prefix: str) -> None:
+    # A token in another slot is renewed by a command of its own before the write: not for
+    # a value that is going to be refused.
+    client = RedisCluster.from_url(address("cluster", CLUSTER), decode_responses=True)
+    try:
+        store = RedisStore(client)
+        key, near, far = f"{{{prefix}}}:c:a", f"{{{prefix}}}:t", f"{{{prefix}-elsewhere}}:t"
+        _, before = await store.read(key, [far, near], now=None)
+        with pytest.raises(ValueError, match="decode_responses=True"):
+            await store.write(
+                key, b"\x80 not text", tokens=[far, near], seen=None, ttl=60.0, now=None, renew=far
+            )
+        _, after = await store.read(key, [far, near], now=None)
+        assert after == before
+    finally:
+        await client.aclose()
+
+
+def test_something_that_stands_in_for_a_client_is_taken_not_to_decode() -> None:
+    assert reads_as(object()) is None
+    assert reads_as(Redis(decode_responses=True)) == "utf-8"
+    assert reads_as(Redis(decode_responses=True, encoding="latin-1")) == "latin-1"
+    assert reads_as(Redis()) is None
+
+
 async def test_a_client_that_decodes_replies_can_keep_text(prefix: str) -> None:
     client = Redis.from_url(address("redis8", SERVERS["redis8"]), decode_responses=True)  # pyright: ignore[reportUnknownMemberType]
     try:
@@ -198,7 +243,7 @@ class Odd:
     """A server that answers the cache's script with something the script never gives."""
 
     cluster = False
-    decodes = False
+    reads_as = None
 
     async def script(self, name: str, keys: Sequence[str], args: Sequence[str | bytes]) -> object:
         return "OK"

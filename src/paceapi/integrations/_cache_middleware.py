@@ -1,6 +1,6 @@
 """Keeping responses in front of an app: `ResponseCacheMiddleware`."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import cast, final
 
 from starlette.requests import Request
@@ -9,8 +9,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from paceapi.cache._http import Come, cache_status
 from paceapi.cache.namespace import Namespace
-from paceapi.integrations._response_options import SAFE, SAYS_WHO
-from paceapi.keys import Key, resolve
+from paceapi.integrations._held import Held, saying
+from paceapi.integrations._kept_responses import all_of, may_be_kept
+from paceapi.integrations._responses import route_of
+from paceapi.keys import ClientIP, Key, resolve, takes_connection
+
+_EVENTS = "text/event-stream"
+"""The content type of a response that is sent a piece at a time for as long as it lasts."""
 
 
 @final
@@ -24,24 +29,45 @@ class ResponseCacheMiddleware:
 
     It answers before the app is reached, and so before anything in the
     app has asked who the request is from. So it is for what is the same
-    for everyone: a request that carries `Authorization` or a cookie is
-    passed on, and nothing is read or kept for it. For a route that is
-    someone's own, use
-    [`Namespace.response`][paceapi.cache.namespace.Namespace.response] on
-    the endpoint, which runs after the route's dependencies. Or give
-    `scope` a key, and each caller it names has responses of their own.
+    for everyone. A request that carries `Authorization` or a cookie is
+    passed on, and nothing is read or kept for it.
 
-    Only GET and HEAD are kept. A response is told by its path and query,
-    and by the request headers named in `vary`. It is kept and sent again
-    as [`Namespace.response`][paceapi.cache.namespace.Namespace.response]
+    **It knows a caller only by those two headers.** If your app tells
+    callers apart by anything else, an `X-API-Key` header for one, name it
+    in `credentials`, or what is kept for one caller is sent to the next.
+    A caller told apart by address, or by a client certificate, cannot be
+    seen from here at all: keep such routes on the endpoint instead, with
+    [`Namespace.response`][paceapi.cache.namespace.Namespace.response],
+    which runs after the route's dependencies.
+
+    With `scope`, each caller it names has responses of their own, sent
+    with `Cache-Control: private`. The key decides alone then: the
+    headers above are no longer looked at, so it must name the user, as a
+    token or an API key does, and never an address many users share.
+
+    Only GET is kept. A response is told by the host and path that were
+    asked for, the query, and the request headers named in `vary`. It is
+    kept and sent again as
+    [`Namespace.response`][paceapi.cache.namespace.Namespace.response]
     keeps one that an endpoint built: its status, headers and bytes, with
     an `ETag`, a 304 for a client that has it, `Cache-Status`, and a
     request's `no-cache` and `no-store` honoured. A response that did not
     succeed, sets a cookie or says `no-store` is not kept, and neither is
     one whose own `Vary` names a header that `vary` does not.
 
-    The app's response is held until it is whole, so that it can be kept.
-    One longer than `max_body` is let through as it comes, and not kept.
+    That last rule decides where this goes among your middleware. One
+    that adds `Vary` to every response, as Starlette's `CORSMiddleware`
+    does with `Origin` and `GZipMiddleware` with `Accept-Encoding`, must
+    either be outside this one, or have its header named in `vary`:
+    otherwise nothing is ever kept.
+
+    A response that may be kept is held until its last byte, and then
+    kept and sent on at once: what the app does afterwards, a background
+    task for one, is not waited for, and is not done again when the
+    response is sent from here. A response that will not be kept is not
+    held at all: one that says so in its status or headers, an event
+    stream, and one that says it is longer than `max_body`. One that
+    turns out longer is let go as soon as it is.
 
     Args:
         app: The app to wrap.
@@ -51,18 +77,21 @@ class ResponseCacheMiddleware:
         ttl: How many seconds to keep a response, if not the namespace's
             own.
         scope: Who a request is from: a key, as a limit's, called with the
-            request. Each caller it names has responses of their own, and
-            a request it names nobody for is passed on.
+            request alone. Each caller it names has responses of their
+            own, and a request it names nobody for is passed on.
         client_ttl: How many seconds whoever receives a response may keep
             it, sent as `Cache-Control: max-age`.
-        private: Whether to send `Cache-Control: private`.
         vary: Request headers the responses depend on.
+        credentials: The request headers that say who a request is from.
+            Without `scope`, a request that carries one is passed on, and
+            they are sent as `Vary`.
         max_body: The longest body, in bytes, that is held and kept.
 
     Raises:
-        TypeError: If an option is of the wrong kind, or no time to live
-            is known.
-        ValueError: If a time or `max_body` is out of range.
+        TypeError: If an option is of the wrong kind, no time to live is
+            known, or `scope` is a key that needs more than the request,
+            or an address.
+        ValueError: If a time is out of range or `max_body` is less than 1.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and keyword-only
@@ -74,145 +103,103 @@ class ResponseCacheMiddleware:
         ttl: float | None = None,
         scope: Key | None = None,
         client_ttl: float | None = None,
-        private: bool = False,
         vary: Sequence[str] = (),
+        credentials: Sequence[str] = ("Authorization", "Cookie"),
         max_body: int = 1_048_576,
     ) -> None:
         self._app = app
         self._key = _a_key(scope)
         self._most = _whole_bytes(max_body)
+        self._credentials = _header_names(credentials)
+        # Whoever keeps a response further on is told what it was answered by.
+        self._varying = (*vary, *(() if scope is not None else self._credentials))
         kept = _a_namespace(namespace).response(
             resource,
             scope=None if scope is None else "whose",
+            key=_asked_for,
             ttl=ttl,
             client_ttl=client_ttl,
-            private=private,
-            vary=vary,
+            private=scope is not None,
+            vary=self._varying,
+            methods=("GET",),
         )
-        self._answer = kept(self._from_the_app)
+        self._route = route_of(kept(_asked))
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Answer a request with what is kept, or pass it on to the app."""
-        if scope["type"] != "http" or scope["method"] not in SAFE:
+        if scope["type"] != "http" or scope["method"] != "GET":
             await self._app(scope, receive, send)
             return
         request = Request(scope, receive)
         whose: str | None = None
         if self._key is not None:
-            whose = await resolve(self._key, request)
-        elif any(name in request.headers for name in SAYS_WHO):
+            named = await resolve(self._key, request)
+            whose = named if named and named.strip() else None
+        elif any(name in request.headers for name in self._credentials):
             # Made for whoever it names, perhaps. Kept, it would be sent to everyone.
-            await self._app(scope, receive, _Marked(send, "bypass").send)
+            await self._app(scope, receive, _marking(send, "bypass"))
             return
-        response = await self._answer(request, whose, send)
-        await response(scope, receive, send)
+        kept, asking = await self._route.look(request, None, {"request": request, "whose": whose})
+        if asking is None:
+            await cast("Response", kept)(scope, receive, send)
+            return
+        if asking.target is None:
+            await self._app(scope, receive, _marking(send, asking.come))
+            return
 
-    async def _from_the_app(
-        self,
-        request: Request,
-        whose: str | None,  # noqa: ARG002 - read by the decorator: whose response it is
-        send: Send,
-    ) -> Response:
-        """Get the app's response to a request: whole, or already sent."""
-        held = _Held(send, self._most)
-        await self._app(request.scope, request.receive, held.send)
-        return await held.response()
+        async def whole(response: Response) -> None:
+            answer = await self._route.keep(asking, response, request, None, ())
+            await cast("Response", answer)(scope, receive, send)
+
+        held = Held(send, self._most, asking.come, self._worth_holding(whose), whole)
+        await self._app(scope, receive, held.send)
+        await held.over()
+
+    def _worth_holding(
+        self, whose: str | None
+    ) -> Callable[[Message, Sequence[tuple[str, str]]], bool]:
+        """Make what says, from how a response starts, whether it could be kept at all."""
+
+        def could_be_kept(start: Message, headers: Sequence[tuple[str, str]]) -> bool:
+            if start.get("trailers") or not may_be_kept(
+                start["status"], headers, for_one=whose is not None, varying=self._varying
+            ):
+                return False
+            if any(
+                kind.partition(";")[0].strip().lower() == _EVENTS
+                for kind in all_of(headers, "content-type")
+            ):
+                return False
+            lengths = all_of(headers, "content-length")
+            return not lengths or (
+                lengths[0].isascii() and lengths[0].isdigit() and int(lengths[0]) <= self._most
+            )
+
+        return could_be_kept
 
 
-@final
-class _Marked:
-    """What sends an app's response on, saying in `Cache-Status` how it was come by."""
+async def _asked(request: Request, whose: str | None) -> None: ...  # stands for the app
 
-    def __init__(self, send: Send, come: Come) -> None:
-        self._send = send
-        self._come: Come = come
 
-    async def send(self, message: Message) -> None:
+def _asked_for(request: Request) -> list[str]:
+    """What a request asks for: the host, and the path within it, wherever the app is mounted."""
+    scope = request.scope
+    return [
+        request.headers.get("host", "").lower(),
+        str(scope.get("root_path", "")),
+        str(scope["path"]),
+    ]
+
+
+def _marking(send: Send, come: Come) -> Send:
+    """Make what sends an app's response on, saying in `Cache-Status` how it was come by."""
+
+    async def marked(message: Message) -> None:
         if message["type"] == "http.response.start":
-            message = _saying(message, self._come)
-        await self._send(message)
+            message = saying(message, cache_status(come))
+        await send(message)
 
-
-@final
-class _Held:
-    """An app's response, held until it is whole, or let through once it cannot be kept."""
-
-    def __init__(self, send: Send, most: int) -> None:
-        self._send = send
-        self._most = most
-        self._start: Message | None = None
-        self._body = bytearray()
-        self._whole = False
-        self._through = False
-
-    async def send(self, message: Message) -> None:
-        """Take one message of the response from the app."""
-        if self._through:
-            await self._send(message)
-        elif message["type"] == "http.response.start" and self._start is None:
-            self._start = message
-        elif self._whole:
-            pass  # whatever an app sends after the end of its response is no part of it
-        elif message["type"] == "http.response.body" and self._start is not None:
-            self._body += message.get("body", b"")
-            self._whole = not message.get("more_body", False)
-            if len(self._body) > self._most:
-                await self._let_go()
-        else:
-            # Something else: trailers, a file for the server to send. Nothing to keep.
-            await self._let_go()
-            await self._send(message)
-
-    async def response(self) -> Response:
-        """The response, now that the app is done: whole, or one that has been sent already."""
-        if self._start is None or not self._whole or self._through:
-            await self._let_go()
-            return _Sent()
-        response = Response(bytes(self._body), self._start["status"])
-        length = [pair for pair in response.raw_headers if pair[0] == b"content-length"]
-        theirs = list(self._start.get("headers", []))
-        if any(name.lower() == b"content-length" for name, _ in theirs):
-            length = []  # the app said how long it is
-        # A response that came in pieces is whole now, and is sent as one of a known length.
-        response.raw_headers = [*theirs, *length]
-        return response
-
-    async def _let_go(self) -> None:
-        """Send on what has been held, and from now on whatever comes."""
-        if self._through:
-            return
-        self._through = True
-        if self._start is not None:
-            await self._send(_saying(self._start, "miss"))
-            if self._body or self._whole:
-                more = not self._whole
-                await self._send(
-                    {"type": "http.response.body", "body": bytes(self._body), "more_body": more}
-                )
-            self._body.clear()
-
-
-@final
-class _Sent(Response):
-    """A response that has been sent already: there is nothing left to send, or to keep."""
-
-    def __init__(self) -> None:
-        self.status_code = 200
-        self.background = None
-        self.raw_headers = []
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Send nothing more."""
-
-
-def _saying(start: Message, come: Come) -> Message:
-    """The message that starts a response, with how this cache came by it added to it."""
-    headers = list(start.get("headers", []))
-    theirs = [value.decode("latin-1") for name, value in headers if name.lower() == b"cache-status"]
-    headers = [pair for pair in headers if pair[0].lower() != b"cache-status"]
-    said = cache_status(come, before=", ".join(theirs) or None)
-    headers.append((b"cache-status", said.encode("latin-1")))
-    return {**start, "headers": headers}
+    return marked
 
 
 def _a_namespace(given: object) -> Namespace:
@@ -226,14 +213,46 @@ def _a_namespace(given: object) -> Namespace:
 
 
 def _a_key(given: object) -> Key | None:
-    if given is not None and not callable(given):
+    if given is None:
+        return None
+    if not callable(given):
         msg = f"scope must be a key, something to call with the request; got {given!r}."
         raise TypeError(msg)
-    return cast("Key | None", given)
+    key = cast("Key", given)
+    if isinstance(key, ClientIP):
+        msg = (
+            "scope must say whose a response is, and an address does not say whose a response "
+            "is: everyone behind it would be sent the first one's. Use a key that names the "
+            "user, such as RequestHeader('X-API-Key')."
+        )
+        raise TypeError(msg)
+    if not takes_connection(key):
+        name = getattr(key, "__name__", repr(key))
+        msg = (
+            f"The key {name} needs more than the connection, and here a key is called with "
+            "the request alone. A key that takes other parameters is resolved by FastAPI: "
+            "keep such a route on its endpoint, with Namespace.response and scope=."
+        )
+        raise TypeError(msg)
+    return key
+
+
+def _header_names(given: object) -> tuple[str, ...]:
+    if isinstance(given, str) or not isinstance(given, Sequence):
+        msg = f"credentials must be a list of header names; got {given!r}."
+        raise TypeError(msg)
+    names = cast("Sequence[object]", given)
+    if not all(isinstance(name, str) for name in names):
+        msg = f"credentials must be a list of header names; got {given!r}."
+        raise TypeError(msg)
+    return tuple(cast("Sequence[str]", names))
 
 
 def _whole_bytes(given: object) -> int:
-    if isinstance(given, bool) or not isinstance(given, int) or given < 1:
-        msg = f"max_body must be a whole number of bytes, at least 1; got {given!r}."
+    if isinstance(given, bool) or not isinstance(given, int):
+        msg = f"max_body must be a whole number of bytes; got {given!r}."
+        raise TypeError(msg)
+    if given < 1:
+        msg = f"max_body must be at least 1; got {given!r}."
         raise ValueError(msg)
     return given

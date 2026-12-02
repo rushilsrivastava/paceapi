@@ -1,15 +1,41 @@
 """Which responses are kept, as what, and how a kept one is built again."""
 
 from collections.abc import Buffer, Sequence
-from typing import Final, cast
+from dataclasses import KW_ONLY, dataclass
+from typing import Final, cast, final
 
 from starlette.responses import Response
 
-from paceapi.cache._http import directives, etag
+from paceapi.cache._http import directives, etag, vary
 from paceapi.cache._kept import Kept
 
 type Headers = Sequence[tuple[str, str]]
 """A response's headers, names in lower case."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Said:
+    """What a route says of its responses, to the clients and caches they pass.
+
+    Attributes:
+        cache_control: The `Cache-Control` of a response that is kept, if
+            nothing else has given it one.
+        private: Whether every response is for one user.
+        varying: The request headers the responses depend on.
+        allowed: The methods whose responses are kept.
+        outside: The request headers that put a request outside what the
+            route keeps: those that say who it is from, where nothing
+            tells one caller's response from another's.
+    """
+
+    cache_control: str | None
+    _: KW_ONLY
+    private: bool
+    varying: tuple[str, ...]
+    allowed: frozenset[str]
+    outside: tuple[str, ...]
+
 
 _NOT_KEPT: Final = frozenset(
     {
@@ -124,4 +150,37 @@ def rebuilt(status: int, body: bytes, headers: Headers) -> Response:
     response = Response(body, status)
     for name, value in headers:
         response.headers.append(name, value)
+    return response
+
+
+def dressed(response: Response, said: Said, status: str, tag: str | None) -> Response:
+    """Put on a response what the route says of it, and how this cache came by it.
+
+    A `Cache-Control` that is there already stands, with `private`
+    added if the route says so and it does not. A response that is
+    not kept is not said to be good for any length of time. What the
+    response varies by already is added to, never replaced.
+
+    Args:
+        response: The response.
+        said: What its route says of its responses.
+        status: Its `Cache-Status`, as far as this cache goes.
+        tag: Its entity tag, or `None` for a response that is not kept.
+    """
+    have = headers_of(response)
+    controls = all_of(have, "cache-control")
+    if not controls:
+        ours = said.cache_control if tag is not None else None
+        ours = ours or ("private" if said.private else None)
+        if ours is not None:
+            response.headers["cache-control"] = ours
+    elif said.private and "private" not in directives(controls):
+        response.headers["cache-control"] = ", ".join([*controls, "private"])
+    varied = vary(", ".join(all_of(have, "vary")) or None, said.varying)
+    if varied is not None:
+        response.headers["vary"] = varied
+    if tag is not None:
+        response.headers["etag"] = tag
+    theirs = all_of(have, "cache-status")
+    response.headers["cache-status"] = ", ".join([*theirs, status])
     return response
