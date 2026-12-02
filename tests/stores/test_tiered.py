@@ -1,6 +1,7 @@
 """A store that keeps what it read from another in memory for a moment."""
 
 import asyncio
+import copy
 from collections.abc import Sequence
 from typing import cast
 
@@ -70,25 +71,29 @@ async def kept(store: CacheStore, key: str = "c:a", value: bytes = b"one") -> tu
 class TestTieredStore(CacheStoreContract):
     @pytest.fixture
     def store(self) -> TieredStore:
-        return TieredStore(MemoryStore(max_cached=50), local_ttl=2.0)
+        self.behind = MemoryStore(max_cached=50)
+        return TieredStore(self.behind, local_ttl=2.0)
+
+    async def forget(self, store: CacheStore, token: str) -> None:
+        for number in range(200):  # pushes the token out of the store behind
+            name = f"t:other:{number}"
+            await self.behind.write(
+                f"c:{number}", b"v", tokens=[name], seen=None, ttl=60.0, now=1000.0
+            )
 
     async def test_a_token_that_was_dropped_comes_back_with_a_value_it_never_had(
         self, store: CacheStore
     ) -> None:
         # The one rule a tiered store relaxes, and only for as long as it says: a token the
         # store behind dropped is another's change, and is seen once the copy's time is up.
-        behind = MemoryStore(max_cached=50)
-        tiered = TieredStore(behind, local_ttl=2.0)
-        await tiered.write("c:a", b"value", tokens=["t:kept"], seen=None, ttl=60.0, now=1000.0)
-        entry, (before,) = await tiered.read("c:a", ["t:kept"], now=1000.0)
+        await store.write("c:a", b"value", tokens=["t:kept"], seen=None, ttl=60.0, now=1000.0)
+        entry, (before,) = await store.read("c:a", ["t:kept"], now=1000.0)
         assert entry is not None
-        for number in range(200):  # pushes the token out of the store behind
-            name = f"t:other:{number}"
-            await behind.write(f"c:{number}", b"v", tokens=[name], seen=None, ttl=60.0, now=1000.0)
-        entry, (still,) = await tiered.read("c:a", ["t:kept"], now=1001.9)
+        await self.forget(store, "t:kept")
+        entry, (still,) = await store.read("c:a", ["t:kept"], now=1001.9)
         assert entry is not None
         assert still == before
-        entry, (after,) = await tiered.read("c:a", ["t:kept"], now=1002.0)
+        entry, (after,) = await store.read("c:a", ["t:kept"], now=1002.0)
         assert after != before
         assert entry is None or entry.tokens != (after,)
 
@@ -335,6 +340,10 @@ async def test_a_lock_is_the_store_behinds_and_a_store_with_none_gives_none() ->
     assert await behind.acquire("lock:a", ttl=30.0) is None
     assert not hasattr(TieredStore(Behind()), "acquire")
     assert not hasattr(store, "something_else")
+    assert cast("LockingStore", copy.copy(store)).acquire == behind.acquire
+    # As when it is being copied or unpickled, with no store behind yet: it does not go
+    # round in circles looking for one.
+    assert not hasattr(TieredStore.__new__(TieredStore), "acquire")
     report = Cache(TieredStore(Behind()), ttl=60).namespace("report")
     with pytest.raises(TypeError, match="TieredStore cannot hold a lock"):
         report.cached("monthly", lock=True)
@@ -342,16 +351,24 @@ async def test_a_lock_is_the_store_behinds_and_a_store_with_none_gives_none() ->
 
 def test_it_is_a_cache_store_and_not_a_limiters() -> None:
     store = TieredStore(MemoryStore())
-    # The type checkers refuse it: the two comments below are errors if they are not needed.
-    Limiter(store)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    assert not hasattr(store, "apply")  # and it has none of a limiter's store's methods
+    assert not hasattr(store, "apply")
+    # The type checkers refuse it (the two comments below are errors if they are not
+    # needed), and so does a limiter when it is made: one that could not count would let
+    # every request through.
+    with pytest.raises(TypeError, match="TieredStore has no apply"):
+        Limiter(store)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize(
     ("options", "message"),
     [
         ({"local_ttl": 0}, "local_ttl must be more than zero and finite"),
+        ({"local_ttl": -1}, "local_ttl must be more than zero and finite"),
+        ({"local_ttl": float("inf")}, "local_ttl must be more than zero and finite"),
+        ({"local_ttl": float("nan")}, "local_ttl must be more than zero and finite"),
         ({"local_ttl": "2"}, "local_ttl must be a number of seconds"),
+        ({"local_ttl": True}, "local_ttl must be a number of seconds"),
+        ({"max_entries": True}, "max_entries must be a whole number, at least 1"),
         ({"max_entries": 0}, "max_entries must be a whole number, at least 1"),
         ({"max_entries": 1.5}, "max_entries must be a whole number, at least 1"),
     ],

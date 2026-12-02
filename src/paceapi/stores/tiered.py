@@ -4,7 +4,7 @@ import math
 import time
 from collections import OrderedDict
 from collections.abc import Sequence
-from typing import Final, NamedTuple, cast, final
+from typing import TYPE_CHECKING, Final, NamedTuple, cast, final
 
 from paceapi.stores.caching import CacheStore, Entry
 
@@ -18,6 +18,7 @@ class _Copy(NamedTuple):
     value: bytes
     names: tuple[str, ...]
     tokens: tuple[str, ...]
+    since: float
     until: float
     expires: float
     born: int
@@ -37,17 +38,26 @@ class TieredStore:
 
     What it gives up is exactly this: for up to `local_ttl` seconds after
     *another* process invalidates something, this process can still serve
-    the copy it has. The process that makes a change sees it at once. A
-    value made from a copy that was out of date is still not kept: the
-    store behind is asked, and says the tokens no longer stand. So it
-    suits what is read much more than it is changed, and not what must be
-    read as written by every worker. Choose it for one cache, and give
-    another cache the store itself.
+    the copy it has. The process that makes a change goes by its copies
+    no more from the moment it asks for the change, whether or not the
+    store behind answers. A value made from a copy that was out of date
+    is still not kept: the store behind is asked, and says the tokens no
+    longer stand. So it suits what is read much more than it is changed,
+    and not what must be read as written by every worker. Choose it for
+    one cache, and give another cache the store itself.
+
+    Two more things follow from a copy being this process's own. With
+    `refresh_after=` and `lock=True`, a value is made again once by each
+    process that holds a copy of it, and not once among them all: after
+    taking the lock, a process looks at its own copy, which is still due.
+    And a copy is timed by the clock its cache was given: one read at a
+    later time than now, as when a clock is put back, is not gone by.
 
     Memory is bounded by number and not by size: at `max_entries` copies,
-    the one read longest ago makes room.
+    the one read longest ago makes room. A copy whose time is up stays in
+    memory until it is asked for again or makes room for another.
 
-    It is a cache's store only, and cannot be a limiter's. A lock is the
+    It is a cache's store only, and a limiter refuses it. A lock is the
     store's behind, where it has them.
 
     Args:
@@ -79,11 +89,15 @@ class TieredStore:
         self._changed: OrderedDict[str, int] = OrderedDict()
         self._forgotten = 0
 
-    def __getattr__(self, name: str) -> object:
-        """Hold a lock in the store behind, if it can hold one."""
-        if name in {"acquire", "release"}:
-            return cast("object", getattr(self._store, name))
-        raise AttributeError(name)
+    if TYPE_CHECKING:
+        pass  # to a type checker, a name that is not here stays an error
+    else:
+
+        def __getattr__(self, name: str) -> object:
+            """Hold a lock in the store behind, if it can hold one."""
+            if name in {"acquire", "release"}:
+                return cast("object", getattr(self._store, name))
+            raise AttributeError(name)
 
     async def read(
         self, key: str, tokens: Sequence[str], *, now: float | None
@@ -93,7 +107,8 @@ class TieredStore:
         names = tuple(tokens)
         copy = self._copies.get(key)
         if copy is not None:
-            if copy.names == names and at < min(copy.until, copy.expires) and self._stands(key):
+            within = copy.since <= at < min(copy.until, copy.expires)
+            if copy.names == names and within and self._stands(key):
                 self._copies.move_to_end(key)
                 return Entry(copy.value, copy.tokens, copy.expires - at), copy.tokens
             del self._copies[key]
@@ -102,7 +117,7 @@ class TieredStore:
         if entry is not None and entry.tokens == current:
             life = at + entry.expires_in
             self._remember(
-                key, _Copy(entry.value, names, current, at + self._local_ttl, life, born)
+                key, _Copy(entry.value, names, current, at, at + self._local_ttl, life, born)
             )
         return entry, current
 
@@ -130,7 +145,7 @@ class TieredStore:
             # The store behind has just said those tokens stand. Written under the
             # tokens "as they are", what they are is not known here.
             copy = _Copy(
-                value, tuple(tokens), tuple(seen), at + self._local_ttl, at + ttl, born + 1
+                value, tuple(tokens), tuple(seen), at, at + self._local_ttl, at + ttl, born + 1
             )
             self._remember(key, copy)
         return kept
@@ -180,7 +195,8 @@ class TieredStore:
                 self._changed.pop(name, None)
                 self._changed[name] = self._changes
         while len(self._changed) > self._most:
-            _, self._forgotten = self._changed.popitem(last=False)
+            _, gone = self._changed.popitem(last=False)
+            self._forgotten = max(self._forgotten, gone)  # a sweep may have forgotten more
 
 
 def _a_store(store: object) -> CacheStore:

@@ -761,4 +761,8 @@ def test_a_tiered_store_is_a_cache_store_over_another() -> None:
     cache = Cache(store, ttl=60)
     assert_type(cache.namespace("page"), Namespace)
     # A limiter's store counts, and this one does not.
-    Limiter(store)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        Limiter(store)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    # It hands on a lock by name at run time, and a name it has not got is still an error.
+    with pytest.raises(AttributeError):
+        _ = store.local_ttl  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType, reportUnknownMemberType]

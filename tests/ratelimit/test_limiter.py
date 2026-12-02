@@ -16,6 +16,7 @@ from paceapi.ratelimit.meter import Meter
 from paceapi.rates import MINUTE, Rate
 from paceapi.stores.limiting import Bucket, Decision
 from paceapi.stores.memory import MemoryStore
+from paceapi.stores.tiered import TieredStore
 from paceapi.testing import FrozenClock
 
 pytestmark = pytest.mark.anyio
@@ -460,6 +461,15 @@ def test_passing_a_class_where_an_instance_is_needed_fails_at_once() -> None:
         Limiter(algorithm=TokenBucket)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     with pytest.raises(TypeError, match=r"MemoryStore\(\)"):
         Limiter(MemoryStore)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+def test_a_store_that_cannot_count_fails_at_once() -> None:
+    # A cache's store has no `apply`. Left to the first request, the missing method would be
+    # a store error, and a store error lets the request through by default.
+    with pytest.raises(TypeError, match=r"store must be a limiter's store.*TieredStore has no"):
+        Limiter(TieredStore(MemoryStore()))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError, match=r"fallback must be a limiter's store.*object has no"):
+        Limiter(fallback=object())  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
 
 def test_a_limiter_reports_headers_in_the_default_style_unless_told_otherwise() -> None:
