@@ -82,7 +82,9 @@ request that spent its time on work of its own, or in line for the store
 behind a burst, and was stopped a moment into its call, says nothing about
 the store: held against it, a burst behind a store that is answering would
 look like an outage. Where it was the line that had the time, the log says
-that instead.
+that instead. And it counts only where the stop reaches the limiter within a
+tenth of a second of the deadline: a store whose client takes longer than
+that to let go of a call is held to account by `store_timeout` alone.
 
 A request that goes away for any other reason, a client that hung up for one,
 says nothing about the store either.
