@@ -227,3 +227,31 @@ async def test_recovery_is_timed_from_the_first_stores_own_last_failure(
         uptime.time += 20
         await hit(limiter, 1)  # the first store answers, 70 seconds after it last failed
     assert caplog.records[-1].getMessage() == "The rate-limit store has recovered."
+
+
+async def test_after_a_recovery_a_fallback_that_fails_again_is_logged_at_once(
+    caplog: pytest.LogCaptureFixture, uptime: Hands
+) -> None:
+    # Its failure was last logged less than a minute ago, in an outage that is over.
+    # This is a new one, and the first line of a new outage is not held back.
+    second = Switchable()
+    limiter, store, clock, _ = failing(fallback=second)
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        await left_alone(limiter)
+        uptime.time += 50
+        second.down = True
+        await hit(limiter, 1)  # the fallback's failure is logged here
+        store.down = second.down = False
+        clock.advance(FIRST_REST)
+        uptime.time += 20
+        await hit(limiter, 1)
+        assert caplog.records[-1].getMessage() == "The rate-limit store has recovered."
+        caplog.clear()
+        uptime.time += 1
+        store.down = second.down = True
+        await hit(limiter, 1)
+    said = [record.getMessage() for record in caplog.records]
+    assert [line.split(";")[0] for line in said] == [
+        "The rate-limit store failed",
+        "The fallback rate-limit store failed as well",
+    ]
