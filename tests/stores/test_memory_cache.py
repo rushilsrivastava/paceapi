@@ -10,6 +10,7 @@ from paceapi.stores.caching import CacheStore
 from paceapi.stores.limiting import Bucket
 from paceapi.stores.memory import MemoryStore
 from tests.stores.cache_conformance import CacheStoreContract
+from tests.stores.lock_conformance import LockingStoreContract
 
 pytestmark = pytest.mark.anyio
 
@@ -30,6 +31,25 @@ class TestMemoryStore(CacheStoreContract):
                 ttl=60.0,
                 now=1000.0,
             )
+
+
+class TestMemoryStoreLocks(LockingStoreContract):
+    @pytest.fixture
+    def locks(self) -> MemoryStore:
+        return MemoryStore()
+
+
+async def test_the_locks_a_memory_store_remembers_are_bounded() -> None:
+    # A lock whose holder never lets go stays until its time is up. Thousands of them
+    # must not stay for ever: the oldest makes room, which at worst lets a value be
+    # made twice.
+    store = MemoryStore(max_cached=10)
+    first = await store.acquire("lock:0", ttl=3600.0)
+    assert first is not None
+    for number in range(1, 200):
+        assert await store.acquire(f"lock:{number}", ttl=3600.0) is not None
+    assert await store.acquire("lock:0", ttl=3600.0) is not None  # it had made room
+    assert await store.acquire("lock:199", ttl=3600.0) is None  # and the newest had not
 
 
 async def held(store: MemoryStore, *keys: str) -> list[str]:

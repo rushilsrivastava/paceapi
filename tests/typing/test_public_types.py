@@ -62,7 +62,7 @@ from paceapi.ratelimit.headers import (
 )
 from paceapi.ratelimit.limiter import MeterDependency, RateLimitDependency
 from paceapi.rates import as_rate
-from paceapi.stores.caching import CacheStore, Entry
+from paceapi.stores.caching import CacheStore, Entry, LockingStore
 from paceapi.stores.limiting import (
     Algorithm,
     Bucket,
@@ -203,6 +203,11 @@ async def test_the_memory_store_keeps_a_caches_values_as_well() -> None:
     assert_type(entry.tokens, tuple[str, ...])
     assert_type(entry.expires_in, float)
     assert_type(await store.sweep("k"), int)
+    locks: LockingStore = store
+    held = await locks.acquire("lock", ttl=30.0)
+    assert_type(held, str | None)
+    assert held is not None
+    assert_type(await locks.release("lock", held), None)
 
 
 @pytest.mark.anyio

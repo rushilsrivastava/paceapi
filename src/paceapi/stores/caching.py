@@ -135,3 +135,40 @@ class CacheStore(Protocol):
             How many were removed.
         """
         ...
+
+
+class LockingStore(Protocol):
+    """A store that can hold a lock, so that one process at a time makes a value.
+
+    A cache asked to make a value once across processes takes a lock before
+    it makes it. Whoever does not get the lock waits a while for the value
+    to appear instead of making it as well. A lock is a convenience and
+    never a promise: it lets go of itself when its time is up, in case its
+    holder is gone, and a cache that cannot get one makes the value anyway.
+    """
+
+    async def acquire(self, name: str, *, ttl: float) -> str | None:
+        """Take a lock, if nobody holds it.
+
+        Args:
+            name: The lock's name.
+            ttl: How many seconds until it lets go of itself, on the
+                store's own clock.
+
+        Returns:
+            What proves the lock is held, to hand to `release`, or `None`
+            if someone else holds it.
+        """
+        ...
+
+    async def release(self, name: str, held: str) -> None:
+        """Let go of a lock, if it is still the holding that `held` proves.
+
+        A holder whose lock ran out, and was taken by someone else, lets go
+        of nothing.
+
+        Args:
+            name: The lock's name.
+            held: What `acquire` returned.
+        """
+        ...

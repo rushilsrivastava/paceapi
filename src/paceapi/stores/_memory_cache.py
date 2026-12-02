@@ -120,3 +120,34 @@ class CacheTable:
             self._tokens.popitem(last=False)
         while len(self._untried) > self._max_untried:
             self._untried.popitem(last=False)
+
+
+@final
+class LockTable:
+    """Locks, each held until it is let go or its time is up, and only so many of them.
+
+    A lock that is never let go stays until its time is up. When there are
+    more than the bound, the one taken longest ago makes room, which at
+    worst lets a value be made twice.
+    """
+
+    def __init__(self, most: int) -> None:
+        self._most = most
+        # Taken longest ago first: (what proves the holding, when it lets go of itself).
+        self._held: OrderedDict[str, tuple[str, float]] = OrderedDict()
+
+    def acquire(self, name: str, ttl: float, moment: float) -> str | None:
+        holding = self._held.get(name)
+        if holding is not None and holding[1] > moment:
+            return None
+        proof = uuid4().hex
+        self._held.pop(name, None)
+        self._held[name] = (proof, moment + ttl)
+        while len(self._held) > self._most:
+            self._held.popitem(last=False)
+        return proof
+
+    def release(self, name: str, held: str) -> None:
+        holding = self._held.get(name)
+        if holding is not None and holding[0] == held:
+            del self._held[name]
