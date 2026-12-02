@@ -26,6 +26,7 @@ from starlette.applications import Starlette
 from paceapi import (
     Cache,
     ConcurrencyLimit,
+    Deadline,
     Decision,
     FixedWindow,
     Limiter,
@@ -81,6 +82,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "cache_tiered",
         "cache_typed",
         "concurrency_limit",
+        "deadline",
         "every_response",
         "fastapi_users",
         "from_fastapi_cache",
@@ -108,6 +110,8 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
             assert isinstance(module.cache, Cache)
         elif name.startswith("concurrency"):
             assert isinstance(module.limit, ConcurrencyLimit)
+        elif name == "deadline":
+            assert isinstance(module.deadline, Deadline)
         else:
             assert isinstance(module.limiter, Limiter)
 
@@ -297,6 +301,23 @@ def test_concurrency_limit_lets_so_many_in_and_tells_the_rest_to_come_back() -> 
     assert busy.json() == {"detail": "Too many requests in flight. Try again in 5 seconds."}
     assert sorted(reply.status_code for reply in exports[:2]) == [200, 503]  # one each
     assert exports[2].text == "grace,0\ngrace,1\ngrace,2\n"
+
+
+def test_deadline_stops_the_work_and_answers_504_on_a_route_and_on_the_whole_app() -> None:
+    module = load("deadline")
+    db = module.Warehouse()
+    app = module.create_app(Deadline(0.02), Deadline(0.05), db)
+
+    async def both() -> list[httpx.Response]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return [await client.get("/reports/2026-11"), await client.get("/exports/2026-11")]
+
+    report, export = asyncio.run(both())
+    late = "The request took longer than its deadline of {} seconds."
+    assert (report.status_code, report.json()) == (504, {"detail": late.format("0.02")})
+    assert (export.status_code, export.json()) == (504, {"detail": late.format("0.05")})
+    assert db.log == ["stopped 2026-11", "stopped 2026-11"]  # neither was left running
 
 
 def test_cache_typed_gives_orders_back_as_orders() -> None:
