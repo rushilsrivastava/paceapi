@@ -11,13 +11,23 @@ import math
 import random
 import time
 import weakref
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import Final, cast, final
 
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
+from paceapi.stores import _redis_cache_scripts as cache_scripts
 from paceapi.stores import _redis_scripts as scripts
-from paceapi.stores._redis_values import OWN_CLOCK_GRACE, change, decode, seconds, text
+from paceapi.stores._redis_cache import RedisCache
+from paceapi.stores._redis_values import (
+    OWN_CLOCK_GRACE,
+    change,
+    decode,
+    seconds,
+    seconds_of,
+    text,
+)
+from paceapi.stores.caching import Entry
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore, evaluate
 
 try:
@@ -69,6 +79,34 @@ class _Script:
 _READ: Final = _Script(scripts.READ)
 _WRITE: Final = _Script(scripts.WRITE)
 _STEP: Final = _Script(scripts.STEP)
+_CACHE: Final = {
+    "read": _Script(cache_scripts.READ),
+    "write": _Script(cache_scripts.WRITE),
+    "remove": _Script(cache_scripts.REMOVE),
+    "one": _Script(cache_scripts.ONE),
+}
+
+
+@final
+class _Server:
+    """A client, as the cache's side of the store uses it."""
+
+    def __init__(self, client: Redis | RedisCluster) -> None:
+        self._client = client
+        self.cluster = isinstance(client, RedisCluster)
+
+    async def script(self, name: str, keys: Sequence[str], args: Sequence[str | bytes]) -> object:
+        return await _CACHE[name].run(self._client, keys, args)
+
+    async def command(self, *args: str | bytes) -> object:
+        # redis-py leaves this method's extra keyword arguments untyped, and the next one's.
+        run = cast("Callable[..., Awaitable[object]]", self._client.execute_command)  # pyright: ignore[reportUnknownMemberType]
+        return await run(*args)
+
+    def scan(self, match: str, count: int) -> AsyncIterator[object]:
+        scan = cast("Callable[..., AsyncIterator[object]]", self._client.scan_iter)  # pyright: ignore[reportUnknownMemberType]
+        return scan(match=match, count=count)
+
 
 _logger = logging.getLogger("paceapi")
 
@@ -203,22 +241,86 @@ class RedisStore:
     caller waits.
 
     The store has at most half of the client's connection pool in use at
-    once, and no more than 64 calls. A burst waits in line, where the pool
-    on its own would raise once it ran out. A limiter does not count that
+    once, and no more than 64 calls, a limiter's and a cache's together. A
+    burst waits in line, where the pool on its own would raise once it ran
+    out. A limiter does not count that
     wait against its `store_timeout`. Each store takes half of its client's
     pool, so limiters that share a client should share the store as well.
+
+    The same store keeps a cache's values:
+    `Cache(RedisStore(client))`. A value is a hash at its key and each of
+    its tokens a small key of its own, and both run out on the server. On
+    one server every call a cache makes is one script. On a cluster the
+    cache's token and the namespace's are in slots of their own and are
+    read by a command each, just before the script that reads the rest. A
+    client made with `decode_responses=True` hands back text, so through
+    one a cache can keep JSON and cannot keep pickles.
 
     Args:
         client: A redis-py asyncio client, standalone or cluster, that your
             app created. The store uses it as it is and never closes it.
+        token_ttl: How many seconds a cache's token is kept when nothing is
+            written under it. Asking for a value that is not cached makes
+            its tokens, and this is how long they stay if nothing follows:
+            five minutes, so that requests for things that do not exist
+            leave nothing behind for long. A value that is kept makes its
+            tokens outlive it, whatever this is. It has to be longer than
+            the slowest thing a cache loads, or that value's tokens are
+            gone before it arrives and it is not kept.
+
+    Raises:
+        ValueError: If `token_ttl` is not more than zero and finite.
     """
 
-    def __init__(self, client: Redis | RedisCluster) -> None:
+    def __init__(self, client: Redis | RedisCluster, *, token_ttl: float = 300.0) -> None:
         self._direct = _Direct(client)
+        self._cached = RedisCache(_Server(client), seconds_of("token_ttl", token_ttl))
         self._room = asyncio.Semaphore(_most_at_once(client))
         # One lock for each key that callers are waiting at, forgotten as
         # soon as nobody is.
         self._turns: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    async def read(
+        self, key: str, tokens: Sequence[str], *, now: float | None = None
+    ) -> tuple[Entry | None, tuple[str, ...]]:
+        """Read a cached value and the tokens that say whether it is still good.
+
+        The rules are set out on [`CacheStore`][paceapi.stores.caching.CacheStore].
+        """
+        async with self._room:
+            return await self._cached.read(key, tokens, now)
+
+    async def write(  # noqa: PLR0913 - the protocol's own arguments
+        self,
+        key: str,
+        value: bytes,
+        *,
+        tokens: Sequence[str],
+        seen: Sequence[str] | None = None,
+        ttl: float,
+        now: float | None = None,
+        renew: str | None = None,
+    ) -> bool:
+        """Store a cached value, unless it was worked out under tokens that have changed."""
+        async with self._room:
+            return await self._cached.write(
+                key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
+            )
+
+    async def remove(self, key: str, *, renew: str | None = None) -> None:
+        """Remove a cached value, if it is there."""
+        async with self._room:
+            await self._cached.remove(key, renew)
+
+    async def replace(self, token: str) -> None:
+        """Give a token a new value, which makes everything written under it stale."""
+        async with self._room:
+            await self._cached.replace(token)
+
+    async def sweep(self, prefix: str) -> int:
+        """Remove every cached value whose key starts with `prefix`, 500 at a time."""
+        async with self._room:
+            return await self._cached.sweep(prefix)
 
     async def apply(
         self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None = None

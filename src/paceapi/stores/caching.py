@@ -2,7 +2,13 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol, final
+from typing import Final, Protocol, final
+
+RENEW_WITH_SEEN: Final = (
+    "renew goes with a write under the tokens as they are: pass seen=None, or leave renew out. "
+    "A token renewed first could never match what was seen."
+)
+"""What a store says when a write names both a token to renew and the tokens its writer saw."""
 
 
 @final
@@ -35,7 +41,11 @@ class CacheStore(Protocol):
       has never had. A store may drop a token at any time: the next one of
       that name is new, which makes everything written under the old one
       stale and can never make a stale value fresh.
-    - `read` gives the value and the tokens as they are at one moment.
+    - `read` gives the value and the tokens as they are at one moment. A
+      store whose names are spread over several servers may read a token a
+      moment before the value, and never after it: a token that is a little
+      old can make a value look stale, and cannot make a stale one look
+      fresh.
     - A value is gone once its time to live has passed.
     - `now=None` means the store's own clock.
     """
@@ -66,7 +76,8 @@ class CacheStore(Protocol):
         seen: Sequence[str] | None,
         ttl: float,
         now: float | None,
-    ) -> None:
+        renew: str | None = None,
+    ) -> bool:
         """Store a value, replacing what was under its key.
 
         Args:
@@ -74,17 +85,36 @@ class CacheStore(Protocol):
             value: The value.
             tokens: The names of the tokens it is written under.
             seen: The values those tokens had when the writer last read
-                them, to record on the entry as they are. A value worked
-                out before an invalidation is then stale from the start.
-                `None` records the tokens as they are now.
+                them. The value is stored only if every one of them still
+                has that value: one worked out before an invalidation is
+                out of date already, and is not kept. `None` stores the
+                value under the tokens as they are now.
             ttl: How many seconds to keep it. Zero or less stores nothing,
                 and removes what was there.
             now: The current time in seconds, or `None` for the store's clock.
+            renew: One of the tokens, to be given a new value first, in the
+                same step. Whatever is being worked out under the old one
+                is then out of date, which is what setting a value means.
+                Only with `seen=None`.
+
+        Returns:
+            Whether the value was kept. `False` only for one whose `seen`
+            no longer stands.
+
+        Raises:
+            ValueError: If both `renew` and `seen` are given.
         """
         ...
 
-    async def remove(self, key: str) -> None:
-        """Remove the value under a key, if there is one."""
+    async def remove(self, key: str, *, renew: str | None = None) -> None:
+        """Remove the value under a key, if there is one.
+
+        Args:
+            key: The value's key.
+            renew: A token to give a new value in the same step, so that
+                whatever is being worked out to go under the key is out of
+                date before it arrives.
+        """
         ...
 
     async def replace(self, token: str) -> None:

@@ -1,13 +1,14 @@
 """Invalidating a cache at any level, and clearing out what is left behind."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import cast
 
 import pytest
 
 from paceapi import Cache, MemoryStore
 from paceapi.cache.namespace import Namespace
+from paceapi.stores.caching import Entry
 from paceapi.testing import FrozenClock
 
 pytestmark = pytest.mark.anyio
@@ -113,12 +114,12 @@ CHANGES: dict[str, Invalidate] = {
 }
 
 
-@pytest.mark.parametrize("change", CHANGES)
-async def test_a_value_made_while_its_place_was_set_or_deleted_is_not_kept_as_fresh(
-    change: str,
+@pytest.mark.parametrize(("change", "left"), [("set", "set meanwhile"), ("deleted", "nothing")])
+async def test_a_value_made_while_its_place_was_set_or_deleted_is_not_kept(
+    change: str, left: str
 ) -> None:
     # Whoever sets or deletes a value knows something the loader did not. What the loader
-    # read before that must not come back for the rest of its time to live.
+    # read before that is not kept, and what was set is still there when it arrives.
     clock = FrozenClock()
     cache = Cache(clock=clock, ttl=60)
     ada = cache.namespace("user").scope(1)
@@ -128,9 +129,89 @@ async def test_a_value_made_while_its_place_was_set_or_deleted_is_not_kept_as_fr
         return "loaded before the change"
 
     assert await ada.get_or_set("profile", make) == "loaded before the change"
-    assert await ada.get("profile") != "loaded before the change"
+    assert await ada.get("profile", "nothing") == left
     clock.advance(59)
-    assert await ada.get("profile") != "loaded before the change"
+    assert await ada.get("profile", "nothing") == left
+
+
+class Counting:
+    """A memory store that counts the calls made to it, and can hold one back."""
+
+    def __init__(self) -> None:
+        self.inner = MemoryStore()
+        self.calls: list[str] = []
+
+    async def read(
+        self, key: str, tokens: Sequence[str], *, now: float | None
+    ) -> tuple[Entry | None, tuple[str, ...]]:
+        self.calls.append("read")
+        return await self.inner.read(key, tokens, now=now)
+
+    async def write(  # noqa: PLR0913 - the protocol's own arguments
+        self,
+        key: str,
+        value: bytes,
+        *,
+        tokens: Sequence[str],
+        seen: Sequence[str] | None,
+        ttl: float,
+        now: float | None,
+        renew: str | None = None,
+    ) -> bool:
+        self.calls.append("write")
+        return await self.inner.write(
+            key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
+        )
+
+    async def remove(self, key: str, *, renew: str | None = None) -> None:
+        self.calls.append("remove")
+        await self.inner.remove(key, renew=renew)
+
+    async def replace(self, token: str) -> None:
+        self.calls.append("replace")
+        await self.inner.replace(token)
+
+    async def sweep(self, prefix: str) -> int:
+        self.calls.append("sweep")
+        return await self.inner.sweep(prefix)
+
+
+async def test_each_thing_a_cache_does_is_one_call_to_its_store() -> None:
+    store = Counting()
+    ada = Cache(store, clock=FrozenClock(), ttl=60).namespace("user").scope(1)
+    await ada.set("profile", "cached")
+    await ada.get("profile")
+    await ada.delete("profile")
+    await ada.invalidate()
+    assert store.calls == ["write", "read", "remove", "replace"]
+
+
+async def test_a_value_loaded_before_an_invalidation_does_not_replace_one_loaded_after() -> None:
+    # The slow load began first and ends last. What it brings is out of date, and must
+    # not take the place of what was loaded since.
+    cache = Cache(clock=FrozenClock(), ttl=60)
+    ada = cache.namespace("user").scope(1)
+    slow_may_end = asyncio.Event()
+    made: list[str] = []
+
+    async def slow() -> str:
+        await slow_may_end.wait()
+        made.append("before the change")
+        return "before the change"
+
+    async def quick() -> str:
+        made.append("after the change")
+        return "after the change"
+
+    slow_load = asyncio.create_task(ada.get_or_set("profile", slow))
+    for _ in range(3):
+        await asyncio.sleep(0)
+    await ada.invalidate()
+    assert await ada.get_or_set("profile", quick) == "after the change"
+    slow_may_end.set()
+    assert await slow_load == "before the change"  # whoever asked for it gets it
+    assert await ada.get_or_set("profile", quick) == "after the change"
+    assert made == ["after the change", "before the change"]  # and nothing was loaded again
 
 
 async def test_a_token_the_store_has_dropped_makes_a_miss_and_never_a_stale_hit() -> None:
@@ -141,7 +222,7 @@ async def test_a_token_the_store_has_dropped_makes_a_miss_and_never_a_stale_hit(
     for number in range(199):  # three tokens of its own for each: more than there is room for
         await cache.namespace(f"other-{number}").scope(number).set("anything", number)
     # Her value is still in the store, and the tokens it was written under are not.
-    entry, _ = await store.read("pace:c:user:e=1:profile", [], now=0.0)
+    entry, _ = await store.read("pace:c:{user:e=1}:profile", [], now=0.0)
     assert entry is not None
     assert await ada.get("profile", default="nothing") == "nothing"
 

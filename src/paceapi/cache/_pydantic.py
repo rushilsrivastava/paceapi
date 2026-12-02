@@ -8,7 +8,7 @@ with a type.
 
 import hashlib
 import json
-from typing import final
+from typing import cast, final
 
 _NEEDS_PYDANTIC = (
     "Values with a declared type need Pydantic 2.7 or newer. "
@@ -53,7 +53,7 @@ class Typed:
                 "schema for that type. Give the namespace a serializer that can write them."
             )
             raise TypeError(msg) from error
-        written = json.dumps(shape, sort_keys=True).encode()
+        written = json.dumps(settled(shape), sort_keys=True).encode()
         self.fingerprint = hashlib.sha256(written).hexdigest()[:16]
 
     def dump(self, value: object) -> bytes:
@@ -87,6 +87,26 @@ class Typed:
             ValueError: If the bytes are not a value of that type.
         """
         return self._adapter.validate_json(data)
+
+
+def settled(shape: object) -> object:
+    """A JSON schema with what has no order of its own put into one.
+
+    A list of plain values in a schema is a set of things: the members of
+    an enum, the names that are required, a default that was a `set`. How
+    it happens to be ordered can differ from one process to the next, and
+    processes that share a store have to work out the same fingerprint. A
+    list of schemas is left as it is: there the order is the meaning.
+    """
+    if isinstance(shape, dict):
+        held = cast("dict[str, object]", shape)
+        return {name: settled(inside) for name, inside in held.items()}
+    if isinstance(shape, list):
+        items = [settled(item) for item in cast("list[object]", shape)]
+        if not any(isinstance(item, (dict, list)) for item in items):
+            return sorted(items, key=json.dumps)
+        return items
+    return shape
 
 
 def _called(kind: object) -> str:

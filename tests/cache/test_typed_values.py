@@ -4,6 +4,9 @@ import dataclasses
 import datetime as dt
 import importlib
 import importlib.abc
+import json
+import os
+import subprocess
 import sys
 import types
 from collections.abc import Awaitable, Callable, Sequence
@@ -425,3 +428,39 @@ async def test_a_pydantic_whose_own_dependency_is_missing_or_too_old_says_which(
     with pytest.raises(error, match="typing_extensions") as raised:
         await Cache(ttl=60).namespace("thing").get("it", type=int)
     assert "paceapi[pydantic]" not in str(raised.value)
+
+
+def test_a_fingerprint_is_the_same_in_every_process() -> None:
+    # A set has no order, and what it is written as can follow the order Python happens
+    # to keep it in, which differs from one process to the next. Processes that share a
+    # store have to agree, or each would take the other's values for another shape.
+    script = (
+        "from pydantic import BaseModel\n"
+        "from paceapi.cache.serializers import JSONSerializer\n"
+        "class Tagged(BaseModel):\n"
+        "    tags: set[str] = {'red', 'green', 'blue', 'cyan', 'magenta', 'yellow'}\n"
+        "print(JSONSerializer().fingerprint(Tagged))\n"
+    )
+    marks = {
+        subprocess.run(  # noqa: S603 - our own interpreter, running these few lines
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, "PYTHONHASHSEED": seed},
+        ).stdout.strip()
+        for seed in ("1", "2", "3", "4")
+    }
+    assert len(marks) == 1
+    assert len(marks.pop()) == 16
+
+
+def test_what_has_no_order_of_its_own_does_not_change_a_fingerprint() -> None:
+    settled = importlib.import_module("paceapi.cache._pydantic").settled
+    one = {"properties": {"tags": {"default": ["b", "a", 3], "enum": [2, 1]}}, "required": ["x"]}
+    other = {"required": ["x"], "properties": {"tags": {"enum": [1, 2], "default": [3, "a", "b"]}}}
+    assert json.dumps(settled(one), sort_keys=True) == json.dumps(settled(other), sort_keys=True)
+    # A list of schemas is in the order that matters, and is left in it.
+    first = {"prefixItems": [{"type": "integer"}, {"type": "string"}]}
+    second = {"prefixItems": [{"type": "string"}, {"type": "integer"}]}
+    assert settled(first) != settled(second)

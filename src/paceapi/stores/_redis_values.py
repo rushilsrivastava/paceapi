@@ -70,3 +70,19 @@ def seconds(whole: object, micros: object) -> float:
 def text(value: object) -> str:
     """A reply as text, whether or not the client was set up to decode replies."""
     return value.decode() if isinstance(value, bytes) else str(value)
+
+
+def seconds_of(what: str, value: object) -> float:
+    """Check a length of time: a number of seconds, more than zero and not for ever.
+
+    Raises:
+        TypeError: If it is not a number.
+        ValueError: If it is zero or less, or not finite.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        msg = f"{what} must be a number of seconds; got {value!r}."
+        raise TypeError(msg)
+    if not (value > 0 and math.isfinite(value)):
+        msg = f"{what} must be more than zero and finite; got {value!r}."
+        raise ValueError(msg)
+    return float(value)

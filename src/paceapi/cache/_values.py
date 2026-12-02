@@ -61,12 +61,15 @@ class Keeping:
         schema: The namespace's schema number.
         jitter: The fraction of its time to live that a value which had to
             be made may be kept the less for.
+        release: The release of the app that the values are kept for, or
+            `None` if they are kept for every release.
     """
 
     ttl: float | None
     serializer: Serializer
     schema: int
     jitter: float
+    release: str | None
 
     def codec(self, kind: type[object] | None) -> Codec:
         """Get what writes and reads values declared with a type, or with none."""

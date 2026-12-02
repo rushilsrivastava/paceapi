@@ -222,3 +222,15 @@ def test_mistakes_in_making_a_cache_are_refused_at_once() -> None:
         Cache(prefix=" ")
     with pytest.raises(TypeError, match="prefix must be text"):
         Cache(prefix=cast("str", 7))
+
+
+async def test_deleting_one_value_leaves_everything_else_of_its_entity() -> None:
+    cache, _ = new_cache(ttl=60)
+    ada = cache.namespace("user").scope(1)
+    await ada.set("profile", "kept")
+    await ada.set("settings", "kept")
+    await cache.namespace("user").set("defaults", "kept")
+    await ada.delete("profile")
+    assert await ada.get("profile") is None
+    assert await ada.get("settings") == "kept"
+    assert await cache.namespace("user").get("defaults") == "kept"

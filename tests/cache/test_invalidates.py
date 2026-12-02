@@ -1,6 +1,9 @@
 """A function that makes what is cached out of date: `@ns.invalidates`."""
 
+import asyncio
+import gc
 import inspect
+import logging
 from collections.abc import Sequence
 
 import pytest
@@ -180,11 +183,14 @@ class CannotReplace:
         seen: Sequence[str] | None,
         ttl: float,
         now: float | None,
-    ) -> None:
-        await self.inner.write(key, value, tokens=tokens, seen=seen, ttl=ttl, now=now)
+        renew: str | None = None,
+    ) -> bool:
+        return await self.inner.write(
+            key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
+        )
 
-    async def remove(self, key: str) -> None:
-        await self.inner.remove(key)
+    async def remove(self, key: str, *, renew: str | None = None) -> None:
+        await self.inner.remove(key, renew=renew)
 
     async def replace(self, token: str) -> None:
         msg = "the store cannot replace"
@@ -207,3 +213,89 @@ async def test_an_invalidation_that_fails_is_an_error_for_the_caller() -> None:
     with pytest.raises(ConnectionError, match="the store cannot replace"):
         await rename(1)
     assert done == [1]
+
+
+class WaitsToReplace(CannotReplace):
+    """A memory store whose invalidations wait to be let through, as a busy server's do."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked, self.go = asyncio.Event(), asyncio.Event()
+
+    async def replace(self, token: str) -> None:
+        self.asked.set()
+        await self.go.wait()
+        await self.inner.replace(token)
+
+
+async def test_a_caller_cancelled_after_the_change_does_not_take_the_invalidation_with_it() -> None:
+    # The function has made its change. If the invalidation were dropped with the
+    # caller, what is cached would be out of date and served for its whole time.
+    store = WaitsToReplace()
+    cache = Cache(store, ttl=60, store_timeout=None)
+    users = cache.namespace("user")
+    await users.scope(1).set("profile", "as it was")
+    done: list[int] = []
+
+    @users.invalidates("profile", scope="user_id")
+    async def rename(user_id: int) -> None:
+        done.append(user_id)
+
+    calling = asyncio.create_task(rename(1))
+    await store.asked.wait()  # the function has returned, and the store has not answered
+    calling.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await calling
+    store.go.set()
+    await cache.drain()
+    assert done == [1]
+    assert await users.scope(1).get("profile") is None
+
+
+class FailsToReplace(WaitsToReplace):
+    """A memory store whose invalidations wait, and then fail."""
+
+    async def replace(self, token: str) -> None:
+        self.asked.set()
+        await self.go.wait()
+        msg = "the store cannot replace"
+        raise ConnectionError(msg)
+
+
+async def test_an_invalidation_that_fails_after_its_callers_have_gone_is_not_left_lying_about(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The cache tells its observers and logs the failure once. The callers were
+    # cancelled, so there is nobody to raise it to, and nothing for asyncio to report.
+    store = FailsToReplace()
+    cache = Cache(store, ttl=60, store_timeout=None)
+
+    @cache.namespace("user").invalidates("profile", scope="user_id")
+    async def rename(user_id: int) -> None: ...
+
+    calling = [asyncio.create_task(rename(number)) for number in range(20)]
+    await store.asked.wait()
+    for _ in range(3):
+        await asyncio.sleep(0)
+    for task in calling:
+        task.cancel()
+    await asyncio.gather(*calling, return_exceptions=True)
+    with caplog.at_level(logging.ERROR):
+        store.go.set()
+        await cache.drain()
+        del calling
+        gc.collect()
+        await asyncio.sleep(0)
+    assert [record.name for record in caplog.records] == ["paceapi"]
+
+
+async def test_an_invalidation_that_fails_is_still_an_error_for_a_caller_who_waited() -> None:
+    store = FailsToReplace()
+    store.go.set()
+    cache = Cache(store, ttl=60, store_timeout=None)
+
+    @cache.namespace("user").invalidates("profile", scope="user_id")
+    async def rename(user_id: int) -> None: ...
+
+    with pytest.raises(ConnectionError, match="the store cannot replace"):
+        await rename(1)

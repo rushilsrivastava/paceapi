@@ -22,7 +22,7 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoi
 from pydantic import BaseModel
 from starlette.applications import Starlette
 
-from paceapi import Cache, Decision, FixedWindow, Limiter, Rate, TokenBucket
+from paceapi import Cache, Decision, FixedWindow, Limiter, MemoryStore, Rate, TokenBucket
 from paceapi.integrations.otel import OTelObserver
 from paceapi.observe import DecisionEvent, StoreErrorEvent
 from paceapi.ratelimit.headers import IETF_RATE_LIMIT
@@ -60,6 +60,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "anonymous_or_user",
         "cache_basics",
         "cache_functions",
+        "cache_redis",
         "cache_typed",
         "every_response",
         "fastapi_users",
@@ -127,6 +128,20 @@ def test_cache_functions_loads_each_page_once_and_again_after_an_order() -> None
         assert client.get("/users/1/orders").json() == first
         assert client.get("/users/2/orders").json() == []  # nobody else's was dropped
         assert db.queries == [(1, 1), (1, 2), (2, 1), (1, 3), (1, 1)]
+
+
+def test_cache_redis_keeps_each_releases_values_apart_and_a_persistent_namespace_together() -> None:
+    module = load("cache_redis")
+    store = MemoryStore()  # which stands in for the server both releases share
+    old = module.create_app(Cache(store, release="1f3a"), greeting="Hello")
+    new = module.create_app(Cache(store, release="9c2e"), greeting="Kia ora")
+    with TestClient(old) as before, TestClient(new) as after:
+        assert before.get("/users/1/greeting").json() == "Hello, user 1"
+        assert after.get("/users/1/greeting").json() == "Kia ora, user 1"  # not the old one's
+        assert before.get("/users/1/greeting").json() == "Hello, user 1"
+        assert before.get("/countries/NZ").json() == "New Zealand"
+        assert after.get("/countries/NZ").json() == "New Zealand"
+        assert module.LOADS == ["greeting for 1", "greeting for 1", "country NZ"]
 
 
 def test_cache_typed_gives_orders_back_as_orders() -> None:

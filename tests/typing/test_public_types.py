@@ -192,7 +192,9 @@ async def test_the_memory_store_keeps_a_caches_values_as_well() -> None:
     store = MemoryStore(max_entries=10, max_cached=10)
     assert _as_cache_store(store) is store
     assert _as_store(store) is store
-    await store.write("key", b"value", tokens=["t"], ttl=60.0)
+    assert_type(await store.write("key", b"value", tokens=["t"], ttl=60.0), bool)
+    assert_type(await store.write("key", b"value", tokens=["t"], ttl=60.0, renew="t"), bool)
+    assert_type(await store.remove("other", renew="t"), None)
     entry, tokens = await store.read("key", ["t"])
     assert_type(entry, Entry | None)
     assert_type(tokens, tuple[str, ...])
@@ -282,6 +284,12 @@ def test_the_redis_store_has_the_documented_types() -> None:
     client = redis.asyncio.from_url("redis://localhost:1")  # never connected to
     store = RedisStore(client)
     assert_type(store, RedisStore)
+    # The same store keeps a cache's values, for a release of the app if it is given one.
+    assert _as_cache_store(RedisStore(client, token_ttl=86400)) is not store
+    cache = Cache(store, release="1f3a", store_timeout=0.5)
+    assert_type(cache, Cache)
+    assert_type(cache.namespace("geo", persistent=True), Namespace)
+    assert_type(Cache(store_timeout=None), Cache)
     assert _as_store(store) is store
     assert_type(Limiter(store).enabled, bool)
 

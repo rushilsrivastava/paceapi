@@ -11,10 +11,11 @@ from paceapi.cache._checks import (
     named,
     plain_observers,
     whole,
+    yes_or_no,
 )
 from paceapi.cache._handle import Handle
 from paceapi.cache._names import cache_token, keys_under
-from paceapi.cache._values import Keeping, fraction, lifetime
+from paceapi.cache._values import Keeping, fraction, lifetime, seconds
 from paceapi.cache.namespace import Namespace
 from paceapi.cache.serializers import JSONSerializer, Serializer
 from paceapi.clock import Clock
@@ -67,6 +68,21 @@ class Cache:
             between 540 and 600. Values made at the same moment then do
             not all run out, and get made again, at the same moment. A
             value that is `set` is kept for exactly what was said.
+        release: A name for this release of your app, such as the commit it
+            was built from. With one, a value is kept for the release that
+            made it: while two releases run side by side, as they do when
+            one is being replaced, neither reads what the other cached,
+            and nothing has to be cleared when a release goes out. An
+            invalidation by either still reaches both, and so does a
+            `set` or a `delete`, which says the data has changed: the
+            other release's value for that name is then a miss. The price
+            is a cache that starts empty with every release. A namespace made
+            with `persistent=True` is kept from one release to the next.
+        store_timeout: The longest one call to the store may take, in
+            seconds. A read that takes longer is a miss, and a change that
+            takes longer raises `TimeoutError`, though the store may have
+            made it all the same. `None` waits for as long as the store
+            takes. A purge is not timed.
         observers: Told about everything the cache does, and every failure
             of its store. Their methods are called synchronously. One that
             raises is logged, and the call carries on.
@@ -78,8 +94,8 @@ class Cache:
         TypeError: If the store or the serializer is a class instead of
             an instance or is not one a cache can use, an observer's
             methods are async, or an argument is of the wrong kind.
-        ValueError: If the time to live is not more than zero and finite,
-            the prefix is empty, or the jitter is not from 0 up to 1.
+        ValueError: If a time is not more than zero and finite, the prefix
+            or the release is empty, or the jitter is not from 0 up to 1.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and all but the store keyword-only
@@ -91,19 +107,23 @@ class Cache:
         prefix: str = "pace",
         serializer: Serializer | None = None,
         jitter: float = 0.0,
+        release: str | None = None,
+        store_timeout: float | None = 1.0,
         observers: Sequence[CacheObserver] = (),
     ) -> None:
         an_instance("store", store)
         self._ttl = None if ttl is None else lifetime(ttl)
         self._jitter = fraction("jitter", jitter)
+        self._release = None if release is None else named("release", release)
+        timeout = None if store_timeout is None else seconds("store_timeout", store_timeout)
         self._serializer = JSONSerializer() if serializer is None else serializer
         a_serializer(self._serializer)
         chosen = MemoryStore() if store is None else store
         a_cache_store(chosen)
         watching = plain_observers(observers)
-        self._backend = Backend(chosen, clock, part(named("prefix", prefix)), watching)
+        self._backend = Backend(chosen, clock, part(named("prefix", prefix)), watching, timeout)
 
-    def namespace(
+    def namespace(  # noqa: PLR0913 - each option is independent and keyword-only
         self,
         name: str,
         *,
@@ -111,6 +131,7 @@ class Cache:
         serializer: Serializer | None = None,
         schema: int = 1,
         jitter: float | None = None,
+        persistent: bool = False,
     ) -> Namespace:
         """Get the handle for a namespace. Getting it twice gives the same place.
 
@@ -128,6 +149,10 @@ class Cache:
             jitter: The fraction of its time to live that a value made in
                 this namespace may be kept the less for. Defaults to the
                 cache's.
+            persistent: Whether this namespace's values are kept from one
+                release to the next, when the cache has a `release`. For
+                values that every release reads the same way, and that are
+                worth more than a cold start.
 
         Raises:
             TypeError: If the name is not text, the time to live is not a
@@ -143,6 +168,7 @@ class Cache:
             chosen,
             whole("schema", schema),
             self._jitter if jitter is None else fraction("jitter", jitter),
+            None if yes_or_no("persistent", persistent) else self._release,
         )
         return Namespace(Handle(self._backend, named("namespace", name), None, how))
 

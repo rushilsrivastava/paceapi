@@ -43,7 +43,8 @@ class Backend:
     """A cache's store, asked on behalf of its namespaces.
 
     Every call to the store goes through here, which is where a failure is
-    told to the observers and logged. A read that fails is a miss. A change that fails
+    told to the observers and logged, and where a call that takes longer
+    than the cache allows is given up as one. A read that fails is a miss. A change that fails
     is raised again, because a change that did not happen leaves an old
     value to be served.
 
@@ -61,8 +62,10 @@ class Backend:
         clock: Clock | None,
         prefix: str,
         observers: Sequence[CacheObserver],
+        timeout: float | None = None,
     ) -> None:
         self._store = store
+        self._timeout = timeout
         self._clock = clock
         self.prefix = prefix
         self._observers = tuple(observers)
@@ -75,7 +78,7 @@ class Backend:
         # When loading a value again behind last failed, by the value's key, oldest first.
         self._not_refreshed: dict[str, float] = {}
         # What is running behind the calls that began it, held so that it is not dropped.
-        self._behind: set[asyncio.Future[None]] = set()
+        self._behind: set[asyncio.Future[None] | asyncio.Future[Exception | None]] = set()
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:
         """Tell the observers what the cache did."""
@@ -91,42 +94,62 @@ class Backend:
             seconds the store will keep the value for.
         """
         try:
-            entry, current = await self._store.read(where.key, where.tokens, now=self._now())
-        except Exception as error:  # noqa: BLE001 - a store that fails is a miss
+            async with asyncio.timeout(self._timeout):
+                entry, current = await self._store.read(where.key, where.tokens, now=self._now())
+        except Exception as error:  # noqa: BLE001 - a store that fails, or is too slow, is a miss
             self.failed(where.about, "get", error)
             return None, None, 0.0
         if entry is None or entry.tokens != current:
             return None, current, 0.0
         return entry.value, current, entry.expires_in
 
-    async def write(
-        self, where: Place, value: bytes, *, seen: tuple[str, ...] | None, ttl: float, must: bool
+    async def write(  # noqa: PLR0913 - a value, what it goes under, and what a failure means
+        self,
+        where: Place,
+        value: bytes,
+        *,
+        seen: tuple[str, ...] | None,
+        ttl: float,
+        must: bool,
+        renew: str | None = None,
     ) -> None:
         """Store a value, under the tokens its writer saw or under those of this moment.
 
         Args:
             where: The value's place.
             value: The value, as it is kept.
-            seen: The tokens its writer read earlier, or `None` for those of now.
+            seen: The tokens its writer read earlier, or `None` for those of
+                now. A value whose tokens have changed since is not kept,
+                and nobody is told that it was.
             ttl: How many seconds to keep it.
             must: Whether a store that fails is an error for the caller. It
                 is when the caller asked for the value to be replaced.
+            renew: A token to renew in the same step.
         """
         try:
-            await self._store.write(
-                where.key, value, tokens=where.tokens, seen=seen, ttl=ttl, now=self._now()
-            )
+            async with asyncio.timeout(self._timeout):
+                kept = await self._store.write(
+                    where.key,
+                    value,
+                    tokens=where.tokens,
+                    seen=seen,
+                    ttl=ttl,
+                    now=self._now(),
+                    renew=renew,
+                )
         except Exception as error:
             self.failed(where.about, "set", error)
             if must:
                 raise
             return
-        self.tell(where.about, "set")
+        if kept:
+            self.tell(where.about, "set")
 
-    async def remove(self, where: Place) -> None:
-        """Remove one value."""
+    async def remove(self, where: Place, renew: str) -> None:
+        """Remove one value, and renew a token in the same step."""
         try:
-            await self._store.remove(where.key)
+            async with asyncio.timeout(self._timeout):
+                await self._store.remove(where.key, renew=renew)
         except Exception as error:
             self.failed(where.about, "delete", error)
             raise
@@ -135,7 +158,8 @@ class Backend:
     async def replace(self, token: str, about: About, doing: CacheOperation) -> None:
         """Give a token a new value, which makes everything written under it stale."""
         try:
-            await self._store.replace(token)
+            async with asyncio.timeout(self._timeout):
+                await self._store.replace(token)
         except Exception as error:
             self.failed(about, doing, error)
             raise
@@ -157,6 +181,34 @@ class Backend:
         task = asyncio.ensure_future(work)
         self._behind.add(task)
         task.add_done_callback(self._behind.discard)
+
+    async def finish(self, work: Coroutine[object, object, None]) -> None:
+        """Do something to the end, even if whoever asked for it is cancelled meanwhile.
+
+        For what must not be left half done: an invalidation that follows
+        a change which has already been made. A caller that is cancelled
+        stops waiting, and the work goes on.
+
+        Raises:
+            Exception: Whatever the work raised, if the caller is still
+                there to be told.
+        """
+
+        async def to_the_end() -> Exception | None:
+            # The error is handed back, not raised: with its caller gone there would
+            # be nobody to raise it to, and asyncio reports a task that fails unheard.
+            try:
+                await work
+            except Exception as error:  # noqa: BLE001 - raised again below, by whoever waited
+                return error
+            return None
+
+        task = asyncio.ensure_future(to_the_end())
+        self._behind.add(task)
+        task.add_done_callback(self._behind.discard)
+        error = await asyncio.shield(task)
+        if error is not None:
+            raise error
 
     async def drain(self) -> None:
         """Wait for everything that is running behind."""

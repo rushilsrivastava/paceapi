@@ -131,18 +131,18 @@ async def test_the_names_in_the_store_are_readable_and_stay_as_they_are() -> Non
     await cache.namespace("user").set("count", 1)
     await cache.namespace("user").scope(42).set("profile", "ada")
     now = clock.now()
-    plain, _ = await store.read("shop:c:user:-:count", [], now=now)
-    scoped, _ = await store.read("shop:c:user:e=42:profile", [], now=now)
+    plain, _ = await store.read("shop:c:{user:-:count}", [], now=now)
+    scoped, _ = await store.read("shop:c:{user:e=42}:profile", [], now=now)
     assert (plain is not None, scoped is not None) == (True, True)
     _, tokens = await store.read(
-        "shop:c:user:e=42:profile",
-        ["shop:t", "shop:t:user", "shop:t:user:e=42", "shop:t:user:e=42:profile"],
+        "shop:c:{user:e=42}:profile",
+        ["shop:t", "shop:t:user", "shop:t:{user:e=42}", "shop:t:{user:e=42}:profile"],
         now=now,
     )
     assert scoped is not None
     assert scoped.tokens == tokens
     _, tokens = await store.read(
-        "shop:c:user:-:count", ["shop:t", "shop:t:user", "shop:t:user:-:count"], now=now
+        "shop:c:{user:-:count}", ["shop:t", "shop:t:user", "shop:t:{user:-:count}"], now=now
     )
     assert plain is not None
     assert plain.tokens == tokens
@@ -152,9 +152,9 @@ async def test_something_in_the_store_that_this_cache_did_not_write_is_as_good_a
     store, clock = MemoryStore(), FrozenClock()
     users = Cache(store, clock=clock, ttl=60).namespace("user")
     await users.set("count", 1)
-    tokens = ["pace:t", "pace:t:user", "pace:t:user:-:count"]
+    tokens = ["pace:t", "pace:t:user", "pace:t:{user:-:count}"]
     await store.write(
-        "pace:c:user:-:count", b"\xff not json", tokens=tokens, seen=None, ttl=60, now=clock.now()
+        "pace:c:{user:-:count}", b"\xff not json", tokens=tokens, seen=None, ttl=60, now=clock.now()
     )
     assert await users.get("count", default="nothing") == "nothing"
 

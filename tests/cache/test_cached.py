@@ -56,7 +56,7 @@ async def test_a_cached_value_lives_under_its_resource_and_its_arguments() -> No
 
     await orders(7, page=2)
     function = f"tests.cache.test_cached.{HERE}.%3Clocals%3E.orders"
-    key = f"pace:c:user:e=7:orders:{function}:s4-pagei1-2s7-user_idi1-7"
+    key = f"pace:c:{{user:e=7}}:orders:{function}:s4-pagei1-2s7-user_idi1-7"
     entry, _ = await store.read(key, [], now=clock.now())
     assert entry is not None
     assert entry.value.endswith(b"\n[7,2]")
@@ -209,7 +209,7 @@ async def test_the_scope_can_be_worked_out_from_the_arguments() -> None:
 
     await load_profile("acme", 7)
     await users.scope("acme/7").invalidate()  # an entity that can be named, and so reached
-    assert await store.sweep("pace:c:user:e=acme%2F7:profile:") == 1
+    assert await store.sweep("pace:c:{user:e=acme%2F7}:profile:") == 1
 
 
 class Listening:
@@ -388,7 +388,7 @@ async def test_without_pydantic_a_function_that_says_what_it_returns_is_told_the
         users.cached("count")(count)
     plain = users.cached("count", type=object)(count)  # plain JSON, and no Pydantic
     assert await plain(3) == 3
-    assert await store.sweep("pace:c:user:-:count:") == 1
+    assert await store.sweep("pace:c:{user:-:count}:") == 1
     assert not any(name.split(".")[0] == "pydantic" for name in sys.modules)
 
 
@@ -402,7 +402,7 @@ async def test_a_type_of_object_keeps_plain_json_whatever_the_function_says() ->
 
     await pair()
     key = (
-        "pace:c:thing:-:pair:tests.cache.test_cached."
+        "pace:c:{thing:-:pair}:tests.cache.test_cached."
         "test_a_type_of_object_keeps_plain_json_whatever_the_function_says.%3Clocals%3E.pair:"
     )
     entry, _ = await store.read(key, [], now=clock.now())

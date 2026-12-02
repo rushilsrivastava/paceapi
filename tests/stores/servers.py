@@ -6,7 +6,7 @@ Redis's own.
 
 import asyncio
 import os
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from typing import cast
 from urllib.parse import urlsplit
@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from redis.asyncio import Redis, RedisCluster
 
 from paceapi.rates import Rate
+from paceapi.stores.caching import CacheStore, Entry
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore, State
 
 SERVERS = {
@@ -71,8 +72,14 @@ class Counting:
         self.round_trips += 1
         return cast("object", await self._client.eval(script, numkeys, *keys_and_args))
 
+    async def execute_command(self, *args: str | bytes) -> object:
+        self.round_trips += 1
+        # redis-py leaves this method's extra keyword arguments untyped.
+        run = cast("Callable[..., Awaitable[object]]", self._client.execute_command)  # pyright: ignore[reportUnknownMemberType]
+        return await run(*args)
+
     def as_client(self) -> Redis:
-        """Itself, as the store's type for a client. It has the two methods the store uses."""
+        """Itself, as the store's type for a client. It has the methods the store uses."""
         return cast("Redis", self)
 
 
@@ -114,3 +121,54 @@ async def far_away(url: str, delay: float) -> AsyncGenerator[str]:
 
     async with await asyncio.start_server(relay, "127.0.0.1", 0) as server:
         yield f"redis://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+
+
+class PrefixedCache:
+    """A cache store whose keys and tokens no other test uses, all under one hash tag."""
+
+    def __init__(self, inner: CacheStore, prefix: str, client: Redis | RedisCluster) -> None:
+        self._inner = inner
+        self._prefix = prefix
+        self._client = client
+
+    def key(self, name: str) -> str:
+        return f"{{{self._prefix}}}:{name}"
+
+    async def forget(self, token: str) -> None:
+        """Drop a token, as a server short of memory may."""
+        await self._client.delete(self.key(token))
+
+    async def read(
+        self, key: str, tokens: Sequence[str], *, now: float | None
+    ) -> tuple[Entry | None, tuple[str, ...]]:
+        return await self._inner.read(self.key(key), [self.key(t) for t in tokens], now=now)
+
+    async def write(  # noqa: PLR0913 - the protocol's own arguments
+        self,
+        key: str,
+        value: bytes,
+        *,
+        tokens: Sequence[str],
+        seen: Sequence[str] | None,
+        ttl: float,
+        now: float | None,
+        renew: str | None = None,
+    ) -> bool:
+        return await self._inner.write(
+            self.key(key),
+            value,
+            tokens=[self.key(t) for t in tokens],
+            seen=seen,
+            ttl=ttl,
+            now=now,
+            renew=None if renew is None else self.key(renew),
+        )
+
+    async def remove(self, key: str, *, renew: str | None = None) -> None:
+        await self._inner.remove(self.key(key), renew=None if renew is None else self.key(renew))
+
+    async def replace(self, token: str) -> None:
+        await self._inner.replace(self.key(token))
+
+    async def sweep(self, prefix: str) -> int:
+        return await self._inner.sweep(self.key(prefix))

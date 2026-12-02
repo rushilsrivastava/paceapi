@@ -4,13 +4,19 @@ The names are meant to be read by a person looking at the store, and to stay
 the same from one version to the next: another process, or an older one, may
 be reading what this one wrote.
 
-    <prefix>:c:<namespace>:-:<resource>              a value with no entity
-    <prefix>:c:<namespace>:e=<entity>:<resource>     a value of one entity
-    <...>:<resource>:<function>:<arguments>          a cached function's, for some arguments
+    <prefix>:c:{<namespace>:-:<resource>}            a value with no entity
+    <prefix>:c:{<namespace>:e=<entity>}:<resource>   a value of one entity
+    <...>:<function>:<arguments>                     a cached function's, for some arguments
+    <...>}:r=<release><...>                          any of those, kept for one release
+
     <prefix>:t                                       the cache's token
     <prefix>:t:<namespace>                           a namespace's
-    <prefix>:t:<namespace>:e=<entity>                an entity's
-    <prefix>:t:<namespace>:<slot>:<resource>         a resource's
+    <prefix>:t:{<namespace>:e=<entity>}              an entity's
+    <prefix>:t:{<namespace>:e=<entity>}:<resource>   a resource's, of one entity
+    <prefix>:t:{<namespace>:-:<resource>}            a resource's, of none
+
+The braces are a hash tag: on Redis Cluster a value, its entity's token and
+its resource's token land in one slot, and can be read in one step.
 
 Every part is escaped, so no part holds a ":" or an "=" of its own.
 """
@@ -59,18 +65,29 @@ def namespace_token(prefix: str, namespace: str) -> str:
 
 def entity_token(prefix: str, namespace: str, entity: str) -> str:
     """The token that everything of one entity is written under."""
-    return f"{prefix}:t:{part(namespace)}:{_slot(entity)}"
+    return f"{prefix}:t:{{{part(namespace)}:e={part(entity)}}}"
 
 
 def resource_token(prefix: str, namespace: str, entity: str | None, resource: str) -> str:
     """The token that one resource, of one entity or of none, is written under."""
-    return f"{prefix}:t:{part(namespace)}:{_slot(entity)}:{part(resource)}"
+    home, rest = _home(namespace, entity, resource)
+    return f"{prefix}:t:{home}{rest}"
 
 
-def place(
-    prefix: str, namespace: str, entity: str | None, resource: str, within: Sequence[str] = ()
+def place(  # noqa: PLR0913 - the parts of a name
+    prefix: str,
+    namespace: str,
+    entity: str | None,
+    resource: str,
+    within: Sequence[str] = (),
+    *,
+    release: str | None = None,
 ) -> Place:
     """Work out where a value lives. `prefix` is already escaped.
+
+    With a release, the value's key holds it: another release of the app
+    works out other keys, and never reads this one's values. The tokens do
+    not hold it, so an invalidation by any release reaches them all.
 
     A cached function's values live further down than a plain value of the
     same resource: under the function's own name, and then under what its
@@ -82,7 +99,11 @@ def place(
     if entity is not None:
         tokens.append(entity_token(prefix, namespace, entity))
     tokens.append(resource_token(prefix, namespace, entity, resource))
-    key = f"{prefix}:c:{part(namespace)}:{_slot(entity)}:{part(resource)}"
+    home, rest = _home(namespace, entity, resource)
+    key = f"{prefix}:c:{home}"
+    if release is not None:
+        key = f"{key}:r={part(release)}"  # an escaped part never holds "=", as with "e="
+    key = f"{key}{rest}"
     for further in within:
         key = f"{key}:{part(further)}"
     return Place(namespace, entity, resource, key, tuple(tokens))
@@ -97,11 +118,23 @@ def keys_under(prefix: str, namespace: str | None = None, entity: str | None = N
     if namespace is None:
         return f"{prefix}:c:"
     if entity is None:
-        return f"{prefix}:c:{part(namespace)}:"
-    return f"{prefix}:c:{part(namespace)}:{_slot(entity)}:"
+        return f"{prefix}:c:{{{part(namespace)}:"
+    return f"{prefix}:c:{{{part(namespace)}:e={part(entity)}}}:"
 
 
-def _slot(entity: str | None) -> str:
-    # An escaped part never holds "=", so no entity can be taken for the
-    # place of values that have none.
-    return "-" if entity is None else f"e={part(entity)}"
+def _home(namespace: str, entity: str | None, resource: str) -> tuple[str, str]:
+    """The hash tag a resource's names carry, and what follows it.
+
+    Redis Cluster puts keys with one tag in one slot, and a script can only
+    touch keys of one slot. So a value, its entity's token and its
+    resource's token carry the same tag, and are read and written in one
+    step. An entity's values share the entity's tag. A value that belongs
+    to no entity has a tag of its own, with the resource in it: a namespace
+    of a great many such values is then spread over the cluster, where one
+    tag for the namespace would put them all on one node. No part can hold
+    a brace of its own, or an "=" that would pass a resource off as an
+    entity: escaping turns them into "%7B" and "%3D".
+    """
+    if entity is None:
+        return f"{{{part(namespace)}:-:{part(resource)}}}", ""
+    return f"{{{part(namespace)}:e={part(entity)}}}", f":{part(resource)}"

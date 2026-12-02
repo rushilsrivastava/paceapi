@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from typing import final
 from uuid import uuid4
 
-from paceapi.stores.caching import Entry
+from paceapi.stores.caching import RENEW_WITH_SEEN, Entry
 
 _SPARE_TOKENS = 64
 """Room for the tokens a small cache shares, on top of those counted for each value."""
@@ -57,22 +57,25 @@ class CacheTable:
         seen: Sequence[str] | None,
         ttl: float,
         moment: float,
-    ) -> None:
-        if seen is None:
-            written_under = self._current(tokens, keep=True)
-        else:
-            written_under = tuple(seen)
-            for name in tokens:
-                if name in self._untried:
-                    self._tokens[name] = self._untried.pop(name)
-            self._trim()
+        renew: str | None,
+    ) -> bool:
+        if renew is not None:
+            if seen is not None:
+                raise ValueError(RENEW_WITH_SEEN)
+            self.replace(renew)
+        if seen is not None and tuple(seen) != self._current(tokens, keep=False):
+            return False  # worked out before something changed, and out of date already
+        written_under = self._current(tokens, keep=True)
         self._values.pop(key, None)
         if ttl > 0:
             self._values[key] = (value, written_under, moment + ttl)
             while len(self._values) > self._max_values:
                 self._values.popitem(last=False)
+        return True
 
-    def remove(self, key: str) -> None:
+    def remove(self, key: str, renew: str | None) -> None:
+        if renew is not None:
+            self.replace(renew)
         self._values.pop(key, None)
 
     def replace(self, token: str) -> None:

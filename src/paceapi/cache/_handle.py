@@ -98,8 +98,9 @@ class Handle:
 
     def place(self, resource: str, *within: str) -> Place:
         """Where a resource's value lives, or one of a cached function's for some arguments."""
+        about = named("resource", resource)
         return place(
-            self.backend.prefix, self.name, self.entity, named("resource", resource), within
+            self.backend.prefix, self.name, self.entity, about, within, release=self.how.release
         )
 
     def keep(self, what: str, ttl: float | None) -> float:
@@ -195,14 +196,14 @@ class Handle:
     async def put(self, where: Place, data: bytes, keep: float) -> None:
         """Keep a value that has been written, in place of whatever was there."""
         # A value being loaded for this place right now was read before this one was
-        # known. Renewing the token first leaves that one stale.
-        await self.backend.replace(self._token(where.resource), where.about, "set")
-        await self.backend.write(where, data, seen=None, ttl=keep, must=True)
+        # known. Renewing the resource's token in the same step leaves that one out of
+        # date, so it is not kept when it arrives.
+        renew = self._token(where.resource)
+        await self.backend.write(where, data, seen=None, ttl=keep, must=True, renew=renew)
 
     async def remove(self, where: Place) -> None:
-        """Remove one value, and leave stale whatever is being loaded in its place."""
-        await self.backend.replace(self._token(where.resource), where.about, "delete")
-        await self.backend.remove(where)
+        """Remove one value, and leave out of date whatever is being loaded in its place."""
+        await self.backend.remove(where, self._token(where.resource))
 
     async def invalidate(self, resource: str | None) -> None:
         """Make one resource stale, or everything this handle covers."""
