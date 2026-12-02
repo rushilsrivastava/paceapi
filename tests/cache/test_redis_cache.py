@@ -2,7 +2,8 @@
 
 import asyncio
 import dataclasses
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import cast
 
 import pytest
 from pydantic import BaseModel
@@ -27,6 +28,12 @@ class Profile(BaseModel):
 class Point:
     x: int
     y: int
+
+
+async def locks_held(client: Redis | RedisCluster, prefix: str) -> list[object]:
+    """The locks a cache with this prefix holds in the store right now."""
+    scan = cast("Callable[..., AsyncIterator[object]]", client.scan_iter)  # pyright: ignore[reportUnknownMemberType]
+    return [key async for key in scan(match=f"{prefix}:l:*")]
 
 
 async def everything_a_cache_does(client: Redis | RedisCluster, prefix: str) -> None:
@@ -184,4 +191,25 @@ async def test_on_a_cluster_two_processes_that_ask_together_make_a_value_once(
     ]
     assert await asyncio.gather(*asking) == [1] * 8
     assert loads == [1]
-    assert await cluster_client.exists(f"{prefix}:c:{{user:e=1}}:report:lock") == 0  # let go
+    assert await locks_held(cluster_client, prefix) == []  # let go
+
+
+async def test_a_purge_leaves_the_locks_alone(redis_client: Redis, prefix: str) -> None:
+    cache = Cache(RedisStore(redis_client), prefix=prefix, ttl=60)
+    ada = cache.namespace("user").scope(1)
+    await ada.set("name", "Ada")
+    may_finish = asyncio.Event()
+
+    async def report() -> int:
+        await may_finish.wait()
+        return 1
+
+    making = asyncio.create_task(ada.get_or_set("report", report, type=int, lock=True))
+    await asyncio.sleep(0.1)
+    locks = await locks_held(redis_client, prefix)
+    assert len(locks) == 1
+    assert await cache.purge() == 1  # the value: a lock is not one
+    assert await locks_held(redis_client, prefix) == locks
+    may_finish.set()
+    assert await making == 1
+    assert await locks_held(redis_client, prefix) == []

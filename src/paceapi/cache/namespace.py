@@ -163,8 +163,9 @@ class Namespace:
                 is taken before `make` is called, and a process that does
                 not get it waits up to the cache's `lock_wait` seconds for
                 the value to appear before making it as well. For a value
-                that is costly to make. It costs a call to the store on
-                every miss.
+                that is costly to make: on every miss it costs three more
+                calls to the store, to take the lock, look again for the
+                value, and let go.
 
         Returns:
             The value as the cache keeps it, whether it was found or made:

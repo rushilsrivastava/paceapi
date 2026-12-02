@@ -89,7 +89,8 @@ class Cache:
             to make.
         lock_wait: For values made with `lock=True`: how many seconds a
             caller waits for a value another process is making before it
-            makes it as well.
+            makes it as well. Shorter than your callers are themselves
+            willing to wait: one that gives up first gets nothing.
         observers: Told about everything the cache does, and every failure
             of its store. Their methods are called synchronously. One that
             raises is logged, and the call carries on.

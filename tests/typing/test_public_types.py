@@ -253,7 +253,7 @@ def test_cache_events_have_the_documented_types() -> None:
     assert_type(happened.resource, str | None)
     assert_type(
         happened.outcome,
-        Literal["hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip"],
+        Literal["hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip", "wait"],
     )
     failed = CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))
     assert_type(

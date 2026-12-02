@@ -90,7 +90,7 @@ def times(
             `refresh_after` is not less than the time to live.
     """
     if yes_or_no("lock", lock):
-        handle.backend.must_lock()
+        handle.backend.locks.must_exist()
     early = None if refresh_after is None else seconds("refresh_after", refresh_after)
     if early is not None and early >= keep:
         msg = (

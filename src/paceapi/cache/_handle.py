@@ -1,39 +1,22 @@
 """One namespace, or one entity within it, as the cache's own code works with it."""
 
-import asyncio
-import time
 from collections.abc import Awaitable, Callable
 from dataclasses import KW_ONLY, dataclass
-from typing import Final, NamedTuple, final
+from typing import NamedTuple, final
 
-from paceapi.cache._backend import About, Backend, Flying
+from paceapi.cache._backend import Backend, Flying
 from paceapi.cache._checks import named
 from paceapi.cache._names import (
     Place,
     entity_token,
     keys_under,
+    lock_name,
     namespace_token,
     place,
     resource_token,
 )
+from paceapi.cache._once import made_again, made_once
 from paceapi.cache._values import Codec, Keeping, lifetime
-
-_FIRST_LOOK: Final = 0.02
-"""How many seconds a caller waits before it first looks again for a value being made."""
-
-_LONGEST_LOOK: Final = 0.2
-"""The longest it waits between two looks."""
-
-monotonic = time.monotonic
-
-
-def _reads(codec: Codec, data: bytes) -> bool:
-    """Whether what is kept can be read as the value that was asked for."""
-    try:
-        codec.unpack(data)
-    except Exception:  # noqa: BLE001 - anything that cannot be read is as good as nothing
-        return False
-    return True
 
 
 class Found(NamedTuple):
@@ -171,12 +154,6 @@ class Handle:
         self, where: Place, codec: Codec, times: "Times", make: Callable[[], Awaitable[object]]
     ) -> object:
         """Get a value, making and keeping it first if there is none."""
-        found = await self.look(where, codec, times.stale)
-        seen = found.seen
-        # Whoever asks for the same value before a load is over waits for it. The tokens
-        # are part of what "the same" means: someone who asks after an invalidation saw
-        # other tokens, and is not handed what was loading before it.
-        flying = (where.key, codec.stamp, seen)
 
         async def keep(seen: tuple[str, ...] | None) -> bytes:
             made = codec.pack(await make())
@@ -188,17 +165,36 @@ class Handle:
                 await self.backend.write(where, made, seen=seen, ttl=life, must=False)
             return made
 
+        found = await self.look(where, codec, times.stale)
+        if found.seen is None:
+            # The store could not be read. Without the tokens there is no telling this
+            # question from one asked before an invalidation, so nobody else's load
+            # will do: this caller makes the value for itself, as with no cache at all.
+            return codec.unpack(await keep(None))
+        seen = found.seen
+        # Whoever asks for the same value before a load is over waits for it. The tokens
+        # are part of what "the same" means: someone who asks after an invalidation saw
+        # other tokens, and is not handed what was loading before it.
+        flying = (where.key, codec.stamp, seen)
+
         async def load() -> bytes:
             if not times.lock:
                 return await keep(seen)
-            return await self._once_across_processes(where, codec, seen, keep)
+            return await made_once(self.backend, where, codec, seen, keep)
+
+        async def again() -> bytes:
+            if not times.lock:
+                return await keep(seen)
+            return await made_again(
+                self.backend,
+                where,
+                codec,
+                seen,
+                keep,
+                due=lambda left: times.due(left - times.stale, self.how.spread),
+            )
 
         if not found.there:
-            if seen is None:
-                # The store could not be read. Without the tokens there is no telling this
-                # question from one asked before an invalidation, so nobody else's load
-                # will do: this caller makes the value for itself, as with no cache at all.
-                return codec.unpack(await keep(None))
             made, _ = await self.backend.flight.run(flying, load)
             return codec.unpack(made)
         if (
@@ -209,23 +205,27 @@ class Handle:
             # Noted before the task is begun: everyone else served this value in the
             # meantime finds it being seen to, and begins nothing.
             self.backend.refreshing.add(flying)
-            self.backend.spawn(self._behind(where, flying, lambda: keep(seen), lock=times.lock))
+            lock = lock_name(where, seen) if times.lock else ""
+            self.backend.spawn(self._behind(where, flying, again, lock))
         return found.value
 
     async def _behind(
-        self, where: Place, flying: Flying, load: Callable[[], Awaitable[bytes]], *, lock: bool
+        self, where: Place, flying: Flying, load: Callable[[], Awaitable[bytes]], lock: str
     ) -> None:
         """Make a value again behind the call that was served the one running out.
 
         Nobody is waiting for this, so nobody can be handed its error: it
-        is told to the observers. Under a lock, a process that does not get
-        it leaves the value to the one that did.
+        is told to the observers. `lock` names the store's lock to make it
+        under, and is empty for none. A process that does not get the lock
+        leaves the value to the one that did, and for a while does not ask
+        again.
         """
         held: str | None = ""
         try:
             if lock:
-                held = await self.backend.acquire(where)
+                held = await self.backend.locks.acquire(where.about, lock)
                 if held is None:
+                    self.backend.put_off(where.key)
                     return
             await self.backend.flight.run(flying, load)
         except Exception as error:  # noqa: BLE001 - told, and the old value goes on
@@ -233,58 +233,7 @@ class Handle:
         finally:
             self.backend.refreshing.discard(flying)
             if held:
-                await self.backend.finish(self.backend.release(where, held))
-
-    async def _once_across_processes(
-        self,
-        where: Place,
-        codec: Codec,
-        seen: tuple[str, ...] | None,
-        keep: Callable[[tuple[str, ...] | None], Awaitable[bytes]],
-    ) -> bytes:
-        """Make a value under the store's lock, or wait for whoever holds it to.
-
-        The lock is a courtesy between processes and never a promise. A
-        caller that does not get it waits only so long, and stops as soon
-        as what is being made has gone out of date. Without it, or after
-        the wait, the value is made all the same.
-        """
-        held = await self.backend.acquire(where)
-        if held is None:
-            waited, seen = await self._wait(where, codec, seen)
-            return waited if waited is not None else await keep(seen)
-        try:
-            if held:
-                # It may have been made between this caller's look and its lock.
-                data, _, _ = await self.backend.read(where)
-                if data is not None and _reads(codec, data):
-                    return data
-            return await keep(seen)
-        finally:
-            if held:
-                await self.backend.finish(self.backend.release(where, held))
-
-    async def _wait(
-        self, where: Place, codec: Codec, seen: tuple[str, ...] | None
-    ) -> tuple[bytes | None, tuple[str, ...] | None]:
-        """Look again, now and then, for a value another process is making.
-
-        Returns:
-            The value as it is kept, or `None` if the wait is over without
-            one; and the tokens as they were at the last look, for whoever
-            goes on to make the value.
-        """
-        until = monotonic() + self.backend.lock_wait
-        pause = _FIRST_LOOK
-        while True:
-            await asyncio.sleep(max(0.0, min(pause, until - monotonic())))
-            data, current, _ = await self.backend.read(where)
-            if data is not None and _reads(codec, data):
-                return data, current
-            if current != seen or monotonic() >= until:
-                # Out of date already, with the store gone, or out of patience.
-                return None, current
-            pause = min(pause * 1.5, _LONGEST_LOOK)
+                await self.backend.finish(self.backend.locks.release(where.about, lock, held))
 
     async def put(self, where: Place, data: bytes, keep: float) -> None:
         """Keep a value that has been written, in place of whatever was there."""
@@ -306,7 +255,7 @@ class Handle:
 
     async def purge(self) -> int:
         """Invalidate everything this handle covers, and remove it from the store."""
-        about: About = (self.name, self.entity, None)
+        about = (self.name, self.entity, None)
         await self.backend.replace(self._token(None), about, "purge")
         under = keys_under(self.backend.prefix, self.name, self.entity)
         removed = await self.backend.sweep(under, about)

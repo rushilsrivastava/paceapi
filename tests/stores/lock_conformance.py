@@ -41,10 +41,11 @@ class LockingStoreContract:
 
     async def test_a_lock_lets_go_of_itself_when_its_time_is_up(self, locks: LockingStore) -> None:
         # Its holder may have died with it.
-        assert await locks.acquire("lock:a", ttl=0.05) is not None
-        assert await locks.acquire("lock:a", ttl=0.05) is None
-        await asyncio.sleep(0.1)
-        assert await locks.acquire("lock:a", ttl=0.05) is not None
+        # Half a second, so that a slow machine does not find it gone at the second line.
+        assert await locks.acquire("lock:a", ttl=0.5) is not None
+        assert await locks.acquire("lock:a", ttl=0.5) is None
+        await asyncio.sleep(0.6)
+        assert await locks.acquire("lock:a", ttl=0.5) is not None
 
     async def test_each_name_is_a_lock_of_its_own(self, locks: LockingStore) -> None:
         assert await locks.acquire("lock:a", ttl=30.0) is not None
