@@ -94,6 +94,10 @@ class Meter:
         caller is let in again, and a window forgets it when the window has
         passed.
 
+        A charge is counted even if the task that makes it is cancelled
+        while the store is being asked, as a caller who hangs up on a
+        streamed reply does to the task that was about to charge for it.
+
         Args:
             cost: How much the work cost.
 

@@ -7,6 +7,7 @@ from typing import Final, Literal, final
 from paceapi.clock import Clock
 from paceapi.keys import Key
 from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
+from paceapi.ratelimit._behind import Behind
 from paceapi.ratelimit._buckets import combine, part
 from paceapi.ratelimit._guard import Guard, open_decision
 from paceapi.ratelimit._options import check_options, check_text, whole_cost
@@ -126,6 +127,12 @@ class Limiter:
         self._clock = clock
         self._prefix = part(prefix)
         self._observers = tuple(observers)
+        # A store in memory answers without waiting, so nothing can come between a
+        # count and its answer, and there is nothing to carry through.
+        self._waits = not all(
+            isinstance(each, MemoryStore) for each in (store, fallback) if each is not None
+        )
+        self._behind = Behind()
         self._guard = Guard(
             MemoryStore() if store is None else store,
             fallback=fallback,
@@ -153,7 +160,10 @@ class Limiter:
             scope: What is being limited, such as a route. Each scope keeps
                 its own counts for the same key.
             force: Count the cost even if it does not fit. Use it for costs
-                that are only known after the work is done.
+                that are only known after the work is done. Such a cost is
+                counted even if whoever is waiting for the answer is
+                cancelled meanwhile, as a caller who hangs up on a streamed
+                reply does to the task that was about to charge for it.
 
         Returns:
             The decision. With several rates it is the one that denied with
@@ -177,6 +187,15 @@ class Limiter:
         buckets = [
             Bucket(self._bucket_key(scope, key, rate), self._algorithm, rate) for rate in distinct
         ]
+        counting = self._counted(key, scope, buckets, cost=cost, force=force)
+        if force and self._waits:
+            # For work already done: counted, whoever stops waiting to hear of it.
+            return await self._behind.finish(counting)
+        return await counting
+
+    async def _counted(
+        self, key: str, scope: str, buckets: Sequence[Bucket], *, cost: int, force: bool
+    ) -> Decision:
         now = None if self._clock is None else self._clock.now()
         counted = await self._guard.apply(buckets, cost=cost, force=force, now=now)
         if isinstance(counted, Decision):  # the store failed, and this is the policy's answer

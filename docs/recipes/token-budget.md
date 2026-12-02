@@ -30,9 +30,10 @@ When the reply is streamed, what it cost is known only as it is sent:
 ```
 
 The charge is in a `finally`, so that a caller who hangs up part of the way
-through pays for what was sent, and not for nothing. It is also shielded. When
-a caller hangs up, the server may cancel the task that is streaming the reply,
-and a charge that was waiting for the store would be cancelled with it.
+through pays for what was sent, and not for nothing. When a caller hangs up,
+the server may cancel the task that is streaming the reply. A charge is counted
+all the same: it is for work already done, so it is carried through even if
+whoever made it is cancelled while the store is being asked.
 
 ## What to know
 
