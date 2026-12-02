@@ -19,8 +19,8 @@ The whole app is in
 ## What "the same thing" is
 
 Two requests are for the same thing when both are a `GET` for the same
-scheme, host, path and query, and carry the same values in two kinds of
-header:
+scheme, host, path and query, come from the same `Origin`, and carry the same
+values in two kinds of header:
 
 - **`credentials=`**, the headers that say who a request is from:
   `Authorization` and `Cookie` unless you say otherwise. So one caller's
@@ -29,10 +29,11 @@ header:
   `Accept-Language`, for an app that answers in the reader's language.
 
 **It knows a caller only by those headers.** If your app tells callers apart
-by anything else, an `X-API-Key` header for one, give `credentials` the whole
-list, that header and the two: what you give takes the place of the default.
-A caller told apart by address, or by a client certificate, cannot be seen
-from here at all. Keep such routes out of it.
+by anything else, an `X-API-Key` header for one, or the `X-Forwarded-For` a
+proxy sets, give `credentials` the whole list, that header and the two: what
+you give takes the place of the default. A caller told apart by what is in no
+header, a client certificate or the address of the connection itself, is not
+seen here. Keep such routes out of it.
 
 A response that says what it depends on is believed. If it has a `Vary` of
 its own, it is sent only to a waiting request that carries the same values in
@@ -56,8 +57,11 @@ Whoever is waiting for a response that turns out not to be shared asks the
 app itself, at once. So does everyone when the first request fails, or is
 cancelled before its response is whole.
 
-A response is held only while someone is waiting for it. With nobody
-waiting, it is passed on as it comes, and costs nothing.
+The first request is not kept waiting for the others. Its response starts
+when the app starts it. With nobody waiting at that moment the rest goes out
+as it comes, untouched. With someone waiting, the body is kept back until it
+is whole, so that the app is never held up by how fast one caller reads
+while others wait on the app.
 
 ## What it gives up
 
@@ -67,12 +71,19 @@ waiting, it is passed on as it comes, and costs nothing.
 - **It can be sent what was read before a write.** A request that waits is
   sent what the app read for the first one, which can be older than itself
   by as long as the first has been in flight. Someone who saves and at once
-  reads can be answered by a read that began before the save. Where a read
-  must see every write before it, keep the route out.
+  reads can be answered by a read that began before the save. A request that
+  says `Cache-Control: no-cache` or `no-store` always reaches the app, which
+  is how a client asks to read its own write. Where every read must see
+  every write before it, keep the route out.
 - **What is one request's own is the first one's.** A request id that the
-  app puts on its response is the same on every copy.
-- **A failure is not shared.** Where an endpoint fails slowly, those who
-  waited for the first failure then ask for themselves.
+  app puts on its response is the same on every copy. A rate limit's headers
+  are the exception: they are left off the copies, since whoever waited was
+  not counted.
+- **A wait can be for nothing.** Whoever waits for a response that is not
+  shared has waited as long as the first took to start answering, and then
+  asks for itself: up to twice as long as without this. Where no response is
+  ever shared, a route that always says `no-store`, sets a cookie or fails,
+  the wait is all this adds. Keep such routes out.
 
 ## Some routes and not others
 
@@ -80,9 +91,26 @@ The middleware has no list of paths. Give the routes that are to be
 coalesced an app of their own, with this as its middleware, and mount it. On
 plain Starlette, a `Route` or a `Mount` takes `middleware=` itself.
 
+## Where it goes
+
+What is outside this middleware sees every request. What is inside sees one
+of those that asked together.
+
+- **Sessions, and anything else that sets a cookie on the way out, go
+  inside.** There this sees the cookie and shares nothing. Outside, the
+  cookie is added after a copy has been made, and the second visitor is sent
+  a page made for the first.
+- **A limit that is to count every request goes outside.**
+- **A concurrency limit or a load shedder goes inside**, or whoever is only
+  waiting holds a place.
+- **A deadline goes outside**, so that the wait counts against it.
+
+[Putting them together](together.md) has the whole order.
+
 ## What it is not
 
 - **It is one process's own.** Each worker coalesces what reaches it.
 - **Only `GET`.** Anything else always reaches the app, and so does a `GET`
-  with a body.
+  that says it has a body. One whose body is not announced, as HTTP/2
+  allows, is not told from one without.
 - **Nobody is told**, and nothing on a shared response says that it was.

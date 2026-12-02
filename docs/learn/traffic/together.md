@@ -45,6 +45,10 @@ only the requests that got through. Outside, it counts them all.
 by another's response never takes a place. Five requests for one report need
 one place, not five.
 
+**Sessions go inside coalescing**, with anything else that sets a cookie on a
+response as it goes out. Coalescing shares nothing that sets a cookie, and it
+can only see a cookie that is set inside it.
+
 **The concurrency limit is nearest the app**, because what it protects is
 there.
 
