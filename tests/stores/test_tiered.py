@@ -119,6 +119,21 @@ async def test_a_value_is_read_from_behind_once_and_then_from_memory_for_a_while
     assert behind.reads == 4
 
 
+async def test_a_copy_is_gone_by_for_as_long_as_the_store_was_told() -> None:
+    behind = Behind()
+    store = TieredStore(behind, local_ttl=5.0)
+    await kept(behind, "c:read")
+    await store.read("c:read", T, now=1000.0)  # remembered by a read
+    await kept(store, "c:written")  # and by a write
+    before = behind.reads
+    for key in ("c:read", "c:written"):
+        await store.read(key, T, now=1004.9)
+    assert behind.reads == before
+    for key in ("c:read", "c:written"):
+        await store.read(key, T, now=1005.0)
+    assert behind.reads == before + 2
+
+
 async def test_a_copy_does_not_outlive_its_value() -> None:
     behind = Behind()
     store = TieredStore(behind, local_ttl=30.0)
@@ -219,6 +234,46 @@ async def test_a_read_that_was_on_its_way_when_something_changed_is_not_remember
     assert entry is not None
     assert entry.tokens != current
     assert behind.reads == 3  # and it was asked again, not answered from memory
+
+
+async def test_a_set_makes_out_of_date_every_copy_under_the_token_it_renews() -> None:
+    # Setting one value renews its resource's token: whatever else is filed under that
+    # token, a cached function's values for other arguments, is out of date with it.
+    behind = Behind()
+    store = TieredStore(behind, local_ttl=30.0)
+    await kept(store, "c:a")
+    await kept(store, "c:b")
+    await store.write("c:a", b"two", tokens=T, seen=None, ttl=60.0, now=1000.0, renew="t:user")
+    before = behind.reads
+    entry, current = await store.read("c:b", T, now=1000.0)
+    assert behind.reads == before + 1  # asked for again, and not answered from memory
+    assert entry is not None
+    assert entry.tokens != current
+
+
+async def test_a_read_that_was_on_its_way_when_everything_was_swept_is_not_remembered() -> None:
+    behind = Behind()
+    store = TieredStore(behind, local_ttl=30.0)
+    await kept(behind)
+    behind.hold = asyncio.Event()
+    reading = asyncio.create_task(store.read("c:a", T, now=1000.0))
+    await asyncio.sleep(0)
+    assert await store.sweep("c:") == 1  # while the read has the value in hand
+    behind.hold.set()
+    behind.hold = None
+    assert (await reading)[0] is not None
+    before = behind.reads
+    assert (await store.read("c:a", T, now=1000.0))[0] is None
+    assert behind.reads == before + 1
+
+
+async def test_a_copy_is_for_the_tokens_it_was_read_under() -> None:
+    behind = Behind()
+    store = TieredStore(behind, local_ttl=30.0)
+    await kept(store)
+    before = behind.reads
+    await store.read("c:a", ["t", "t:other"], now=1000.0)  # the same key, filed otherwise
+    assert behind.reads == before + 1
 
 
 async def test_only_so_many_copies_are_remembered() -> None:
