@@ -25,6 +25,7 @@ from starlette.applications import Starlette
 
 from paceapi import (
     Cache,
+    ConcurrencyLimit,
     Decision,
     FixedWindow,
     Limiter,
@@ -79,6 +80,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "cache_stale",
         "cache_tiered",
         "cache_typed",
+        "concurrency_limit",
         "every_response",
         "fastapi_users",
         "from_fastapi_cache",
@@ -104,6 +106,8 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         assert isinstance(module.app, Starlette)  # which a FastAPI app is as well
         if name.startswith(("cache", "from_fastapi_cache")):
             assert isinstance(module.cache, Cache)
+        elif name.startswith("concurrency"):
+            assert isinstance(module.limit, ConcurrencyLimit)
         else:
             assert isinstance(module.limiter, Limiter)
 
@@ -266,6 +270,33 @@ def test_cache_lock_builds_a_report_once_for_two_processes() -> None:
 
     assert asyncio.run(both_at_once()) == [{"orders": 1200, "refunds": 14}] * 2
     assert module.BUILT == ["2026-11"]
+
+
+def test_concurrency_limit_lets_so_many_in_and_tells_the_rest_to_come_back() -> None:
+    module = load("concurrency_limit")
+    db = module.Warehouse()
+    app = module.create_app(ConcurrencyLimit(2, retry_after=5), ConcurrencyLimit(1), db)
+    ada, grace = {"Authorization": "Bearer ada"}, {"Authorization": "Bearer grace"}
+
+    async def all_at_once() -> tuple[list[httpx.Response], list[httpx.Response]]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            reports = [asyncio.create_task(client.get("/reports/2026-11")) for _ in range(3)]
+            exports = [
+                asyncio.create_task(client.get("/export", headers=who)) for who in (ada, ada, grace)
+            ]
+            await asyncio.sleep(0.05)  # everyone who was let in is at work
+            db.answer.set()
+            return [await each for each in reports], [await each for each in exports]
+
+    reports, exports = asyncio.run(all_at_once())
+    assert sorted(reply.status_code for reply in reports) == [200, 200, 503]
+    assert db.most == 2  # the third never reached the database
+    busy = next(reply for reply in reports if reply.status_code == 503)
+    assert busy.headers["retry-after"] == "5"
+    assert busy.json() == {"detail": "Too many requests in flight. Try again in 5 seconds."}
+    assert sorted(reply.status_code for reply in exports[:2]) == [200, 503]  # one each
+    assert exports[2].text == "grace,0\ngrace,1\ngrace,2\n"
 
 
 def test_cache_typed_gives_orders_back_as_orders() -> None:

@@ -18,11 +18,12 @@ from paceapi.integrations._checks import check_scope, failed_with
 from paceapi.integrations._decisions import tightest_decision, with_headers
 from paceapi.integrations._endpoints import connection_among, is_async_endpoint, named
 from paceapi.integrations._limit import ConnectionLimit
+from paceapi.integrations._places_middleware import ConcurrencyMiddleware
 from paceapi.keys import Key, client_ip
 from paceapi.ratelimit.limiter import CountPolicy, Limiter, MissingKeyPolicy
 from paceapi.rates import Rate, RateLike
 
-__all__ = ["PaceMiddleware", "ResponseCacheMiddleware", "limited"]
+__all__ = ["ConcurrencyMiddleware", "PaceMiddleware", "ResponseCacheMiddleware", "limited"]
 
 
 @final

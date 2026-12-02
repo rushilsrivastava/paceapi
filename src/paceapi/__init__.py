@@ -20,6 +20,8 @@ from paceapi.rates import DAY, HOUR, MINUTE, SECOND, Rate
 from paceapi.stores.limiting import Decision
 from paceapi.stores.memory import MemoryStore
 from paceapi.stores.tiered import TieredStore
+from paceapi.traffic.concurrency import ConcurrencyLimit
+from paceapi.traffic.exceeded import ConcurrencyLimitExceeded
 
 __all__ = [
     "DAY",
@@ -28,6 +30,8 @@ __all__ = [
     "SECOND",
     "Cache",
     "ClientIP",
+    "ConcurrencyLimit",
+    "ConcurrencyLimitExceeded",
     "Decision",
     "FixedWindow",
     "InvalidRateError",
