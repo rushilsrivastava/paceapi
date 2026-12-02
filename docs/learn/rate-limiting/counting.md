@@ -106,7 +106,12 @@ an exception that passes through it, and about nothing else, so:
   run, the limit never hears of it. That is the case when the check is on the
   router or the app, or is listed before the limit on the route.
 - **Any other exception counts as a 500**, whatever response a handler of
-  yours turns it into.
+  yours turns it into. An app that raises errors of its own and answers them
+  in handlers is better served by a meter, charged in the endpoint where the
+  failure is known: the
+  [login recipe](../../recipes/login.md#what-to-know) shows one. A limit that
+  counts failures is a meter that is charged by what was raised, and a meter
+  is the same thing charged by you.
 - **From FastAPI 0.118 a dependency hears of more.** A request that FastAPI
   could not read counts as the 422 it is answered with. An error raised while
   the response is being sent counts as a 500, though the caller was sent

@@ -55,6 +55,16 @@ every login.
   read (a 422) or an error of your own (a 500) is not held against the caller.
   A body that is not JSON at all is turned away by FastAPI before any limit on
   the route runs, so none of the three counts it.
+- **The failure has to be raised as the status it is.** A limit that counts
+  failures sees what is raised, before any handler of yours has answered it.
+  If your login raises an error of its own and a handler makes the 401, the
+  limit sees a 500, and `failures={401}` counts nothing. Count it where it is
+  known instead, with a meter:
+
+    ```python
+    --8<-- "examples/login_own_errors.py:route"
+    ```
+
 - **The limits have to run before whatever raises the 401.** Here that is the
   endpoint. If a dependency checks the password, list the limits before it. See
   [what a limit on a FastAPI route can see](../learn/rate-limiting/counting.md#what-a-limit-on-a-fastapi-route-can-see).

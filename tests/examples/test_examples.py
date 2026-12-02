@@ -95,6 +95,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "load_shedding",
         "logging_observer",
         "login_attempts",
+        "login_own_errors",
         "openapi_429",
         "otel_metrics",
         "per_ip",
@@ -799,6 +800,21 @@ def test_login_attempts_counts_wrong_passwords_and_not_logins() -> None:
 def guess(client: TestClient, username: str, attempt: str = "guess") -> int:
     """Try to sign in, and say how it was answered. The password is wrong unless given."""
     return client.post("/login", json={"username": username, "password": attempt}).status_code
+
+
+def test_a_login_that_raises_its_own_error_counts_the_wrong_passwords_itself() -> None:
+    # The app answers its own `WrongPasswordError` with a 401, in a handler. A limit that counts
+    # failures by status sees that error go by before it is a 401, so the endpoint counts.
+    app, _ = build("login_own_errors")
+    guess = {"username": "ada", "password": "guess"}
+    right = {"username": "ada", "password": "correct horse"}
+    with TestClient(app) as client:
+        assert [client.post("/login", json=right).status_code for _ in range(6)] == [200] * 6
+        answers = [client.post("/login", json=guess).status_code for _ in range(6)]
+        assert answers == [401] * 5 + [429]
+        assert client.post("/login", json=right).status_code == 429  # that account, from here
+        other = {"username": "grace", "password": "guess"}
+        assert client.post("/login", json=other).status_code == 401  # another is not held up
 
 
 def test_login_attempts_counts_each_account_at_each_address_apart() -> None:
