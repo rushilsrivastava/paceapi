@@ -124,7 +124,11 @@ async def test_a_deadline_that_passes_at_the_fallback_is_held_against_the_fallba
     limiter = Limiter(down, fallback=hung, store_timeout=30, observers=[seen])
     with caplog.at_level(logging.ERROR, logger="paceapi"):
         await stopped_at_the_store(limiter)
-    assert [type(event.error) for event in seen.errors] == [TimeoutError]
+    # What the first store raised is told as well, though the request went no further.
+    told = [str(event.error) for event in seen.errors]
+    assert "store is down" in told
+    assert any("deadline passed while the store was being asked" in said for said in told)
+    assert seen.outcomes == ["raise", "raise"]
     assert hung.calls == 1
     logged = [record.getMessage() for record in caplog.records]
     assert any("fallback rate-limit store failed as well" in line for line in logged)

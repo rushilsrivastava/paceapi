@@ -90,7 +90,15 @@ class DeadlineMiddleware:
 
     Once a response has started, its status has gone out and nothing can
     take it back, so the deadline is over: a streamed body takes as long
-    as it takes. WebSockets pass straight through.
+    as it takes. WebSockets pass straight through, and so does the app's
+    lifespan.
+
+    An app that catches the cancellation and answers all the same is not
+    heard: its caller is told 504 once the app has let go, and what it
+    sent is dropped. And on Starlette before 1.0, with this outside a
+    `BaseHTTPMiddleware`, a dependency that yields has its exit cancelled
+    at its first `await` when a request is stopped: put this inside such
+    middleware, or keep what must finish out of a dependency's exit.
 
     Args:
         app: The app to wrap. Starlette passes this itself.
@@ -113,6 +121,11 @@ class DeadlineMiddleware:
         running = asyncio.timeout(deadline.seconds)
 
         async def watching(message: Message) -> None:
+            if running.expired():
+                # Too late: its caller is being told 504, and cannot be told this as well.
+                # An app that caught the cancellation and answers all the same ends up
+                # here, and so does a response whose start was a turn of the loop behind.
+                return
             if message["type"] == "http.response.start":
                 running.reschedule(None)  # it has started: the deadline is over
             await send(message)
@@ -124,6 +137,7 @@ class DeadlineMiddleware:
         except TimeoutError:
             if not running.expired():
                 raise  # a timeout of the app's own, which is its to answer for
+        if running.expired():
             # The app's own error handlers sit inside this middleware and never see
             # this, so the response is made here, as FastAPI makes it of the error.
             late = DeadlineExceeded(deadline)

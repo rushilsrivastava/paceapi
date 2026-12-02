@@ -94,11 +94,11 @@ async def test_a_response_that_was_returned_in_time_is_sent_however_long_that_ta
     app = FastAPI()
 
     @app.get("/stream")
-    @Deadline(0.02).enforced()
+    @Deadline(0.25).enforced()
     async def stream() -> StreamingResponse:
         async def body() -> AsyncIterator[bytes]:
             for _ in range(3):
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.1)  # 0.3 seconds in all: longer than the deadline
                 yield b"x"
 
         return StreamingResponse(body())

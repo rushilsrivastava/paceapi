@@ -30,7 +30,7 @@ def a_site(work: Work, deadline: Deadline) -> Starlette:
     async def stream(request: Request) -> Response:
         async def body() -> AsyncIterator[bytes]:
             for _ in range(3):
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.1)  # 0.3 seconds in all: longer than the deadline
                 yield b"x"
 
         return StreamingResponse(body())
@@ -68,7 +68,8 @@ async def test_an_app_that_has_not_started_to_answer_in_time_is_stopped() -> Non
 
 
 async def test_a_response_that_has_started_is_sent_however_long_it_takes() -> None:
-    (answer,) = await asking(a_site(Work(), Deadline(0.03)), "/stream")
+    # A deadline with room in it: the response has to start inside it on any machine.
+    (answer,) = await asking(a_site(Work(), Deadline(0.25)), "/stream")
     assert (answer.status_code, answer.text) == (200, "xxx")
 
 

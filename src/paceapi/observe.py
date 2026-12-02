@@ -15,7 +15,9 @@ away, or raise the store's error."""
 
 type StoreErrorOutcome = Literal["allow", "deny", "raise", "fallback"]
 """What happened to the request whose store failed: one of the policies, or it
-was counted in the fallback store instead."""
+was counted in the fallback store instead. `raise` is also what is said of a
+request that went no further for a reason of its own, as when its deadline
+passed while the store was being asked."""
 
 
 @dataclass(frozen=True, slots=True)

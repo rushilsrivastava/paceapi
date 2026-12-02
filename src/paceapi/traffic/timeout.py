@@ -99,7 +99,8 @@ class Deadline:
           response in time has met its deadline, however long the stream
           then takes.
         - **Stop a thread.** An endpoint that is not `async` runs in one,
-          and is refused when it is decorated.
+          and is refused when it is decorated. Work that an async endpoint
+          hands to a thread itself runs on after the 504 in the same way.
 
         Returns:
             A decorator for an async endpoint.
