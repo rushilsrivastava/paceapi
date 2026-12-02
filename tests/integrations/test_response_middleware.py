@@ -861,3 +861,20 @@ def test_with_no_header_named_none_is_said_to_tell_callers_apart() -> None:
         assert "vary" not in made.headers
         assert "vary" not in hit.headers
         assert "vary" not in client.get("/missing").headers
+
+
+@pytest.mark.parametrize(
+    "names", [["Authorization, Cookie"], ["Authorization "], ["Authorization:"], [""]]
+)
+def test_a_credential_that_could_never_be_a_header_name_is_refused(names: list[str]) -> None:
+    # Two names in one piece of text match no header. The callers it was to tell apart
+    # would be taken for one, and the second sent what was kept for the first.
+    async def app(scope: object, receive: object, send: object) -> None: ...
+
+    with pytest.raises(ValueError, match="credentials must be a list of header names"):
+        ResponseCacheMiddleware(
+            app,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - never called
+            namespace=Kept().pages,
+            resource="public",
+            credentials=names,
+        )

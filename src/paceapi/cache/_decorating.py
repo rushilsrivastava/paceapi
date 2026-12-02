@@ -195,8 +195,9 @@ class Decorating:
                 is no `key`, `private` is asked for with nothing to tell
                 users apart, or the endpoint yields its response or is a
                 WebSocket endpoint.
-            ValueError: If a time is out of range, `vary` names `*`, or
-                `methods` names nothing.
+            ValueError: If a time is out of range, `vary` names `*` or
+                what could never be a header's name, or `methods` names
+                nothing.
         """
         from paceapi.integrations import _responses  # noqa: PLC0415 - only this needs a request
 

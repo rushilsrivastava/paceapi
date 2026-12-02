@@ -11,6 +11,7 @@ from paceapi.cache._http import Come, cache_status, vary
 from paceapi.cache.namespace import Namespace
 from paceapi.integrations._held import Held, saying
 from paceapi.integrations._kept_responses import all_of, may_be_kept
+from paceapi.integrations._response_options import names_of_headers, whole_bytes
 from paceapi.integrations._responses import route_of
 from paceapi.keys import Key, address_alone, resolve, takes_connection
 
@@ -119,7 +120,8 @@ class ResponseCacheMiddleware:
         TypeError: If an option is of the wrong kind, no time to live is
             known, or `scope` is a key that needs more than the request,
             or an address.
-        ValueError: If a time is out of range or `max_body` is less than 1.
+        ValueError: If a time is out of range, `max_body` is less than 1,
+            or `credentials` holds what could never be a header's name.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and keyword-only
@@ -137,8 +139,8 @@ class ResponseCacheMiddleware:
     ) -> None:
         self._app = app
         self._key = _a_key(scope)
-        self._most = _whole_bytes(max_body)
-        self._credentials = _header_names(credentials)
+        self._most = whole_bytes(max_body)
+        self._credentials = names_of_headers("credentials", credentials)
         # What tells kept responses apart: with a key, the key and not those headers.
         self._varying = (*vary, *(() if scope is not None else self._credentials))
         # Whatever keeps a response further on, a browser two callers share for one, is
@@ -294,24 +296,3 @@ def _a_key(given: object) -> Key | None:
         )
         raise TypeError(msg)
     return key
-
-
-def _header_names(given: object) -> tuple[str, ...]:
-    if isinstance(given, str) or not isinstance(given, Sequence):
-        msg = f"credentials must be a list of header names; got {given!r}."
-        raise TypeError(msg)
-    names = cast("Sequence[object]", given)
-    if not all(isinstance(name, str) for name in names):
-        msg = f"credentials must be a list of header names; got {given!r}."
-        raise TypeError(msg)
-    return tuple(cast("Sequence[str]", names))
-
-
-def _whole_bytes(given: object) -> int:
-    if isinstance(given, bool) or not isinstance(given, int):
-        msg = f"max_body must be a whole number of bytes; got {given!r}."
-        raise TypeError(msg)
-    if given < 1:
-        msg = f"max_body must be at least 1; got {given!r}."
-        raise ValueError(msg)
-    return given

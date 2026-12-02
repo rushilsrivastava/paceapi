@@ -179,3 +179,11 @@ def test_options_that_make_no_sense_are_refused_where_the_route_is_written(
 ) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
         counting(Kept(), **options)
+
+
+@pytest.mark.parametrize(
+    "names", [["Accept-Language, Cookie"], ["Accept Language"], ["Accept-Language:"], [""]]
+)
+def test_a_vary_that_could_never_be_a_header_name_is_refused(names: list[str]) -> None:
+    with pytest.raises(ValueError, match="vary must be a list of header names"):
+        counting(Kept(), vary=names)
