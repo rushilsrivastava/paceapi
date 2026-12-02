@@ -105,6 +105,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "starlette_app",
         "tenant_quota",
         "token_budget",
+        "traffic_together",
         "websocket_messages",
     ]
     for name in names:

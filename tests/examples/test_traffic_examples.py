@@ -1,0 +1,104 @@
+"""The traffic features in one app: each claim the docs make about their order, run."""
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable
+
+import httpx
+
+from paceapi import ConcurrencyLimit, Deadline, FixedWindow, Limiter, LoadShedder
+from paceapi.testing import FrozenClock
+from tests.examples.test_examples import load
+
+PAID, FREE = {"X-API-Key": "key-paid"}, {"X-API-Key": "key-free"}
+
+
+class Site:
+    """The example app, with what it was made of to hand."""
+
+    def __init__(
+        self,
+        *,
+        busy: ConcurrencyLimit | None = None,
+        deadline: Deadline | None = None,
+        shedder: LoadShedder | None = None,
+        rate: str = "100/minute",
+    ) -> None:
+        module = load("traffic_together")
+        self.db = module.Warehouse()
+        self.busy = busy or ConcurrencyLimit(100)
+        self.shedder = shedder or LoadShedder({"anonymous": 0.5}, in_flight=1000)
+        self.app = module.create_app(
+            shedder=self.shedder,
+            deadline=deadline or Deadline(30),
+            limiter=Limiter(clock=FrozenClock(), algorithm=FixedWindow()),
+            busy=self.busy,
+            db=self.db,
+            rate=rate,
+        )
+
+    def run[T](self, scene: Callable[[httpx.AsyncClient], Awaitable[T]]) -> T:
+        async def played() -> T:
+            transport = httpx.ASGITransport(app=self.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                return await scene(client)
+
+        return asyncio.run(played())
+
+
+def test_requests_answered_by_another_take_no_place_and_are_all_counted() -> None:
+    # One place, and nobody waits for it: five requests for one report would be four
+    # 503s if each had to take it. And a rate that five requests use up.
+    site = Site(busy=ConcurrencyLimit(1), rate="5/minute")
+
+    async def a_crowd(client: httpx.AsyncClient) -> list[httpx.Response]:
+        crowd = [asyncio.create_task(client.get("/reports/2026-11")) for _ in range(5)]
+        await asyncio.sleep(0.02)
+        site.db.answer.set()
+        return [*[await each for each in crowd], await client.get("/reports/2026-11")]
+
+    *crowd, one_more = site.run(a_crowd)
+    assert [reply.status_code for reply in crowd] == [200] * 5
+    assert site.db.asked == ["2026-11"]  # one of the five reached the app
+    assert one_more.status_code == 429  # and all five were counted by the limit
+
+
+def test_the_wait_for_a_place_counts_toward_the_deadline() -> None:
+    site = Site(busy=ConcurrencyLimit(1, wait=30), deadline=Deadline(0.05))
+
+    async def two_reports(client: httpx.AsyncClient) -> list[httpx.Response]:
+        first = asyncio.create_task(client.get("/reports/2026-10"))
+        await asyncio.sleep(0.01)
+        second = asyncio.create_task(client.get("/reports/2026-11"))  # waits for the place
+        return [await first, await second]
+
+    began = time.monotonic()
+    first, second = site.run(two_reports)
+    late = {"detail": "The request took longer than its deadline of 0.05 seconds."}
+    assert (first.status_code, first.json()) == (504, late)
+    # Not a 503 half a minute on: its time ran while it waited, and ran out.
+    assert (second.status_code, second.json()) == (504, late)
+    assert time.monotonic() - began < 5
+    assert site.busy.in_flight == 0
+    assert site.shedder.in_flight == 0
+
+
+def test_a_request_that_is_turned_away_is_not_counted_by_the_limit() -> None:
+    # At half of what the process can do, the anonymous are turned away. A rate of two.
+    site = Site(shedder=LoadShedder({"anonymous": 0.5}, in_flight=2), rate="2/minute")
+
+    async def a_busy_moment(client: httpx.AsyncClient) -> list[httpx.Response]:
+        paying = asyncio.create_task(client.get("/reports/2026-10", headers=PAID))
+        await asyncio.sleep(0.01)
+        anonymous = await client.get("/reports/2026-11")
+        also_paying = asyncio.create_task(client.get("/reports/2026-12", headers=PAID))
+        await asyncio.sleep(0.01)
+        site.db.answer.set()
+        return [anonymous, await paying, await also_paying]
+
+    anonymous, paying, also_paying = site.run(a_busy_moment)
+    assert anonymous.status_code == 503
+    assert anonymous.json() == {"detail": "The server is busy. Try again in 1 second."}
+    # Had the one turned away been counted, the rate of two would be used up by now.
+    assert (paying.status_code, also_paying.status_code) == (200, 200)
+    assert site.db.asked == ["2026-10", "2026-12"]
