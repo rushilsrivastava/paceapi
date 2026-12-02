@@ -67,7 +67,8 @@ The first request is not kept waiting for the others. Its response starts
 when the app starts it. With nobody waiting at that moment the rest goes out
 as it comes, untouched. With someone waiting, the body is kept back until it
 is whole, so that the app is never held up by how fast one caller reads
-while others wait on the app.
+while others wait on the app. If they have all gone by the time the app
+sends its next piece, what was kept back goes out with it.
 
 ## What it gives up
 
