@@ -46,10 +46,12 @@ waits for ever. The one on a route is as short as that route should be.
 ## What a deadline cannot do
 
 - **Stop work that will not be stopped.** An endpoint that catches the
-  cancellation and carries on is not stopped. Under `enforced()` it answers
-  late, as itself. Under the middleware its caller is answered 504 once it
-  has let go, and what it sent is dropped. Work that it shields goes on
-  after the 504.
+  cancellation and carries on is not stopped, and neither is one that holds
+  the event loop until its time is up and returns without waiting for
+  anything. Under `enforced()` it answers late, as itself: its work is done,
+  and a 504 would have its caller ask again. Under the middleware its caller
+  is answered 504 once it has let go, and what it sent is dropped. Work that
+  it shields goes on after the 504.
 - **Stop a thread.** An endpoint that is not `async` runs in one, and
   `enforced()` refuses it when it is decorated. Work an async endpoint hands
   to a thread itself runs on after the 504 in the same way.
@@ -66,8 +68,15 @@ alone for a moment, and the limiter's `on_store_error` decides what becomes of
 requests meanwhile. It is told to the limiter's observers and logged. See
 [Failure modes](../rate-limiting/failure-modes.md).
 
+It counts only where the store had at least half of the request's time. A
+request that spent its time on work of its own, or in line for the store
+behind a burst, and was stopped a moment into its call, says nothing about
+the store: held against it, a burst behind a store that is answering would
+look like an outage. Where it was the line that had the time, the log says
+that instead.
+
 A request that goes away for any other reason, a client that hung up for one,
-says nothing about the store.
+says nothing about the store either.
 
 ## In tests
 

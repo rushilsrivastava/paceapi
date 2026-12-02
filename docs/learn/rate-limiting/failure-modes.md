@@ -44,7 +44,8 @@ store and let the flood through.
 - **Waiting in line.** The Redis store has only so many calls in flight at
   once, and the rest of a burst waits in line. That wait is not timed. The
   timeout starts when a call's turn comes, so a burst is counted a little
-  late, and never given up on.
+  late, and never given up on. A request that waited longer than a call may
+  take is logged, at most once a minute, once the store has answered it.
 - **A busy event loop.** When something holds the event loop up, an answer
   that came in time sits unread. So the timeout is counted in thirty-two short
   ticks, and a tick counts once however late the loop gets round to it. A loop
@@ -59,16 +60,20 @@ says.
 - **A store that is slow, but answers in time.** Nothing fails, so nothing is
   given up on, and the fallback is not used. Nothing is turned away for having
   waited in line either. If more requests keep arriving than the store can
-  count, they wait longer and longer.
+  count, they wait longer and longer, and the log says so. What bounds the
+  wait is a [deadline](../traffic/deadlines.md) on the request.
 - **Only some calls failing.** It takes three failures in a row to put a store
   in doubt. If one node of a cluster hangs while the others answer, the
   failures never come three in a row, and each request for that node waits out
   the timeout.
-- **A request with a shorter deadline of its own.** A request that is cancelled
-  while it waits for the store says nothing about the store. If your requests
-  run under a deadline shorter than `store_timeout`, a store that hangs is
-  never given up on, because every request gives up first. Keep
-  `store_timeout` the shorter of the two.
+- **A request stopped by something the limiter does not know of.** A request
+  that is cancelled while it waits for the store says nothing about the
+  store: its caller may simply have gone. If your requests are stopped by a
+  timeout of your own, or the server's, that is shorter than `store_timeout`,
+  a store that hangs is never given up on, because every request gives up
+  first. Keep `store_timeout` the shorter of the two, or stop requests with
+  a [`Deadline`](../traffic/deadlines.md): a request that one of those stops
+  at a store which had at least half of its time counts as a timeout does.
 
 ## Keep limiting while the store is down
 

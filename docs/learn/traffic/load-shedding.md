@@ -24,7 +24,9 @@ What class a request is comes from a key, called with the connection alone:
 
 It is a function of your own that gives the name of a class, read from the
 request before the app is reached: a header, an API key looked up in memory,
-the user that authentication middleware put on the connection. It cannot be a
+the user that authentication middleware put on the connection. It is called
+for every request, before anything is counted or turned away, so it should
+wait for nothing. It cannot be a
 FastAPI dependency, because by the time one of those has run, the work that
 shedding was to save has been done. And it is not one of the keys a rate limit
 takes: `client_ip` and `RequestHeader` tell one caller from another, and never
