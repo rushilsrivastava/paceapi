@@ -124,6 +124,18 @@ def test_a_client_that_has_it_is_told_so_and_one_that_asks_gets_one_made() -> No
         assert client.get("/hello/ada").text == "hello ada 2"
 
 
+def test_with_the_cache_off_every_request_reaches_the_app() -> None:
+    kept = Kept()
+    with TestClient(site(kept)) as client:
+        assert client.get("/hello/ada").text == "hello ada 1"
+        with kept.cache.disabled():
+            off = client.get("/hello/ada")
+            assert off.text == "hello ada 2"
+            assert off.headers["cache-status"] == BYPASSED
+            assert off.headers["content-length"] == "11"
+        assert client.get("/hello/ada").text == "hello ada 1"
+
+
 def test_only_get_and_head_are_kept() -> None:
     kept = Kept()
     with TestClient(site(kept)) as client:
