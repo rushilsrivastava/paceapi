@@ -57,9 +57,12 @@ cov: services
     uv run coverage combine
     uv run coverage report
 
-# Measure what a limit costs. `just bench --redis redis://127.0.0.1:6391` adds Redis.
+# Measure what a limit, the cache and the traffic middleware cost.
+# `just bench --redis redis://127.0.0.1:6391` adds the cases that use Redis.
 bench *args:
     uv run python benchmarks/limits.py {{ args }}
+    uv run python benchmarks/cache.py {{ args }}
+    uv run python benchmarks/traffic.py {{ args }}
 
 # Run every gate, as CI does.
 check: lint types cov docs build
