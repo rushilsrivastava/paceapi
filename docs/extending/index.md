@@ -1,8 +1,9 @@
 # Extending paceapi
 
-Six things in paceapi are meant to be replaced with something of your own.
-None of them is a class to inherit from. Each is a *protocol*: whatever has
-the right methods will do, and a type checker tells you when it has not.
+Seven things in paceapi are meant to be replaced with something of your own.
+None of them is a class to inherit from. A key is a function. Each of the
+others is a *protocol*: whatever has the right methods will do, and a type
+checker tells you when it has not.
 
 | What | It decides | Where to read |
 |---|---|---|
@@ -12,10 +13,11 @@ the right methods will do, and a type checker tells you when it has not.
 | A **serializer** | how a cached value becomes bytes | [A serializer of your own](serializer.md) |
 | An **observer** | what is done with each decision and each failure | [Observability](../learn/observability.md#an-observer-of-your-own) |
 | A **header style** | what a response says of a limit | [A header style of your own](headers.md) |
+| A **clock** | what time it is | [Testing your app](../learn/rate-limiting/testing.md#control-the-clock) |
 
-A key and an observer are part of using paceapi at all, so they are taught
-where they are first needed, under Learn. The other four have a page here,
-each built round an example that runs.
+A key, an observer and a clock are part of using paceapi at all, so they are
+taught where they are first needed, under Learn. The other four have a page
+here, each built round an example that runs.
 
 ## Two things that hold for all of them
 

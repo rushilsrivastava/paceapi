@@ -52,7 +52,10 @@ care:
   transaction that takes the write lock before it reads.
 - **A state has a time to live.** Each decision says how long its state means
   anything, in `reset_after`. Keep the state until `now + reset_after` and no
-  longer: a store that never forgets grows without end.
+  longer: a store that never forgets grows without end. A `reset_after` of
+  nought means there is nothing to keep, and whatever was stored is removed.
+- **A state that holds nothing is still a state.** An algorithm may hand back
+  an empty tuple, and must be handed it again: it is not the same as none.
 - **Whose clock.** `now` is the time to count by. `None` asks for the store's
   own clock. A store that several machines share should take the time from
   the one place they all agree on, as the Redis store takes it from the
@@ -72,14 +75,20 @@ limiter waits there first and starts its timeout only once the wait is over.
 Without it, a limiter cannot tell a long line from a slow server, and a burst
 looks like an outage.
 
+The example is such a store, and is left without `turn` to stay short. Every
+call waits for SQLite's one write lock, and a burst that takes longer to
+count than the limiter's `store_timeout` is answered as a store in trouble
+is: let through, by default.
+
 ### Holding it to the rules
 
 The project's own stores are held to one set of tests, and so can yours be.
 [`tests/stores/conformance.py`](https://github.com/rushilsrivastava/paceapi/blob/main/tests/stores/conformance.py) is a class
 of tests that asks only for a `store` fixture: copy it beside your own tests,
 subclass it, and give it your store. The example above passes all of it,
-with two tests of its own for what is particular to a file that several
-processes share:
+with tests of its own for what is particular to a file that several
+processes share. One rule it does not try for you is cancellation: stop a
+call to your own store halfway, and see that the next one works.
 
 ```python
 --8<-- "tests/examples/test_extending.py:contract"
@@ -116,10 +125,18 @@ A store that can also hold a lock, the two methods of
 [`LockingStore`][paceapi.stores.caching.LockingStore], lets a cache make a
 value [once among several processes](../learn/caching/stampedes.md).
 
+Two more rules the tests hold a store to: a time to live of nought or less
+keeps nothing and removes what was there, and a write or a removal can renew
+one token in the same step (`renew=`), which cannot be asked for together
+with `seen=`.
+
 The tests the project holds its own cache stores to are
 [`tests/stores/cache_conformance.py`](https://github.com/rushilsrivastava/paceapi/blob/main/tests/stores/cache_conformance.py)
 and
-[`tests/stores/lock_conformance.py`](https://github.com/rushilsrivastava/paceapi/blob/main/tests/stores/lock_conformance.py),
-made the same way. The memory store,
-[`paceapi/stores/memory.py`](https://github.com/rushilsrivastava/paceapi/blob/main/src/paceapi/stores/memory.py), is the one to
+[`tests/stores/lock_conformance.py`](https://github.com/rushilsrivastava/paceapi/blob/main/tests/stores/lock_conformance.py).
+Each is a class to subclass, as above. The first asks for a `store` fixture
+and one method of your own, `forget`, that drops a token as a store short of
+room would. The second asks for a `locks` fixture. The memory store's side
+of this,
+[`paceapi/stores/_memory_cache.py`](https://github.com/rushilsrivastava/paceapi/blob/main/src/paceapi/stores/_memory_cache.py), is the one to
 read first: it is the rules with nothing else in the way.

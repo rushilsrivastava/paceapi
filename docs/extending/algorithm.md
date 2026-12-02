@@ -63,8 +63,11 @@ there because a store, or a limiter, relies on it:
 ## Holding it to the rules
 
 The built-in algorithms are held to four properties, each tried against
-timelines that a test library makes up, a few hundred at a time:
-[`tests/ratelimit/test_algorithm_contract.py`](https://github.com/rushilsrivastava/paceapi/blob/main/tests/ratelimit/test_algorithm_contract.py).
+timelines that [Hypothesis](https://hypothesis.readthedocs.io/) makes up, a
+hundred at a time:
+[`tests/ratelimit/test_algorithm_contract.py`](https://github.com/rushilsrivastava/paceapi/blob/main/tests/ratelimit/test_algorithm_contract.py),
+with the helper beside it,
+[`replay.py`](https://github.com/rushilsrivastava/paceapi/blob/main/tests/ratelimit/replay.py).
 The example is held to the same four:
 
 ```python
@@ -73,8 +76,17 @@ The example is held to the same four:
 
 They found two mistakes in the example while this page was being written,
 neither of which a handful of hand-written cases would have: a look that
-began a window, and a clock set back that left a state outliving what it had
-told the store.
+began a window, and a state that outlived what it had told the store.
+
+The four are not all of the rules. Their timelines never force a cost and
+never set the clock back, so an algorithm that ignores `force`, or one that a
+clock set back shuts for an hour, passes all four. Those two rules want
+cases written by hand, as each built-in algorithm has and as the example has
+here:
+
+```python
+--8<-- "tests/examples/test_extending.py:by-hand"
+```
 
 ## In Redis
 

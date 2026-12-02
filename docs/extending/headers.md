@@ -30,13 +30,13 @@ The whole file is
 describe it.
 
 - **It answers for any decision.** One that was allowed and one that was not,
-  and one about a rate your app never uses: the limiter asks about a made-up
-  decision to learn which headers a style sends, so that it can list them in
-  your API's documentation.
-- **It is given the decision the caller is closest to.** Where a request
-  passed several limits, the headers describe the one with the least left.
+  and one about a rate your app never uses: `too_many_requests()` asks about
+  a made-up decision to learn which headers a style sends, so that it can
+  list them in your API's documentation.
+- **It is asked once for each limit a request passed**, and the headers that
+  are sent are those of the limit the caller is closest to using up.
 - **`Retry-After` is not its to send.** A limiter adds it to every 429
   whatever the style, and it stays when headers are turned off with
   `headers=None`.
-- **It is called for every response**, so it should do no more than format a
-  few numbers.
+- **It is called for every response**, and more than once where a route has
+  several limits, so it should do no more than format a few numbers.

@@ -10,7 +10,9 @@ claim is made in full on the page it links to.
 **One process, counts in memory: exact for that process.** Nothing can come
 between reading a count and writing it back. With four worker processes each
 keeps its own counts, so a caller can have up to four times the limit, and a
-restart forgets them. See [Stores](../learn/rate-limiting/stores.md#in-memory).
+restart forgets them. The store holds only so many counts at once
+(`max_entries`, 100,000 unless you say), and past that the one counted
+against longest ago is forgotten. See [Stores](../learn/rate-limiting/stores.md#in-memory).
 
 **Redis or Valkey: exact across every process.** A limit is checked and
 counted by one script inside the server, so two requests that arrive at the
@@ -40,8 +42,12 @@ Then a limit is no longer exact, and you choose in which direction.
 - **A call that is given up on may still have been counted.** The limiter
   stopped waiting, and the server may have done the work all the same.
 - **By default a request the store could not count is let through**, uncounted.
-  `on_store_error="deny"` turns it away instead. Either way it is counted
-  nowhere.
+  `on_store_error="deny"` turns it away instead, and `"raise"` raises an
+  error for your own code to decide by. None of the three counts it, unless
+  the call that was given up on did, as above.
+- **A store that keeps failing is left alone for a moment**, up to
+  `store_cooldown`, and what comes meanwhile is answered by the same policy
+  without the store being asked.
 - **With a fallback store there are two counts.** A memory fallback counts in
   each process separately while the first store is failing, and what it
   counted is not carried back when the first store returns.
@@ -61,6 +67,11 @@ See [Failure modes](../learn/rate-limiting/failure-modes.md), and
   earlier one allows and a later one turns away has still been counted by the
   earlier one. Rates given to one `limit()` stand or fall together. See
   [Several limits](../learn/rate-limiting/several-limits.md#when-several-limits-meet).
+- **A cost counted afterwards is not exact.** A meter, and a limit that
+  counts only failures, look before the work and count after it. Requests in
+  flight together are all let in, and a caller can go past the limit by as
+  many as were in flight. See
+  [Counting what matters](../learn/rate-limiting/counting.md).
 
 ## The cache
 
@@ -89,8 +100,10 @@ through it at once. See
 `client_ttl` is up, whatever is invalidated on the server meanwhile. See
 [Caching responses](../learn/caching/responses.md#what-the-client-is-told).
 
-**"Made once" is one process, always, and one among many at best.** A missing
-value is made once in a process however many ask for it together. With a lock
+**"Made once" is one process, and one among many at best.** A missing value
+is made once in a process however many ask for it together, while the store
+can be read. When it cannot, or the cache is switched off, each caller makes
+its own. With a lock
 it is made by one process among several for as long as the others are willing
 to wait: a lock is a courtesy and never a promise. A kept *response* is not
 made once: each request that finds nothing kept calls its endpoint. See

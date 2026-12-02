@@ -1,9 +1,9 @@
 # A serializer of your own
 
 A cache keeps bytes. A serializer turns a value into bytes and back. paceapi
-has one for JSON, which keeps a model as the model and a `Decimal` as a
-`Decimal`, and one for pickle. One of your own is a class with a name and
-three methods.
+has one for JSON, which gives a value back as the type you declared for it,
+a model as the model and a `Decimal` as a `Decimal`, and one for pickle. One
+of your own is a class with a name and three methods.
 
 ## What the JSON serializer keeps, in fewer bytes
 
@@ -19,6 +19,11 @@ It is given to a cache, for every namespace, or to one namespace:
 
 The whole file is
 [`examples/serializer_compressed.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/serializer_compressed.py).
+
+What it makes is not text. A Redis client made with `decode_responses=True`
+hands back text, and through one a cache can keep plain JSON and nothing
+like this: see
+[Where values are kept](../learn/caching/first-steps.md#where-values-are-kept).
 
 ## The three things kept with every value
 

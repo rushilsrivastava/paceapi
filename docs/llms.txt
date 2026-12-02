@@ -1,12 +1,12 @@
 # paceapi
 
-> Rate limiting, caching and traffic management for Starlette and FastAPI. Async, strictly typed, and with Starlette as its only required dependency. Redis and Valkey, OpenTelemetry and FastAPI support come as optional extras.
+> Rate limiting, caching and traffic management for Starlette and FastAPI. Async, strictly typed, and with Starlette as its only required dependency. Redis and Valkey, OpenTelemetry and Pydantic support come as optional extras; FastAPI is used when it is installed.
 
 Code on these pages is included from files under `examples/` and `tests/` in the repository, where a test runs it: https://github.com/rushilsrivastava/paceapi
 
 ## Start here
 
-- [paceapi](https://rushilsrivastava.github.io/paceapi/): What the library does, how to install it, and a first limit on a FastAPI route.
+- [paceapi](https://rushilsrivastava.github.io/paceapi/): What the library does, a first limit on a FastAPI route, and what works today.
 
 ## Learn: rate limiting
 
@@ -19,7 +19,7 @@ Code on these pages is included from files under `examples/` and `tests/` in the
 - [Without FastAPI](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/starlette/): The Starlette middleware and the endpoint decorator.
 - [Stores](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/stores/): Counts in memory or in Redis and Valkey: clusters, shared clients, memory, and an algorithm of your own on Redis.
 - [Failure modes](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/failure-modes/): What a limiter does when its store is slow or down: timeouts, a fallback store, failing open or closed.
-- [Testing your app](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/testing/): A clock you move by hand, switching limits off, and asserting on decisions.
+- [Testing your app](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/testing/): Switching limits off, a clock you move by hand, and signing in as any caller.
 
 ## Learn: caching
 
@@ -56,7 +56,7 @@ Code on these pages is included from files under `examples/` and `tests/` in the
 
 ## Extending
 
-- [What can be replaced](https://rushilsrivastava.github.io/paceapi/extending/): The six protocols that take something of your own, and where each is taught.
+- [What can be replaced](https://rushilsrivastava.github.io/paceapi/extending/): The seven things that take something of your own, and where each is taught.
 - [A store of your own](https://rushilsrivastava.github.io/paceapi/extending/store/): The rules a limiter's store and a cache's store keep, with a store on SQLite and the tests to hold one to.
 - [An algorithm of your own](https://rushilsrivastava.github.io/paceapi/extending/algorithm/): An algorithm as a pure step from one state to the next, its rules, and the property tests for them.
 - [A serializer of your own](https://rushilsrivastava.github.io/paceapi/extending/serializer/): A name, a fingerprint and two methods; why changing a serializer clears nothing.
