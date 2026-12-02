@@ -529,6 +529,21 @@ def test_a_response_is_told_by_the_host_that_was_asked() -> None:
         assert client.get("/", headers={"Host": "A.Example.org"}).text == ours  # a name has no case
 
 
+def test_a_response_is_told_by_whether_it_was_asked_for_over_https() -> None:
+    # An app that sends plain HTTP on to HTTPS does so itself, inside this: a response
+    # kept for one must not answer the other in its place.
+    kept = Kept()
+    app = site(kept)
+    with TestClient(app, base_url="https://shop.example") as secure:
+        assert secure.get("/hello/ada").text == "hello ada 1"
+        assert secure.get("/hello/ada").text == "hello ada 1"
+    with TestClient(app, base_url="http://shop.example") as plain:
+        assert plain.get("/hello/ada").text == "hello ada 2"  # the app was reached
+        assert plain.get("/hello/ada").text == "hello ada 2"
+    with TestClient(app, base_url="https://shop.example") as secure:
+        assert secure.get("/hello/ada").text == "hello ada 1"
+
+
 def test_a_key_that_names_nobody_is_as_good_as_none() -> None:
     kept = Kept()
 

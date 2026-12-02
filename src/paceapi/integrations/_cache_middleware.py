@@ -69,9 +69,9 @@ class ResponseCacheMiddleware:
     `whose` is what the key gives for them, and everyone's with
     `namespace.invalidate()`.
 
-    Only GET is kept. A response is told by the host and path that were
-    asked for, the query, and the request headers named in `vary`. It is
-    kept and sent again as
+    Only GET is kept. A response is told by the scheme, host and path that
+    were asked for, the query, and the request headers named in `vary`. It
+    is kept and sent again as
     [`Namespace.response`][paceapi.cache.namespace.Namespace.response]
     keeps one that an endpoint built: its status, headers and bytes, with
     an `ETag`, a 304 for a client that has it, `Cache-Status`, and a
@@ -238,9 +238,11 @@ async def _asked(request: Request, whose: str | None) -> None: ...  # stands for
 
 
 def _asked_for(request: Request) -> list[str]:
-    """What a request asks for: the host, and the path within it, wherever the app is mounted."""
+    """What a request asks for: how, the host, and the path, wherever the app is mounted."""
     scope = request.scope
     return [
+        # An app that sends plain HTTP on to HTTPS does so inside this.
+        str(scope.get("scheme", "http")),
         request.headers.get("host", "").lower(),
         str(scope.get("root_path", "")),
         str(scope["path"]),
