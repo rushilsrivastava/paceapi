@@ -4,8 +4,10 @@ import asyncio
 import functools
 import inspect
 from collections.abc import Callable, Coroutine
-from typing import cast
+from typing import cast, final
 
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocket
 
 from paceapi._deadlines import under
@@ -69,3 +71,67 @@ def _an_endpoint(endpoint: object) -> Callable[..., object]:
             msg = f"{owner}() is a WebSocket endpoint: it has no response to be late with."
             raise TypeError(msg)
     return endpoint
+
+
+@final
+class DeadlineMiddleware:
+    """Give every HTTP request of an app only so long before its response starts.
+
+    ```python
+    app.add_middleware(DeadlineMiddleware, deadline=Deadline(10))
+    ```
+
+    The time runs from when the request reaches the app to when the app
+    starts its response. An app that has not started by then is cancelled,
+    and the caller is answered 504 with a JSON body. That is everything
+    the app does for the request, the dependencies of its route included:
+    a limit whose store has hung is stopped as well, and the stop counts
+    against that store.
+
+    Once a response has started, its status has gone out and nothing can
+    take it back, so the deadline is over: a streamed body takes as long
+    as it takes. WebSockets pass straight through.
+
+    Args:
+        app: The app to wrap. Starlette passes this itself.
+        deadline: How long a request has.
+
+    Raises:
+        TypeError: If `deadline` is not a `Deadline`.
+    """
+
+    def __init__(self, app: ASGIApp, *, deadline: Deadline) -> None:
+        self._app = app
+        self._deadline = _a_deadline(deadline)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Handle one ASGI connection."""
+        deadline = self._deadline
+        if scope["type"] != "http" or not deadline.enabled:
+            await self._app(scope, receive, send)
+            return
+        running = asyncio.timeout(deadline.seconds)
+
+        async def watching(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                running.reschedule(None)  # it has started: the deadline is over
+            await send(message)
+
+        try:
+            async with running:
+                with under(running):
+                    await self._app(scope, receive, watching)
+        except TimeoutError:
+            if not running.expired():
+                raise  # a timeout of the app's own, which is its to answer for
+            # The app's own error handlers sit inside this middleware and never see
+            # this, so the response is made here, as FastAPI makes it of the error.
+            late = DeadlineExceeded(deadline)
+            await JSONResponse({"detail": late.detail}, late.status_code)(scope, receive, send)
+
+
+def _a_deadline(given: object) -> Deadline:
+    if not isinstance(given, Deadline):
+        msg = f"deadline must be a Deadline, such as Deadline(5); got {given!r}."
+        raise TypeError(msg)
+    return given
