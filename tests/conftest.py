@@ -20,6 +20,13 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 @pytest.fixture
-def anyio_backend() -> str:
-    """Run async tests on asyncio."""
+def anyio_backend() -> str | tuple[str, dict[str, object]]:
+    """Run async tests on asyncio: on its own event loop, or on uvloop where a job asks.
+
+    uvloop rounds timers to the millisecond and runs callbacks in an order
+    of its own, so whatever counts on either is run there as well. The job
+    sets `PACEAPI_UVLOOP=1`.
+    """
+    if os.environ.get("PACEAPI_UVLOOP") == "1":
+        return "asyncio", {"use_uvloop": True}
     return "asyncio"
