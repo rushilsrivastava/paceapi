@@ -27,6 +27,7 @@ or `pre-commit install`.
 | `just types` | Type-checks with pyright and mypy, both in strict mode |
 | `just services` | Starts the Redis and Valkey servers the tests use |
 | `just test` | Runs the tests; extra arguments go to pytest |
+| `just test-uvloop` | Runs the tests on uvloop, as one CI job does |
 | `just cov` | Runs the tests under the 100% branch coverage gate |
 | `just docs` | Builds the documentation in strict mode |
 | `just build` | Builds the sdist and wheel and checks them |

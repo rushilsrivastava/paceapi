@@ -45,6 +45,10 @@ services-down:
 test *args:
     uv run pytest {{ args }}
 
+# Run the test suite on uvloop, as one CI job does.
+test-uvloop *args:
+    PACEAPI_UVLOOP=1 uv run pytest {{ args }}
+
 # Run the test suite under the 100% coverage gate. The Redis store's tests
 # need the servers, and without them the gate fails.
 cov: services
