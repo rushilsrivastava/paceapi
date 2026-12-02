@@ -45,7 +45,12 @@ class LoadShedder:
         in_flight: How many requests in flight is all the process can do.
         lag: How many seconds late the event loop runs when the process has
             all it can do. It is measured only while requests come, and
-            not at all without this.
+            not at all without this. A healthy loop reads a few
+            milliseconds, so less than about a hundredth of a second here
+            is noise. It takes a loop that runs without pause, as a
+            server's does: under an adapter that runs the loop one
+            request at a time, the time between requests reads as lag,
+            and `in_flight` is the measure to give.
         retry_after: How many seconds a request that was turned away is
             told to wait before it tries again.
         enabled: Whether to turn anything away. When false every request
@@ -97,7 +102,12 @@ class LoadShedder:
 
     @property
     def load(self) -> float:
-        """How much of what it can do the process is doing: 1.0 is all of it."""
+        """How much of what it can do the process is doing: 1.0 is all of it.
+
+        It can be more, when more is in flight than `in_flight` says the
+        process can do. Read where no event loop is running, from a thread
+        that gathers numbers for one, it leaves the lag out.
+        """
         by_count = 0.0 if self._full is None else self._in_flight / self._full
         by_lag = 0.0 if self._lag is None or self._late is None else self._lag.read() / self._late
         return max(by_count, by_lag)
@@ -149,8 +159,11 @@ class LoadShedder:
             raise TypeError(msg)
         if not self.enabled:
             return Place(None)  # holds nothing, and letting it go frees nothing
+        # Read for every request, whatever its class: the lag is measured while
+        # anyone asks, and requests that are never turned away are requests too.
+        load = self.load
         share = None if priority is None else self._shares.get(priority)
-        if share is not None and self.load >= share:
+        if share is not None and load >= share:
             return None
         self._in_flight += 1
         return Place(self._over)
@@ -183,9 +196,11 @@ def _shares(classes: object) -> dict[str, float]:
 
 
 def _at_least_one(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        msg = f"in_flight must be a whole number, at least 1; got {value!r}."
-        raise ValueError(msg)
+    described = f"in_flight must be a whole number, at least 1; got {value!r}."
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(described)
+    if value < 1:
+        raise ValueError(described)
     return value
 
 

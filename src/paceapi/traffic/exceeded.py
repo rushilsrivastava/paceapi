@@ -1,4 +1,4 @@
-"""The errors a web integration raises when a request is turned away or stopped."""
+"""The errors a web integration answers with when a request is turned away or stopped."""
 
 import math
 from collections.abc import Mapping
@@ -75,20 +75,30 @@ class Overloaded(HTTPException, PaceError):  # noqa: N818 - as RateLimitExceeded
     It is an HTTP 503 that Starlette and FastAPI already know how to send,
     with a `Retry-After` header saying how many seconds to wait.
 
+    [`LoadSheddingMiddleware`][paceapi.integrations.starlette.LoadSheddingMiddleware]
+    answers with what this says, and does not raise it: a request is
+    turned away outside the app, where the app's exception handlers do not
+    reach. It is here to be raised by code of your own that asks
+    [`LoadShedder.admit`][paceapi.traffic.shed.LoadShedder.admit] itself.
+
     Args:
         shedder: What turned the request away.
-        headers: Extra headers for the response.
+        headers: Extra headers for the response. A `Retry-After` among
+            them gives way to the shedder's.
 
     Attributes:
         shedder: What turned the request away.
     """
 
     def __init__(self, shedder: LoadShedder, *, headers: Mapping[str, str] | None = None) -> None:
-        wait = max(1, math.ceil(shedder.retry_after))
+        wait = math.ceil(shedder.retry_after)
         unit = "second" if wait == 1 else "seconds"
+        own = {
+            name: value for name, value in (headers or {}).items() if name.lower() != "retry-after"
+        }
         super().__init__(
             status_code=503,
             detail=f"The server is busy. Try again in {wait} {unit}.",
-            headers={**(headers or {}), "Retry-After": str(wait)},
+            headers={**own, "Retry-After": str(wait)},
         )
         self.shedder = shedder

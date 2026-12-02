@@ -51,7 +51,8 @@ async def test_the_class_that_matters_least_is_turned_away_and_the_rest_are_answ
     paid = asyncio.create_task(asking(app, "/", "/", **{"X-Plan": "paid"}))
     await until(lambda: door.inside == 2)
     assert shedder.in_flight == 2  # half of what the process can do
-    (turned_away,) = await asking(app, "/", **{"X-Plan": "anonymous"})
+    async with asyncio.timeout(5):  # one that got as far as the app would wait at the door
+        (turned_away,) = await asking(app, "/", **{"X-Plan": "anonymous"})
     assert turned_away.status_code == 503
     assert turned_away.headers["retry-after"] == "7"
     assert turned_away.json() == {"detail": "The server is busy. Try again in 7 seconds."}
@@ -62,7 +63,8 @@ async def test_the_class_that_matters_least_is_turned_away_and_the_rest_are_answ
     (full,) = await asking(app, "/", **{"X-Plan": "free"})
     assert full.status_code == 503
     door.open.set()
-    answers = [*await paid, *await more, *await nobody]
+    async with asyncio.timeout(5):  # one that was let in by mistake waits behind nothing now
+        answers = [*await paid, *await more, *await nobody]
     assert [answer.status_code for answer in answers] == [200, 200, 200, 200]
     assert shedder.in_flight == 0
     (now,) = await asking(app, "/", **{"X-Plan": "anonymous"})
@@ -138,7 +140,9 @@ def numbered(connection: HTTPConnection) -> int:
 
 async def test_a_class_that_is_not_text_is_an_error_for_the_request() -> None:
     shedder, door = LoadShedder(CLASSES, in_flight=1), Door()
-    with pytest.raises(TypeError, match="priority gave a int for LoadSheddingMiddleware"):
+    with pytest.raises(
+        TypeError, match="priority gave 7 for LoadSheddingMiddleware, and a class is named by text"
+    ):
         await asking(a_site(door, shedder=shedder, priority=numbered), "/")
     assert shedder.in_flight == 0
 

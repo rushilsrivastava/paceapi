@@ -12,8 +12,12 @@ PLANS = {"key-paid": "paid", "key-free": "free"}  # a stand-in for your API keys
 
 
 # --8<-- [start:priority]
-def plan(connection: HTTPConnection) -> str:
+def plan(connection: HTTPConnection) -> str | None:
     """What class a request is: read from the request alone, before any work is done."""
+    if connection.url.path == "/healthz":
+        # Of no class, and so never turned away: a load balancer that was told 503
+        # would take this instance out just when the others need it most.
+        return None
     return PLANS.get(connection.headers.get("x-api-key", ""), "anonymous")
 
 
@@ -40,6 +44,10 @@ def create_app(shedder: LoadShedder, kitchen: Kitchen) -> FastAPI:
     @app.get("/menu")
     async def menu() -> str:
         return await kitchen.cook()
+
+    @app.get("/healthz")
+    async def healthy() -> str:
+        return "ok"
 
     return app
 

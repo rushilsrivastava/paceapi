@@ -54,16 +54,30 @@ class Reporter:
                 exc_info=error,
             )
 
-    def waited_in_line(self, waited: float, allowed: float) -> None:
+    def waited_in_line(self, waited: float, allowed: float | None) -> None:
         """Record a long wait in line for a store, logging it unless one was logged lately.
 
         Args:
             waited: How many seconds a request waited for its turn at the store.
-            allowed: How many seconds a call to the store may take.
+            allowed: How many seconds a call to the store may take. `None`
+                for a request whose own deadline passed in line, or as it
+                reached the front, before the store had time to answer it.
         """
         now = monotonic()
-        if now - self._line_logged >= INTERVAL:
-            self._line_logged = now
+        if now - self._line_logged < INTERVAL:
+            return
+        self._line_logged = now
+        if allowed is None:
+            _logger.warning(
+                "A request's deadline passed after %.2f seconds in line for the rate-limit "
+                "store, before the store had time to answer it. More requests are coming "
+                "than the store answers in the time they have. One that runs out of time "
+                "is stopped, and is not counted. This is logged at most once every %d "
+                "seconds.",
+                waited,
+                INTERVAL,
+            )
+        else:
             _logger.warning(
                 "A request waited %.2f seconds in line for the rate-limit store, longer than "
                 "a call to it may take (store_timeout=%g). The store is answering, and more "

@@ -330,24 +330,34 @@ def test_load_shedding_turns_away_the_anonymous_first_and_never_who_pays() -> No
     app = module.create_app(LoadShedder({"anonymous": 0.5, "free": 1.0}, in_flight=4), kitchen)
     paid, free = {"X-API-Key": "key-paid"}, {"X-API-Key": "key-free"}
 
+    async def at_work(count: int) -> None:
+        for _ in range(2000):
+            if kitchen.cooking >= count:
+                return
+            await asyncio.sleep(0.001)
+        pytest.fail("they never got to work")  # a failure, and not a test that never ends
+
     async def a_busy_minute() -> list[httpx.Response]:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             first = [asyncio.create_task(client.get("/menu", headers=paid)) for _ in range(2)]
-            await asyncio.sleep(0.02)  # two at work: half of what the process can do
+            await at_work(2)  # half of what the process can do
             anonymous = await client.get("/menu")
+            # A load balancer's check is of no class, and is answered however busy it is.
+            check = await client.get("/healthz")
             more = [asyncio.create_task(client.get("/menu", headers=free)) for _ in range(2)]
-            await asyncio.sleep(0.02)  # four at work: all it can do
+            await at_work(4)  # all it can do
             free_now = await client.get("/menu", headers=free)
             still = asyncio.create_task(client.get("/menu", headers=paid))
-            await asyncio.sleep(0.02)
+            await at_work(5)
             kitchen.serve.set()
-            return [anonymous, free_now, *[await each for each in (*first, *more, still)]]
+            return [anonymous, free_now, check, *[await each for each in (*first, *more, still)]]
 
-    anonymous, free_now, *served = asyncio.run(a_busy_minute())
+    anonymous, free_now, check, *served = asyncio.run(a_busy_minute())
     assert anonymous.status_code == 503
     assert anonymous.json() == {"detail": "The server is busy. Try again in 1 second."}
     assert free_now.status_code == 503
+    assert check.status_code == 200
     assert [reply.status_code for reply in served] == [200] * 5
     assert kitchen.cooking == 5  # neither of the two that were turned away reached the app
 

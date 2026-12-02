@@ -13,6 +13,11 @@ class Lag:
     next ask starts it: nothing has to be started or stopped with the app,
     and no timer is left running for an app that nobody calls.
 
+    It takes a loop that runs without pause. One that is stopped between
+    two requests, as an adapter that runs the loop a request at a time
+    does, comes back to a timer that is overdue, and that cannot be told
+    from a loop that was held up.
+
     Args:
         every: How many seconds between two measurements.
         idle_after: How many seconds without an ask before measuring stops.
@@ -22,6 +27,8 @@ class Lag:
         self._every = every
         self._idle_after = idle_after
         self._loop: asyncio.AbstractEventLoop | None = None
+        # What marks the timers that are in use. One loop is measured at a time.
+        self._chain: object | None = None
         self._late = 0.0
         self._due = 0.0
         self._asked = 0.0
@@ -39,22 +46,28 @@ class Lag:
         now = loop.time()
         self._asked = now
         if self._loop is not loop:
-            # Not measuring, or measuring a loop that is gone: start with this one.
-            self._loop, self._late = loop, 0.0
-            self._set(loop, now)
+            # Not measuring, or measuring another loop: start with this one. Whatever
+            # timer is still set on the other finds it is no longer the one in use.
+            self._loop, self._late, self._chain = loop, 0.0, object()
+            self._set(loop, now, self._chain)
             return 0.0
         # A timer that is overdue at this moment is lag already, before it has run.
         return max(self._late, now - self._due)
 
-    def _set(self, loop: asyncio.AbstractEventLoop, now: float) -> None:
+    def _set(self, loop: asyncio.AbstractEventLoop, now: float, chain: object) -> None:
         self._due = now + self._every
-        loop.call_at(self._due, self._tick, loop)
+        loop.call_at(self._due, self._tick, loop, chain)
 
-    def _tick(self, loop: asyncio.AbstractEventLoop) -> None:
+    def _tick(self, loop: asyncio.AbstractEventLoop, chain: object) -> None:
+        if chain is not self._chain:
+            return  # another loop was asked on since: its timer is the one that counts
         now = loop.time()
         self.ticks += 1
-        if now - self._asked > self._idle_after:
-            self._loop = None  # nobody is asking: the next ask starts it again
+        # Idle is judged by when this was due, not by when it ran. Nobody can ask
+        # while the loop is held up, and a long hold is the last thing to take for
+        # nobody asking.
+        if self._due - self._asked > self._idle_after:
+            self._loop = self._chain = None  # the next ask starts it again
             return
         self._late = max(0.0, now - self._due)
-        self._set(loop, now)
+        self._set(loop, now, chain)

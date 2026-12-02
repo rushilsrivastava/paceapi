@@ -37,8 +37,9 @@ class Place:
     """A place among the requests in flight, held until it is let go.
 
     [`ConcurrencyLimit.take`][paceapi.traffic.concurrency.ConcurrencyLimit.take]
-    gives one. Let it go in a `finally`, so that it is let go however the
-    work ends.
+    gives one, and so does
+    [`LoadShedder.admit`][paceapi.traffic.shed.LoadShedder.admit]. Let it
+    go in a `finally`, so that it is let go however the work ends.
     """
 
     __slots__ = ("_let_go",)

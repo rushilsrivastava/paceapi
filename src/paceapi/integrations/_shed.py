@@ -21,12 +21,30 @@ class LoadSheddingMiddleware:
     ```
 
     Every HTTP request is counted as in flight from when it reaches the
-    app to when the app is done with it. Before the app is reached,
-    `priority` says what class the request is, and a request of a class
-    that is being turned away is answered 503 with a JSON body and
-    `Retry-After`. It costs the app nothing, which is the point: what is
-    turned away has to be told so before any work is done for it.
-    WebSockets pass straight through, and are not counted.
+    app to when the app is done with it: after the last byte of its
+    response, and after any background task. A response that never ends,
+    a stream of events for one, is in flight for as long as it lasts.
+    Before the app is reached, `priority` says what class the request is,
+    and a request of a class that is being turned away is answered 503
+    with a JSON body and `Retry-After`. It costs the app nothing, which is
+    the point: what is turned away has to be told so before any work is
+    done for it. WebSockets pass straight through, and are not counted.
+
+    **Put it outermost**, so that a request is turned away before anything
+    else has worked for it: with `add_middleware`, add it last. Inside
+    `PaceMiddleware` a request that is turned away has already been
+    counted against its caller, and where only failures are counted its
+    503 is one. Inside `ConcurrencyMiddleware` it has waited for a place
+    first. Only two things belong outside it. Whatever `priority` reads
+    from: authentication middleware, if the class comes from
+    `scope["user"]`. And CORS middleware, or a browser is not shown the
+    503.
+
+    `priority` is a function of your own that gives the name of a class.
+    The keys this library has for rate limits do not: `client_ip` and
+    `RequestHeader` give what tells one caller from another, never a name
+    you gave a share to. A key that gives anything but text or `None`
+    fails the request with a `TypeError`.
 
     Args:
         app: The app to wrap. Starlette passes this itself.
@@ -56,8 +74,7 @@ class LoadSheddingMiddleware:
         found = cast("object", await resolve(self._priority, HTTPConnection(scope)))
         if found is not None and not isinstance(found, str):
             msg = (
-                f"priority gave a {type(found).__name__} for LoadSheddingMiddleware, and a "
-                "class is named by text."
+                f"priority gave {found!r} for LoadSheddingMiddleware, and a class is named by text."
             )
             raise TypeError(msg)
         place = shedder.admit(found)
