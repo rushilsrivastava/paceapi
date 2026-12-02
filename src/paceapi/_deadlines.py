@@ -36,8 +36,10 @@ def passed() -> bool:
     return given() is not None
 
 
-def given() -> float | None:
-    """How many seconds the deadline that has just passed gave, or `None` if none has.
+def given() -> tuple[float, float] | None:
+    """How long the deadline that has just passed gave, and how long ago it passed.
+
+    Both in seconds, or `None` if none has.
 
     The cancellation a deadline sets off arrives in the loop's next turn.
     One that arrives much later has another cause, and says nothing about
@@ -58,5 +60,5 @@ def given() -> float | None:
     for timeout, began in reversed(running):  # the one nearest the work first
         when = timeout.when()
         if timeout.expired() and when is not None and now - when <= _JUST_NOW:
-            return when - began
+            return when - began, now - when
     return None

@@ -27,6 +27,23 @@ class Steady:
         return await self.inner.apply(buckets, cost=cost, force=force, now=now)
 
 
+class SlowToLetGo:
+    """A store that never answers, and takes a while to let go when its caller is stopped."""
+
+    def __init__(self, letting_go: float) -> None:
+        self.letting_go = letting_go
+
+    async def apply(
+        self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None
+    ) -> list[Decision]:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await asyncio.sleep(self.letting_go)  # closing its connection, as a client does
+            raise
+        raise AssertionError
+
+
 async def under_a_deadline(limiter: Limiter, seconds: float) -> bool | None:
     """Count one request that has only so long, as `DeadlineMiddleware` gives each."""
     try:
@@ -108,6 +125,40 @@ async def test_a_store_that_had_most_of_a_requests_time_is_held_to_account() -> 
         async with asyncio.timeout(0.09) as running:
             with under(running):
                 await asyncio.sleep(0.03)
+                await limiter.hit("user:1", "5/minute")
+
+    with pytest.raises(TimeoutError):
+        await request()
+    assert [type(event.error) for event in seen.errors] == [TimeoutError]
+
+
+async def test_what_a_store_takes_to_let_go_is_not_time_it_had() -> None:
+    # Four fifths of its time on work of its own, and stopped a moment into its call.
+    # What the store's client then took to let go came after the deadline: it is not
+    # time the request gave the store to answer in.
+    seen = Seen()
+    limiter = Limiter(SlowToLetGo(0.08), store_timeout=30, observers=[seen])
+
+    async def request() -> None:
+        async with asyncio.timeout(0.2) as running:
+            with under(running):
+                await asyncio.sleep(0.16)
+                await limiter.hit("user:1", "5/minute")
+
+    with pytest.raises(TimeoutError):
+        await request()
+    assert seen.errors == []
+
+
+async def test_a_store_that_had_its_time_is_held_to_account_however_long_it_takes_to_let_go() -> (
+    None
+):
+    seen = Seen()
+    limiter = Limiter(SlowToLetGo(0.05), store_timeout=30, observers=[seen])
+
+    async def request() -> None:
+        async with asyncio.timeout(0.06) as running:
+            with under(running):
                 await limiter.hit("user:1", "5/minute")
 
     with pytest.raises(TimeoutError):

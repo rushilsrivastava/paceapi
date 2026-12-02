@@ -93,8 +93,11 @@ class Deadline:
         Three things a deadline cannot do:
 
         - **Stop an endpoint that will not be stopped.** One that catches
-          the cancellation and carries on answers late, as itself. Work
-          it shields goes on after the 504 has been sent.
+          the cancellation and carries on answers late, as itself. So
+          does one that holds the event loop until its time is up and
+          returns without waiting for anything: it was never stopped, and
+          its work is done. Work an endpoint shields goes on after the
+          504 has been sent.
         - **Cut a response short.** An endpoint that returns a streamed
           response in time has met its deadline, however long the stream
           then takes.

@@ -90,6 +90,23 @@ async def test_a_response_that_starts_in_the_turn_its_time_is_up_is_too_late(
     assert answer.status_code == 504
 
 
+async def test_an_endpoint_that_held_the_loop_past_its_time_answers_late_as_itself() -> None:
+    # A 504 stands in for an endpoint that was stopped. This one never let the loop go,
+    # so it could not be: its work is done and its answer is its own, as is that of an
+    # endpoint that catches the cancellation. Told 504, its caller would ask again for
+    # what has been done.
+    app, quick = FastAPI(), Deadline(0.02)
+
+    @app.get("/")
+    @quick.enforced()
+    async def endpoint() -> str:
+        time.sleep(0.03)  # noqa: ASYNC251 - a held loop is what this is about
+        return "done"
+
+    (answer,) = await asking(app, "/")
+    assert (answer.status_code, answer.json()) == (200, "done")
+
+
 async def test_a_deadline_that_is_over_says_nothing_of_a_store_asked_later() -> None:
     store, seen = HungStore(), Seen()
     limiter = Limiter(store, store_timeout=30, observers=[seen])

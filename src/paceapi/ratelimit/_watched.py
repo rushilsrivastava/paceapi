@@ -117,8 +117,7 @@ class Watched:
             self._failed(error, finder)
             raise
         except asyncio.CancelledError:
-            had = given()
-            if had is not None and time.monotonic() - begun >= had / 2:
+            if _had_its_time(begun):
                 # Stopped by its own deadline, which is the store taking longer than
                 # the request had. It counts as a timeout would, or a store that has
                 # hung is never left alone where deadlines are the shorter. But only
@@ -182,3 +181,14 @@ class Watched:
 
     def _time(self) -> float:
         return time.monotonic() if self._clock is None else self._clock.now()
+
+
+def _had_its_time(begun: float) -> bool:
+    """Whether a call that was just stopped was stopped by a deadline the store had half of."""
+    stopped = given()
+    if stopped is None:
+        return False
+    gave, ago = stopped
+    # What a call takes to let go once it is stopped, closing a connection for one, comes
+    # after the deadline: it is not time the request gave the store to answer in.
+    return time.monotonic() - begun - ago >= gave / 2
