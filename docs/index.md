@@ -6,7 +6,7 @@ Async-native, strictly typed (pyright and mypy), zero global state, and one requ
 
 !!! warning "Alpha"
 
-    Rate limiting, caching, and traffic management are ready to try. Public APIs may change before `1.0`—see [Stability and versioning](concepts/stability.md).
+    Rate limiting, caching, and traffic management are ready to try. Public APIs may change before `1.0`.
 
 ## Quickstart
 
@@ -27,7 +27,7 @@ Continue to the [Rate limiting quickstart](learn/rate-limiting/first-steps.md).
 | **Traffic management** | Concurrency limits with bounded queueing, route & app deadlines (`504`), priority load shedding (`503`), and `GET` request coalescing | [Concurrency limits](learn/traffic/concurrency.md) · [Middleware order](learn/traffic/together.md) |
 | **Recipes** | Complete, integration-tested FastAPI applications ready to adapt | [Production API stack](recipes/production-api.md) · [Multi-tenant SaaS caching](recipes/multi-tenant-cache.md) |
 | **Migrating** | Side-by-side API mappings and behavioral differences for `slowapi`, `fastapi-limiter`, `fastapi-cache2`, `cashews`, and `aiocache` | [Migration guides](migrating/index.md) |
-| **Concepts & API** | Algorithm trade-offs, microbenchmarks, stability guarantees, and full API reference | [Algorithms](concepts/algorithms.md) · [API reference](reference.md) |
+| **Concepts & API** | Algorithm trade-offs, consistency guarantees, microbenchmarks, and full API reference | [Algorithms](concepts/algorithms.md) · [API reference](reference.md) |
 
 ## Practical recipes
 
