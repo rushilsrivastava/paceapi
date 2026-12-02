@@ -7,12 +7,16 @@ is held until the thread is done.
 import asyncio
 import importlib
 import threading
+import time
 from collections.abc import Awaitable, Callable
 from typing import Protocol, cast
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from paceapi import ConcurrencyLimit
+from paceapi import ConcurrencyLimit, Deadline
+from paceapi.integrations.starlette import DeadlineMiddleware
 
 pytestmark = pytest.mark.anyio
 
@@ -113,19 +117,45 @@ async def test_work_that_failed_leaves_the_place_for_its_request_to_let_go() -> 
     assert let_go == [None]
 
 
-def test_a_thread_that_ends_after_the_loop_has_closed_says_nothing() -> None:
-    # The process is on its way out: there is no loop left to let a place go on.
+def test_a_thread_that_outlives_its_loop_lets_the_place_go_itself() -> None:
+    # A test client that is not used as a context manager runs each request on a loop of
+    # its own and closes it. A thread still at work then has no loop to hand the place
+    # back on, and a place nobody lets go is one request fewer for the rest of the process.
     loop = asyncio.new_event_loop()
     let_go: list[None] = []
     working = owner(lambda: let_go.append(None), loop)
 
     def outlives_the_loop() -> str:
         working.leave()  # the request is stopped while this is at work,
-        loop.close()  # and the app shuts down
+        loop.close()  # and its loop is closed
         return "made"
 
     assert working.run(outlives_the_loop, (), {}) == "made"
-    assert let_go == []
+    assert let_go == [None]
+
+
+def test_a_request_stopped_on_a_loop_of_its_own_gives_its_place_back() -> None:
+    reports, app = ConcurrencyLimit(1), FastAPI()
+    app.add_middleware(DeadlineMiddleware, deadline=Deadline(0.05))
+    finished = threading.Event()
+
+    @app.get("/report")
+    @reports.held()
+    def report(slow: bool = False) -> dict[str, bool]:  # noqa: FBT001, FBT002 - a query parameter
+        if slow:
+            time.sleep(0.3)
+            finished.set()
+        return {"made": True}
+
+    client = TestClient(app)  # no `with`: a loop for each request, closed after it
+    assert client.get("/report", params={"slow": True}).status_code == 504
+    assert finished.wait(5)
+    for _ in range(100):  # the thread is on its way out
+        if reports.in_flight == 0:
+            break
+        time.sleep(0.01)
+    assert reports.in_flight == 0
+    assert [client.get("/report").status_code for _ in range(3)] == [200, 200, 200]
 
 
 async def test_an_endpoint_in_a_thread_is_run_as_it_is_while_its_limit_is_off() -> None:

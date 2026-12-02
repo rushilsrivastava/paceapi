@@ -1,7 +1,6 @@
 """A place held while an endpoint that is not async does its work in a thread."""
 
 import asyncio
-import contextlib
 import threading
 from collections.abc import Callable, Mapping
 from typing import Final, final
@@ -48,9 +47,12 @@ class Working:
                 gone = self._left.is_set()
             if gone:
                 # A place is the loop's to let go: someone may be waiting there for it.
-                # A loop that has closed has nobody waiting: the process is on its way out.
-                with contextlib.suppress(RuntimeError):
+                try:
                     self._loop.call_soon_threadsafe(self._let_go)
+                except RuntimeError:
+                    # The loop has closed, as one that served a single request has. Nobody
+                    # waits on it any more, and left held the place would be lost for good.
+                    self._let_go()
 
     def leave(self) -> None:
         """On the loop, when the request stops waiting for the thread, or the work failed."""
