@@ -691,28 +691,20 @@ def test_the_logging_observer_takes_neither_a_look_nor_a_charge_for_a_request_tu
     ]
 
 
-def test_the_logging_observer_logs_a_store_failure_and_what_became_of_the_request(
+def test_the_logging_observer_counts_what_went_uncounted_and_leaves_the_log_to_paceapi(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    observer = load("logging_observer").LogDenials()
-    with caplog.at_level(logging.INFO, logger="myapp.ratelimit"):
-        observer.on_store_error(StoreErrorEvent(ConnectionError("no route to host"), "allow"))
-    assert [record.getMessage() for record in caplog.records] == [
-        "The rate limit store failed (no route to host). What became of the request: allow"
-    ]
-
-
-def test_the_logging_observer_logs_the_calls_that_failed_and_not_every_request_of_an_outage(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # A store that is down is left alone after a few failures, and every request that
-    # comes meanwhile tells an event too. Logged, each would be a line.
+    # A failing store is logged by paceapi itself, at most once a minute. What that line
+    # does not say is how many requests went by uncounted, which only an observer knows:
+    # the calls that failed, and every request that came while the store was left alone.
     observer = load("logging_observer").LogDenials()
     with caplog.at_level(logging.INFO, logger="myapp.ratelimit"):
         observer.on_store_error(StoreErrorEvent(ConnectionError("down"), "allow"))
         for _ in range(100):
             observer.on_store_error(StoreErrorEvent(ConnectionError("down"), "allow", asked=False))
-    assert len(caplog.records) == 1
+        observer.on_store_error(StoreErrorEvent(ConnectionError("down"), "fallback"))
+    assert observer.uncounted == 101  # what the fallback counted is not among them
+    assert caplog.records == []
 
 
 def test_otel_metrics_counts_decisions_under_the_documented_names() -> None:

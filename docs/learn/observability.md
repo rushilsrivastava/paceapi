@@ -6,8 +6,15 @@ attach, so paceapi itself stays free of them.
 
 ## An observer of your own
 
+A failing store needs no observer to be noticed: paceapi logs it on the
+`paceapi` logger, at most once a minute while it lasts, and logs the
+recovery, as [Failure modes](rate-limiting/failure-modes.md#knowing-that-it-happened)
+sets out. An observer is for what that log cannot carry: a count, or a line
+about each request of some kind.
+
 An observer is any object with an `on_decision` and an `on_store_error` method.
-This one logs the requests that were turned away:
+This one logs the requests that were turned away, and counts the requests
+that went by uncounted while the store was failing:
 
 ```python
 --8<-- "examples/logging_observer.py:observer"

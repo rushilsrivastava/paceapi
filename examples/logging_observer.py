@@ -1,4 +1,4 @@
-"""Log the requests a rate limit turns away, and every failure of its store."""
+"""Log the requests a rate limit turns away, and count what went uncounted in an outage."""
 
 import logging
 
@@ -14,6 +14,9 @@ logger = logging.getLogger("myapp.ratelimit")
 class LogDenials:
     """An observer is any object with these two methods."""
 
+    def __init__(self) -> None:
+        self.uncounted = 0
+
     def on_decision(self, event: DecisionEvent) -> None:
         # A cost of zero is a look, and a forced count is a charge for work
         # already done. Neither is a request that was turned away.
@@ -21,14 +24,11 @@ class LogDenials:
             logger.warning("Turned away on %s, which allows %s", event.scope, event.decision.rate)
 
     def on_store_error(self, event: StoreErrorEvent) -> None:
-        # A store that keeps failing is left alone for a moment, and what comes
-        # meanwhile tells an event with `asked` false. Those would be a line each.
-        if event.asked:
-            logger.error(
-                "The rate limit store failed (%s). What became of the request: %s",
-                event.error,
-                event.outcome,
-            )
+        # paceapi logs a failing store itself, and its recovery. What its log does
+        # not say is how many requests went by uncounted meanwhile: the calls that
+        # failed, and those answered while the store was being left alone.
+        if event.outcome != "fallback":
+            self.uncounted += 1
 
 
 # --8<-- [end:observer]
