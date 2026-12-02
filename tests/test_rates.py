@@ -144,3 +144,10 @@ def test_a_period_with_a_fraction_is_as_many_seconds_as_it_says(text: str, secon
 def test_a_period_that_is_no_number_of_seconds_is_refused(count: str) -> None:
     with pytest.raises(InvalidRateError):
         Rate.parse(f"1/{count} seconds")
+
+
+@pytest.mark.parametrize("text", ["5/min", "5/m", "100/month", "5/minute;100/hour"])
+def test_a_rate_that_cannot_be_read_is_told_which_units_there_are(text: str) -> None:
+    # "5/min" is nearly right, and the answer has to say what right is.
+    with pytest.raises(InvalidRateError, match="The units are second, minute, hour and day"):
+        Rate.parse(text)

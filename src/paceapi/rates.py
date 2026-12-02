@@ -119,7 +119,10 @@ def _parse(text: str) -> Rate:
         period = _seconds(match["count"] or "1", match["unit"].lower())
         if limit >= 1 and period > 0:
             return Rate(limit, period)
-    msg = f"Invalid rate {text!r}. Expected something like '100/minute' or '10/30 seconds'."
+    msg = (
+        f"Invalid rate {text!r}. Expected something like '100/minute' or '10/30 seconds'. "
+        "The units are second, minute, hour and day."
+    )
     raise InvalidRateError(msg)
 
 

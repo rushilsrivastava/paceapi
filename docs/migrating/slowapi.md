@@ -15,7 +15,7 @@ documentation disagree, slowapi's is right about slowapi.
 |---|---|
 | `Limiter(key_func=get_remote_address)` | `Limiter()`. Each limit names its own key, and the caller's address is the default |
 | `app.state.limiter = limiter` and `app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)` | Nothing. A limit is a dependency, and its 429 is an `HTTPException` that FastAPI already sends |
-| `@limiter.limit("5/minute")` below the route decorator, on an endpoint that takes `request: Request` | `dependencies=[Depends(limiter.limit("5/minute"))]` on the route. The endpoint's signature is left alone |
+| `@limiter.limit("5/minute")` below the route decorator, on an endpoint that takes `request: Request` | `dependencies=[Depends(limiter.limit("5/minute"))]` on the route. The endpoint's signature is left alone. Left as a decorator, it is a `TypeError` when the module is imported: `RateLimit.__call__() takes 1 positional argument but 2 were given` |
 | `key_func=` | `key=`. A function of your own says what it takes, as in `def key(request: Request)`: a parameter with no type, or a lambda, is refused when the limit is made. See [Keys](../learn/rate-limiting/keys.md) |
 | `default_limits=[...]`, with `SlowAPIMiddleware` | A limit in the `dependencies` of a router or of the app |
 | `SlowAPIMiddleware`, `SlowAPIASGIMiddleware` | Nothing. A limit in `dependencies` needs no middleware |
