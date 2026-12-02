@@ -110,7 +110,7 @@ async def test_a_scope_that_cannot_be_worked_out_stops_the_call_before_anything_
     async def rename(user_id: float) -> None:
         done.append(user_id)
 
-    with pytest.raises(TypeError, match="scope must be text or a whole number"):
+    with pytest.raises(TypeError, match="scope must be text, a whole number or a UUID"):
         await rename(1.5)
     assert done == []
 

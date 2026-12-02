@@ -1,5 +1,6 @@
 """A namespace of a cache, or one entity within it: where values are got, set and invalidated."""
 
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import final, overload
 
@@ -26,7 +27,7 @@ class Namespace(Decorating):
         scope = "" if self._handle.entity is None else f", scope={self._handle.entity!r}"
         return f"Namespace({self._handle.name!r}{scope})"
 
-    def scope(self, entity: str | int) -> "Namespace":
+    def scope(self, entity: str | int | uuid.UUID) -> "Namespace":
         """Narrow the handle to one entity, such as one user.
 
         Args:

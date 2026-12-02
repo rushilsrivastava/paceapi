@@ -5,6 +5,7 @@ also run under pytest, so every example here is real, working code.
 """
 
 import asyncio
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, assert_type
@@ -230,6 +231,7 @@ async def test_a_cache_has_the_documented_types() -> None:
     assert_type(users, Namespace)
     assert_type(users.scope(42), Namespace)
     assert_type(users.scope("42"), Namespace)
+    assert_type(users.scope(uuid.UUID(int=42)), Namespace)
     assert_type(await users.set("count", 3, ttl=10), None)
     assert_type(await users.get("count"), object)
     assert_type(await users.get("count", default=0), object)

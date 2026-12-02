@@ -7,6 +7,7 @@ functions and the one for endpoints.
 
 import inspect
 import typing
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
@@ -15,7 +16,7 @@ from paceapi.cache._handle import Handle
 from paceapi.cache._keys import encoded
 from paceapi.cache._values import Codec
 
-type Scope = str | Callable[..., str | int | None]
+type Scope = str | Callable[..., str | int | uuid.UUID | None]
 """Which entity a call is about: the name of an argument, or a function of some."""
 
 type Key = str | Sequence[str] | Callable[..., object]

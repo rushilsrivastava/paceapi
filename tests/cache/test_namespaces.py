@@ -1,5 +1,6 @@
 """Namespaces, entities and resources: what keeps one cached value apart from another."""
 
+import uuid
 from typing import cast
 
 import pytest
@@ -100,9 +101,9 @@ def test_mistakes_in_names_are_refused_when_they_are_made() -> None:
     with pytest.raises(TypeError, match="namespace must be text"):
         cache.namespace(cast("str", 7))
     users = cache.namespace("user")
-    with pytest.raises(TypeError, match="scope must be text or a whole number"):
+    with pytest.raises(TypeError, match="scope must be text, a whole number or a UUID"):
         users.scope(cast("int", 4.2))
-    with pytest.raises(TypeError, match="scope must be text or a whole number"):
+    with pytest.raises(TypeError, match="scope must be text, a whole number or a UUID"):
         users.scope(cast("int", True))  # noqa: FBT003 - the mistake under test
     with pytest.raises(ValueError, match="scope must not be empty"):
         users.scope("")
@@ -162,3 +163,28 @@ async def test_something_in_the_store_that_this_cache_did_not_write_is_as_good_a
         return 2
 
     assert await users.get_or_set("count", make) == 2
+
+
+async def test_a_uuid_is_a_scope_as_text_and_a_whole_number_are() -> None:
+    # What most apps name a user or a tenant by. As a function's argument it was
+    # refused on the first call, which is a 500 for whoever made it.
+    cache = Cache(ttl=60)
+    users = cache.namespace("user")
+    who = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    await users.scope(who).set("profile", "Ada")
+    assert await users.scope(who).get("profile") == "Ada"
+    # The same one written as text is the same scope.
+    assert await users.scope(str(who)).get("profile") == "Ada"
+
+    loads: list[uuid.UUID] = []
+
+    @users.cached("plan", scope="user_id")
+    async def plan(user_id: uuid.UUID) -> str:
+        loads.append(user_id)
+        return "free"
+
+    assert [await plan(who), await plan(who)] == ["free", "free"]
+    assert loads == [who]
+    await users.scope(who).invalidate()
+    assert await plan(who) == "free"
+    assert loads == [who, who]
