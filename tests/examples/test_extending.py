@@ -16,7 +16,7 @@ from paceapi.stores.limiting import Bucket, LimiterStore
 from paceapi.testing import FrozenClock
 from tests.examples.test_examples import load
 from tests.ratelimit import test_algorithm_contract as contract
-from tests.stores.conformance import LimiterStoreContract
+from tests.stores.conformance import LimiterStoreContract, Probe
 
 sqlite_store = load("store_sqlite")
 own_window = load("algorithm_window")
@@ -59,6 +59,34 @@ class TestTheSQLiteStore(LimiterStoreContract):
         with sqlite3.connect(tmp_path / "limits.db") as db:
             assert [key for (key,) in db.execute("SELECT key FROM buckets")] == ["d"]
 
+    async def test_a_state_that_says_nothing_is_not_kept_for_a_clock_set_back_to_find(
+        self, tmp_path: Path
+    ) -> None:
+        store = sqlite_store.SQLiteStore(tmp_path / "limits.db")
+        rate = Rate(1, 60.0)
+        await store.apply([Bucket("k", Probe(keep=0.0), rate)], cost=1, force=False, now=10.0)
+        (earlier,) = await store.apply(
+            [Bucket("k", Probe(keep=5.0), rate)], cost=1, force=False, now=9.0
+        )
+        assert earlier.remaining == 0  # it was handed no state
+
+
+def test_the_example_store_opens_nothing_until_it_is_asked(tmp_path: Path) -> None:
+    # Made where an app is defined, it would otherwise leave a file wherever it was imported.
+    sqlite_store.SQLiteStore(tmp_path / "limits.db")
+    assert not (tmp_path / "limits.db").exists()
+
+
+@pytest.mark.anyio
+async def test_what_has_run_out_is_found_without_reading_every_row(tmp_path: Path) -> None:
+    # Every call sweeps what has run out, inside the one lock there is. Without an index
+    # that reads the whole table, and a busy store is then slower than its limiter waits.
+    store = sqlite_store.SQLiteStore(tmp_path / "limits.db")
+    await store.apply([Bucket("k", FixedWindow(), Rate(1, 10.0))], cost=1, force=False, now=0.0)
+    with sqlite3.connect(tmp_path / "limits.db") as db:
+        plan = db.execute("EXPLAIN QUERY PLAN DELETE FROM buckets WHERE expires <= 5").fetchall()
+    assert any("INDEX" in str(step[-1]) for step in plan)
+
 
 def test_the_example_app_counts_in_the_file(tmp_path: Path) -> None:
     app = sqlite_store.create_app(Limiter(sqlite_store.SQLiteStore(tmp_path / "limits.db")))
@@ -82,6 +110,33 @@ def test_the_example_algorithm_keeps_every_rule_the_built_in_ones_keep(rule: obj
 
 
 # --8<-- [end:rules]
+
+
+# --8<-- [start:by-hand]
+def test_a_forced_cost_is_counted_and_still_says_it_did_not_fit() -> None:
+    window, rate = own_window.WindowFromFirstUse(), Rate(3, MINUTE)
+    state, _ = window.step(None, rate, 0.0, 3, force=False)
+    state, forced = window.step(state, rate, 1.0, 2, force=True)
+    assert not forced.allowed
+    assert state[1] == 5  # counted all the same
+    _, after = window.step(state, rate, 2.0, 0, force=False)
+    assert after.remaining == 0
+
+
+def test_a_clock_set_back_cannot_shut_a_bucket_for_longer_than_a_period() -> None:
+    window, rate = own_window.WindowFromFirstUse(), Rate(3, MINUTE)
+    full, _ = window.step(None, rate, 10_000.0, 3, force=False)
+    # Set back by less than a period: nothing is forgotten, and the wait is one period.
+    state, soon = window.step(full, rate, 9_990.0, 1, force=False)
+    assert not soon.allowed
+    assert soon.retry_after == rate.period
+    assert state[0] == 9_990.0  # the window is not left beginning ahead of now
+    # Set back by more than a period: what was counted is thrown away.
+    _, long_ago = window.step(full, rate, 100.0, 1, force=False)
+    assert long_ago.allowed
+
+
+# --8<-- [end:by-hand]
 
 
 @pytest.mark.anyio
