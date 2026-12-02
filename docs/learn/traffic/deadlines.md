@@ -40,7 +40,7 @@ Pair a generous app-wide deadline (safety net) with tighter route-level deadline
 ## Limitations
 
 - **Uncancellable work:** Code that suppresses `CancelledError`, shields tasks, or blocks the event loop without yielding cannot be interrupted immediately. Under `@enforced()`, a blocking endpoint that finishes returns its normal response rather than 504; under `DeadlineMiddleware`, once the loop unblocks, the response is discarded and 504 is sent (shielded tasks continue running).
-- **Thread-pool endpoints:** `@enforced()` rejects synchronous `def` endpoints at decoration time because worker threads cannot be cancelled cleanly, including sync endpoints wrapped by `@limit.held()` or `@ns.response`. Work offloaded to threads from async endpoints likewise continues after 504.
+- **Thread-pool endpoints:** `@enforced()` rejects synchronous `def` endpoints at decoration time because worker threads cannot be cancelled cleanly, including sync endpoints wrapped by `@limit.held()` or `@ns.response`. Any async wrapper whose `__wrapped__` or `functools.partial` chain ends in a sync function is rejected the same way, because it may run that function in a thread. Work offloaded to threads from async endpoints likewise continues after 504.
 - **Already-started streams:** Returning a `StreamingResponse` before the deadline satisfies the deadline regardless of stream duration.
 - **Starlette `< 1.0` + `BaseHTTPMiddleware`:** Placing `DeadlineMiddleware` *outside* a `BaseHTTPMiddleware` (including `@app.middleware("http")`) cancels generator-dependency teardown at its first `await` on timeout. Place `DeadlineMiddleware` inside `BaseHTTPMiddleware` or avoid critical async cleanup in `yield` dependencies on Starlette `< 1.0`.
 

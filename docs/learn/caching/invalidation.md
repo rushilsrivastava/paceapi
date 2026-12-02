@@ -47,7 +47,7 @@ Invalidate where the commit happens instead:
 
 `@ns.invalidates` is correct as-is on a function that both writes and commits before returning.
 
-The example shows where to invalidate, not where to commit. A commit in a dependency's exit code runs after the endpoint has returned, and in recent FastAPI versions after the response is sent, so a failed commit reaches no caller. Commit before returning where the caller must learn of a failed write.
+The example shows where to invalidate, not where to commit. A commit in a dependency's exit code runs after the endpoint has returned. In recent FastAPI versions the response has already been sent by then, unless the dependency is declared with `scope="function"`, so a failed commit reaches no caller. Commit before returning where the caller must learn of a failed write.
 
 Full example: [`examples/cache_after_commit.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_after_commit.py).
 
@@ -85,4 +85,4 @@ Each level (cache, namespace, entity, resource) stores a small random generation
 
 ## Incident recovery
 
-Call `await cache.invalidate()` during an incident: one write makes every previously cached entry in the store a miss. Copies outside the store outlive it (see the [caveats](#durability-and-consistency-caveats) above): `TieredStore` peers serve L1 copies for up to `local_ttl` seconds, a `MemoryStore` is invalidated only in the calling process, and browsers reuse responses until `client_ttl` expires. For normal deployments, use [`release=` isolation](deploys.md) instead of invalidating.
+Call `await cache.invalidate()` during an incident: one write makes every entry previously cached under this cache's `prefix` a miss. Call it on an enabled cache, once for each prefix sharing the store: a [disabled cache](first-steps.md#testing) writes nothing to the store. Copies outside the store outlive it (see the [caveats](#durability-and-consistency-caveats) above): `TieredStore` peers serve L1 copies for up to `local_ttl` seconds, a `MemoryStore` is invalidated only in the calling process, and browsers reuse responses until `client_ttl` expires. For normal deployments, use [`release=` isolation](deploys.md) instead of invalidating.
