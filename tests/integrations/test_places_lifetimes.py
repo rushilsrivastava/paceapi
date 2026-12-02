@@ -27,7 +27,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Scope
 
 from paceapi import Cache, ConcurrencyLimit
-from paceapi.integrations._places import Sent
+from paceapi.integrations._places import Sent, at_the_latest
 from paceapi.integrations.starlette import ConcurrencyMiddleware
 from paceapi.testing import FrozenClock
 
@@ -345,3 +345,65 @@ async def test_someone_who_leaves_a_line_that_is_gone_takes_nothing_from_who_cam
     last.release()
     assert limit.in_flight == 0
     assert vars(limit)["_pools"] == {}
+
+
+class Unsendable(Response):
+    """A response whose sending fails, or never ends."""
+
+    def __init__(self, how: str) -> None:
+        super().__init__(b"")
+        self._how = how
+
+    async def __call__(self, scope: Scope, receive: object, send: object) -> None:
+        if self._how == "fails":
+            msg = "the connection dropped"
+            raise RuntimeError(msg)
+        await asyncio.Event().wait()
+
+
+async def test_a_place_is_let_go_as_soon_as_the_sending_is_over_however_it_ends() -> None:
+    # At once, and not only when the request's task ends or the response is forgotten:
+    # here the task goes on, and the response is still in hand.
+    done: list[str] = []
+    failing = Sent(Unsendable("fails"), lambda: done.append("failed"))
+    with pytest.raises(RuntimeError, match="the connection dropped"):
+        await failing({"type": "http"}, None, None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    assert done == ["failed"]
+    hanging = Sent(Unsendable("hangs"), lambda: done.append("cancelled"))
+    sending = asyncio.ensure_future(hanging({"type": "http"}, None, None))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    await asyncio.sleep(0)
+    sending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await sending
+    assert done == ["failed", "cancelled"]
+    assert failing is not None  # both still in hand: neither was let go by being forgotten
+    assert hanging is not None
+
+
+async def test_a_place_is_let_go_when_its_task_ends_and_only_if_it_was_not_before() -> None:
+    # A task that serves many requests, as a test does, or a worker: each place is let
+    # go once, and nothing of it is left on the task to be let go again at its end.
+    let_go: list[str] = []
+
+    async def sent() -> None:
+        over = at_the_latest(lambda: let_go.append("sent"))
+        over()
+
+    async def never_sent() -> None:
+        at_the_latest(lambda: let_go.append("never sent"))
+
+    await asyncio.ensure_future(sent())
+    await asyncio.sleep(0)  # whatever is done when a task has ended
+    assert let_go == ["sent"]
+    await asyncio.ensure_future(never_sent())
+    await asyncio.sleep(0)
+    assert let_go == ["sent", "never sent"]
+
+
+def test_a_limit_is_switched_with_true_or_false_and_nothing_else() -> None:
+    limit = ConcurrencyLimit(1)
+    limit.enabled = False
+    assert not limit.enabled
+    with pytest.raises(TypeError, match="enabled must be True or False"):
+        limit.enabled = "yes"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]
+    assert not limit.enabled

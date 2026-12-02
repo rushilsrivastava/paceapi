@@ -116,7 +116,7 @@ def held(
                 raise
             if isinstance(made, Response):
                 # Held until it has been sent, or until the request is over without it.
-                return Sent(made, _at_the_latest(place.release))
+                return Sent(made, at_the_latest(place.release))
             # A value: FastAPI makes the response of it, after this has returned.
             place.release()
             return made
@@ -127,7 +127,7 @@ def held(
     return cast("HeldEndpoint", decorate)
 
 
-def _at_the_latest(let_go: Callable[[], None]) -> Callable[[], None]:
+def at_the_latest(let_go: Callable[[], None]) -> Callable[[], None]:
     """Let a place go when asked, or at the latest when the task the request runs in is over.
 
     A response an endpoint returned is not always sent: a dependency fails as it
