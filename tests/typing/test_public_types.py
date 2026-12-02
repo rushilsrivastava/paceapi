@@ -13,6 +13,7 @@ import pytest
 import redis.asyncio
 from fastapi import APIRouter, FastAPI
 from opentelemetry.sdk.metrics import MeterProvider
+from starlette.applications import Starlette
 from starlette.endpoints import HTTPEndpoint
 from starlette.middleware import Middleware
 from starlette.requests import HTTPConnection, Request
@@ -43,7 +44,7 @@ from paceapi.cache.serializers import JSONSerializer, PickleSerializer, Serializ
 from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
 from paceapi.integrations.otel import OTelObserver
-from paceapi.integrations.starlette import PaceMiddleware, limited
+from paceapi.integrations.starlette import PaceMiddleware, ResponseCacheMiddleware, limited
 from paceapi.keys import ConnectionKey, Key, resolve, takes_connection
 from paceapi.observe import (
     CacheErrorEvent,
@@ -730,3 +731,24 @@ def test_a_cache_can_be_turned_off() -> None:
     with cache.disabled() as nothing:
         assert_type(nothing, None)
         assert not cache.enabled
+
+
+def test_a_middleware_that_keeps_responses_takes_a_namespace() -> None:
+    pages = Cache(ttl=60).namespace("pages")
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None: ...
+
+    kept = ResponseCacheMiddleware(
+        app,
+        namespace=pages,
+        resource="public",
+        ttl=30,
+        scope=RequestHeader("X-API-Key"),
+        client_ttl=10,
+        private=True,
+        vary=["Accept-Language"],
+        max_body=65_536,
+    )
+    assert_type(kept, ResponseCacheMiddleware)
+    Starlette(middleware=[Middleware(ResponseCacheMiddleware, namespace=pages, resource="public")])
+    FastAPI().add_middleware(ResponseCacheMiddleware, namespace=pages, resource="public")
