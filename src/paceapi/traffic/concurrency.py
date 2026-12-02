@@ -98,6 +98,9 @@ class ConcurrencyLimit:
         wait: How many seconds a request waits for a place when all are
             held. Whoever waits is given the next place that is let go, in
             the order they came. With 0, the default, nobody waits.
+            Nothing bounds how many may wait at once, only how long each
+            does: keep it short, and leave the number of requests a
+            process holds open to what serves it.
         retry_after: How many seconds a request that got no place is told
             to wait before it tries again.
         enabled: Whether to limit at all. When false everyone is given a
@@ -189,7 +192,11 @@ class ConcurrencyLimit:
         FastAPI makes a response of afterwards, it is when the endpoint
         returns. A response that is never sent, because something after
         the endpoint failed or answered in its place, lets its place go no
-        later than the end of the request.
+        later than the end of the request. That is the end of the task the
+        endpoint was called in, which Starlette and FastAPI send the
+        response in as well: code of your own that calls a decorated
+        endpoint in a task of its own, and sends what it returns from
+        another, has the place only until that task is over.
 
         An endpoint that is not `async` is run in a thread, as FastAPI
         runs it. What FastAPI does with its result afterwards, checking it
