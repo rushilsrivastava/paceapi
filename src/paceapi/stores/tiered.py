@@ -47,9 +47,10 @@ class TieredStore:
     one cache, and give another cache the store itself.
 
     Two more things follow from a copy being this process's own. With
-    `refresh_after=` and `lock=True`, a value is made again once by each
-    process that holds a copy of it, and not once among them all: after
-    taking the lock, a process looks at its own copy, which is still due.
+    `stale=` or `refresh_after=`, and `lock=True`, a value is made again
+    once by each process that holds a copy of it, and not once among them
+    all: after taking the lock, a process looks at its own copy, which is
+    still due.
     And a copy is timed by the clock its cache was given: one read at a
     later time than now, as when a clock is put back, is not gone by.
 
