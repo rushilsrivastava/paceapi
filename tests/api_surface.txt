@@ -38,6 +38,7 @@ paceapi.ratelimit.limiter
   class Limiter
     __init__(self, store=…, *, algorithm=…, clock=…, prefix=…, enabled=…, on_store_error=…, observers=…, headers=…, store_timeout=…, store_cooldown=…, fallback=…)
     disabled(self)
+    enabled: a property, settable
     hit(self, key, *rates, cost=…, scope=…, force=…)
     limit(self, *rates, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
     meter(self, *rates, key=…, scope=…, on_missing_key=…)

@@ -101,7 +101,6 @@ class Limiter:
             or a timeout is not more than zero.
 
     Attributes:
-        enabled: Whether the limiter is limiting. It can be changed at any time.
         headers: The header style web integrations use, or `None`.
     """
 
@@ -121,7 +120,8 @@ class Limiter:
         fallback: LimiterStore | None = None,
     ) -> None:
         check_options(store, fallback, algorithm, on_store_error, observers)
-        self.enabled: bool = enabled
+        self._on = enabled
+        self._blocks = 0
         self.headers: Final[HeaderStyle | None] = headers
         self._report = Reporter()
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
@@ -323,19 +323,35 @@ class Limiter:
 
         return meter(self, rates, key=key, scope=scope, on_missing_key=on_missing_key)
 
+    @property
+    def enabled(self) -> bool:
+        """Whether the limiter is limiting at this moment.
+
+        False while it is switched off, and inside a
+        [`disabled`][paceapi.ratelimit.limiter.Limiter.disabled] block.
+        It can be set at any time. Setting it inside such a block takes
+        effect when the block is over.
+        """
+        return self._on and not self._blocks
+
+    @enabled.setter
+    def enabled(self, enabled: bool) -> None:
+        self._on = enabled
+
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
         """Switch limiting off for the length of a `with` block.
 
-        Meant for tests that are not about rate limits. The earlier setting
-        is restored afterwards, even if the block raises.
+        Meant for tests that are not about rate limits. It is off for the
+        whole process, and not only for the task that opened the block.
+        Blocks can be nested and can overlap, and the limiter limits
+        again when the last of them is over, if it did before.
         """
-        before = self.enabled
-        self.enabled = False
+        self._blocks += 1
         try:
             yield
         finally:
-            self.enabled = before
+            self._blocks -= 1
 
     def _tell(self, send: Callable[[Observer], None]) -> None:
         for observer in self._observers:
