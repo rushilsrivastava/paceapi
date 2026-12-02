@@ -52,6 +52,32 @@ can only see a cookie that is set inside it.
 **The concurrency limit is nearest the app**, because what it protects is
 there.
 
+## A route that must always be answered
+
+A load balancer asks each instance whether it is well, and stops sending
+requests to one that says no. Told 503 because every place is held, or 429
+because it asks from one address more often than the rate allows, it takes
+the instance out just when the others need it most. With the order above and
+nothing more, that is what a health check is told.
+
+Each of the three that turn requests away has a way to let one by. The
+shedder never sheds a request of no class. A concurrency limit and a rate
+limit take a key, and with `on_missing_key="skip"` let by whatever the key
+names nobody for:
+
+```python
+--8<-- "examples/traffic_health_check.py:keys"
+```
+
+```python
+--8<-- "examples/traffic_health_check.py:order"
+```
+
+The deadline and coalescing have no such way out, and a health check needs
+none: it is answered at once, and one answer serves two that ask together.
+The whole app is in
+[`examples/traffic_health_check.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/traffic_health_check.py).
+
 ## With a response cache
 
 [`ResponseCacheMiddleware`](../caching/responses.md#in-front-of-the-whole-app)

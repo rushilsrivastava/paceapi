@@ -110,6 +110,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "store_sqlite",
         "tenant_quota",
         "token_budget",
+        "traffic_health_check",
         "traffic_together",
         "websocket_messages",
     ]
