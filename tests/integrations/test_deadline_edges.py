@@ -30,7 +30,7 @@ from tests.ratelimit.test_deadlines import stopped_at_the_store
 from tests.ratelimit.test_timeouts import Prompt
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 
     from starlette.requests import Request
 
@@ -57,7 +57,23 @@ async def test_an_app_that_answers_after_its_time_is_up_is_not_heard() -> None:
     assert answer.json() == {"detail": "The request took longer than its deadline of 0.02 seconds."}
 
 
-async def test_a_response_that_starts_in_the_turn_its_time_is_up_is_too_late() -> None:
+async def streamed() -> Response:
+    async def body() -> AsyncIterator[bytes]:
+        yield b"x"
+
+    return StreamingResponse(body())
+
+
+async def whole() -> Response:
+    return PlainTextResponse("x")
+
+
+@pytest.mark.parametrize("made_as", [streamed, whole])
+async def test_a_response_that_starts_in_the_turn_its_time_is_up_is_too_late(
+    made_as: Callable[[], Awaitable[Response]],
+) -> None:
+    # Late by the clock is late, whichever comes first when the loop lets go: the timer
+    # that says so, or the endpoint with its answer.
     async def endpoint(request: Request) -> Response:
         loop = asyncio.get_running_loop()
         made: asyncio.Future[None] = loop.create_future()
@@ -68,11 +84,7 @@ async def test_a_response_that_starts_in_the_turn_its_time_is_up_is_too_late() -
 
         loop.call_soon(a_slow_turn_of_the_loop)
         await made
-
-        async def body() -> AsyncIterator[bytes]:
-            yield b"x"
-
-        return StreamingResponse(body())
+        return await made_as()
 
     (answer,) = await asking(under_the_middleware(endpoint, 0.02), "/")
     assert answer.status_code == 504

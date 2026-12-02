@@ -119,12 +119,16 @@ class DeadlineMiddleware:
             await self._app(scope, receive, send)
             return
         running = asyncio.timeout(deadline.seconds)
+        missed = False
 
         async def watching(message: Message) -> None:
-            if running.expired():
+            nonlocal missed
+            if missed or running.expired() or _overdue(running):
                 # Too late: its caller is being told 504, and cannot be told this as well.
                 # An app that caught the cancellation and answers all the same ends up
-                # here, and so does a response whose start was a turn of the loop behind.
+                # here. So does a response that starts after its time by the clock, in
+                # the turn of the loop in which the timer would have said so.
+                missed = True
                 return
             if message["type"] == "http.response.start":
                 running.reschedule(None)  # it has started: the deadline is over
@@ -137,11 +141,17 @@ class DeadlineMiddleware:
         except TimeoutError:
             if not running.expired():
                 raise  # a timeout of the app's own, which is its to answer for
-        if running.expired():
+        if missed or running.expired():
             # The app's own error handlers sit inside this middleware and never see
             # this, so the response is made here, as FastAPI makes it of the error.
             late = DeadlineExceeded(deadline)
             await JSONResponse({"detail": late.detail}, late.status_code)(scope, receive, send)
+
+
+def _overdue(running: asyncio.Timeout) -> bool:
+    """Whether a deadline's time is up by the clock, whether or not its timer has run."""
+    when = running.when()
+    return when is not None and asyncio.get_running_loop().time() >= when
 
 
 def _a_deadline(given: object) -> Deadline:

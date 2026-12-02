@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Final, final
 
-from paceapi._deadlines import passed
+from paceapi._deadlines import given
 from paceapi.clock import Clock
 from paceapi.ratelimit._timing import can_time, within
 from paceapi.stores.limiting import Bucket, Decision, LimiterStore, QueueingStore
@@ -61,7 +61,8 @@ class Watched:
         self._turn = store.turn if isinstance(store, QueueingStore) else None
         # A memory store answers without waiting for anything, so there is
         # nothing to time, and no need for asyncio at all.
-        self._timeout = None if isinstance(store, MemoryStore) else timeout
+        self._in_memory = isinstance(store, MemoryStore)
+        self._timeout = None if self._in_memory else timeout
         self._cooldown = cooldown or 0.0  # zero: the store is never left alone
         # A request that is finding out has come back by then, unless its
         # call was never going to end.
@@ -89,12 +90,10 @@ class Watched:
         # Waiting in line is not the store taking long. It is not cut short and
         # not held against the store, and what is known about the store may
         # have changed by the time the wait is over.
-        asked = time.monotonic()
         async with self._turn(buckets) as ready:
-            waited = time.monotonic() - asked
-            return await self._count(ready, buckets, cost=cost, force=force, now=now, waited=waited)
+            return await self._count(ready, buckets, cost=cost, force=force, now=now)
 
-    async def _count(  # noqa: PLR0913 - the store's own arguments, and how long the line was
+    async def _count(
         self,
         store: LimiterStore,
         buckets: Sequence[Bucket],
@@ -102,11 +101,11 @@ class Watched:
         cost: int,
         force: bool,
         now: float | None,
-        waited: float = 0.0,
     ) -> list[Decision]:
         finder = self._claim()
-        # Only a request that stood in line has to know how long the store then had.
-        begun = time.monotonic() if waited else 0.0
+        # A store that can be waited on is timed, to know how much of a request's
+        # time it had if the request's own deadline stops the call.
+        begun = 0.0 if self._in_memory else time.monotonic()
         try:
             if self._timeout is None or not can_time():
                 decisions = await store.apply(buckets, cost=cost, force=force, now=now)
@@ -118,14 +117,16 @@ class Watched:
             self._failed(error, finder)
             raise
         except asyncio.CancelledError:
-            if passed() and time.monotonic() - begun >= waited:
+            had = given()
+            if had is not None and time.monotonic() - begun >= had / 2:
                 # Stopped by its own deadline, which is the store taking longer than
                 # the request had. It counts as a timeout would, or a store that has
                 # hung is never left alone where deadlines are the shorter. But only
-                # where the store had at least as long as the line did: a request
-                # that spent its time in line, and was stopped a moment into its call,
-                # says nothing about the store. Held against it, a burst behind a
-                # store that is answering would look like an outage.
+                # where the store had at least half of the request's time. A request
+                # that spent its time in line for the store, or on work of its own,
+                # and was stopped a moment into its call, says nothing about the
+                # store: held against it, a burst behind a store that is answering
+                # would look like an outage.
                 late = TimeoutError(_LATE)
                 self._failed(late, finder)
                 self._late(late)

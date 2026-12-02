@@ -62,3 +62,54 @@ async def test_a_store_that_hangs_behind_a_line_is_still_held_to_account() -> No
     assert answers == [None] * 4
     assert store.calls == 1  # the three behind it never left the line
     assert [type(event.error) for event in seen.errors] == [TimeoutError]
+
+
+async def test_a_request_that_spent_its_time_elsewhere_says_nothing_of_the_store() -> None:
+    # Most of what it had went on other work. It reached the store late, the store was
+    # answering in its usual time, and the deadline fell in the middle of the call.
+    seen = Seen()
+    limiter = Limiter(Queued(Steady(0.05), room=4), store_timeout=30, observers=[seen])
+
+    async def request() -> None:
+        async with asyncio.timeout(0.1) as running:
+            with under(running):
+                await asyncio.sleep(0.08)  # its own work, before it asks
+                await limiter.hit("user:1", "5/minute")
+
+    for _ in range(3):
+        with pytest.raises(TimeoutError):
+            await request()
+    assert seen.errors == []
+
+
+async def test_a_task_begun_under_a_deadline_is_under_it_all_the_same() -> None:
+    # What sits between a deadline and a limit may run the rest in a task of its own,
+    # as a `BaseHTTPMiddleware` does. That task is stopped when the deadline passes,
+    # and the store it was waiting on is what took too long.
+    store, seen = HungStore(), Seen()
+    limiter = Limiter(store, store_timeout=30, observers=[seen])
+
+    async def request() -> None:
+        async with asyncio.timeout(0.03) as running:
+            with under(running):
+                await asyncio.gather(limiter.hit("user:1", "5/minute"))
+
+    with pytest.raises(TimeoutError):
+        await request()
+    assert [type(event.error) for event in seen.errors] == [TimeoutError]
+
+
+async def test_a_store_that_had_most_of_a_requests_time_is_held_to_account() -> None:
+    # A third of its time on work of its own, and the rest at a store that never answered.
+    store, seen = HungStore(), Seen()
+    limiter = Limiter(store, store_timeout=30, observers=[seen])
+
+    async def request() -> None:
+        async with asyncio.timeout(0.09) as running:
+            with under(running):
+                await asyncio.sleep(0.03)
+                await limiter.hit("user:1", "5/minute")
+
+    with pytest.raises(TimeoutError):
+        await request()
+    assert [type(event.error) for event in seen.errors] == [TimeoutError]
