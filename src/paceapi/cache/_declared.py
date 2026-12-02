@@ -1,0 +1,150 @@
+"""What a decorator is told about a function: its scope, its key, and the type it returns.
+
+A call's arguments are laid out by name, and the scope and the key are
+worked out from them and from nothing else. Shared by the decorators for
+functions and the one for endpoints.
+"""
+
+import inspect
+import typing
+from collections.abc import Callable, Mapping, Sequence
+from typing import cast
+
+from paceapi._signatures import evaluated
+from paceapi.cache._handle import Handle
+from paceapi.cache._keys import encoded
+from paceapi.cache._values import Codec
+
+type Scope = str | Callable[..., str | int | None]
+"""Which entity a call is about: the name of an argument, or a function of some."""
+
+type Key = str | Sequence[str] | Callable[..., object]
+"""What a call's key is made from: names of arguments, or a function of some."""
+
+type Chosen = Callable[[Mapping[str, object]], object]
+"""What picks a scope, or a key, out of a call's arguments laid out by name."""
+
+
+def codec_for(
+    handle: Handle, function: Callable[..., object], owner: str, kind: type[object] | None
+) -> Codec:
+    """What writes and reads a function's values: as the type it returns, or the one given."""
+    if kind is not None:
+        return handle.how.codec(typed(kind))
+    try:
+        return handle.how.codec(returned(function, owner))
+    except ImportError as error:
+        msg = (
+            f"{error} {owner}() says what it returns, and its values are kept as that type. "
+            "Pass type=object to keep them as plain JSON instead."
+        )
+        raise ImportError(msg) from None
+
+
+def one_scope(handle: Handle, scope: object) -> None:
+    if handle.entity is not None and scope is not None:
+        msg = (
+            "This handle already has a scope, so there is nothing for scope= to say. "
+            "Decorate with the namespace itself to work the scope out from the arguments."
+        )
+        raise TypeError(msg)
+
+
+def async_function(what: str, function: object) -> str:
+    """Refuse what is not an async function, and give the function's name for messages."""
+    owner = getattr(function, "__qualname__", type(function).__name__).rpartition(".")[2]
+    if not inspect.iscoroutinefunction(function):
+        msg = f"{what}() is for async functions, and {owner} is not one."
+        raise TypeError(msg)
+    return owner
+
+
+def chosen(what: str, given: object, signature: inspect.Signature, owner: str) -> Chosen:
+    """Make what picks a scope, or a key, out of a call's arguments.
+
+    Raises:
+        TypeError: If it names something that is not an argument of the function.
+    """
+    if isinstance(given, str):
+        an_argument(what, "names", given, signature, owner)
+        return lambda arguments: arguments[given]
+    if callable(given):
+        wanted = tuple(inspect.signature(given).parameters)
+        for name in wanted:
+            an_argument(what, "takes", name, signature, owner)
+        return lambda arguments: given(**{name: arguments[name] for name in wanted})
+    expected = {
+        "scope": "the name of an argument or a function of arguments",
+        "key": "names of arguments or a function of arguments",
+    }
+    msg = f"{what} must be {expected[what]} of {owner}(); got a {type(given).__name__}."
+    raise TypeError(msg)
+
+
+def an_argument(what: str, how: str, name: str, signature: inspect.Signature, owner: str) -> None:
+    if name not in signature.parameters:
+        msg = f"{what} {how} {name!r}, which is not an argument of {owner}()."
+        raise TypeError(msg)
+
+
+def keyed(
+    key: Key | None, signature: inspect.Signature, owner: str
+) -> Callable[[Mapping[str, object]], str]:
+    """Make what writes a call's key from its arguments.
+
+    Every argument counts unless `key` chooses. Each is written under its
+    name, so a refusal can say which one it was.
+    """
+    if key is None or isinstance(key, str) or not callable(key):
+        names = None if key is None else (key,) if isinstance(key, str) else names_of(key, owner)
+        for name in names or ():
+            an_argument("key", "names", name, signature, owner)
+
+        def by_name(given: Mapping[str, object]) -> str:
+            chosen = given if names is None else {name: given[name] for name in names}
+            return "".join(
+                encoded(name, what="a name")
+                + encoded(value, what=f"the argument {name!r} of {owner}()")
+                for name, value in sorted(chosen.items())
+            )
+
+        return by_name
+    made = chosen("key", key, signature, owner)
+
+    def by_function(given: Mapping[str, object]) -> str:
+        return encoded(made(given), what=f"what key= made for {owner}()")
+
+    return by_function
+
+
+def names_of(key: object, owner: str) -> tuple[str, ...]:
+    """The names a key was given as, if that is what it was given as."""
+    what = type(key).__name__
+    if isinstance(key, Sequence):
+        names = cast("Sequence[object]", key)
+        if all(isinstance(name, str) for name in names):
+            return tuple(cast("Sequence[str]", names))
+    msg = f"key must be names of arguments or a function of arguments of {owner}(); got a {what}."
+    raise TypeError(msg)
+
+
+def returned(function: Callable[..., object], owner: str) -> type[object] | None:
+    """The type a function says it returns, or `None` if it does not say.
+
+    Raises:
+        TypeError: If it says so in a way that cannot be worked out here.
+    """
+    said: object = evaluated(function).return_annotation
+    if isinstance(said, str):
+        # An annotation is code, and can fail in any way code can: most often a name
+        # that exists only for a type checker.
+        msg = f"what {owner}() returns cannot be worked out ({said!r}). Say it with type=."
+        raise TypeError(msg)
+    if said is inspect.Signature.empty:
+        return None
+    return typed(type(None) if said is None else said)
+
+
+def typed(kind: object) -> type[object] | None:
+    """A declared type, or `None` for one that says nothing: none at all, `object` or `Any`."""
+    return None if kind is None or kind is object or kind is typing.Any else cast("type", kind)

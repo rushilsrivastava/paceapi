@@ -63,6 +63,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "cache_functions",
         "cache_lock",
         "cache_redis",
+        "cache_responses",
         "cache_typed",
         "every_response",
         "fastapi_users",
@@ -130,6 +131,36 @@ def test_cache_functions_loads_each_page_once_and_again_after_an_order() -> None
         assert client.get("/users/1/orders").json() == first
         assert client.get("/users/2/orders").json() == []  # nobody else's was dropped
         assert db.queries == [(1, 1), (1, 2), (2, 1), (1, 3), (1, 1)]
+
+
+def test_cache_responses_keeps_each_users_response_and_drops_it_when_they_change_it() -> None:
+    module = load("cache_responses")
+    db = module.Database()
+    ada, grace = {"Authorization": "Bearer 1"}, {"Authorization": "Bearer 2"}
+    with TestClient(module.create_app(Cache(clock=FrozenClock()), db)) as client:
+        first = client.get("/preferences", headers=ada)
+        assert first.json() == {"theme": "light", "language": "en"}
+        assert first.headers["cache-control"] == "private, max-age=30"
+        assert first.headers["cache-status"] == "paceapi; fwd=miss; stored"
+        again = client.get("/preferences", headers=ada)
+        assert again.json() == first.json()
+        assert again.headers["cache-status"] == "paceapi; hit; ttl=300"
+        assert client.get("/preferences", headers=grace).json() == first.json()
+        assert db.reads == [1, 2]  # once for each of them
+
+        # Kept or not, it is for whoever is signed in.
+        assert client.get("/preferences").status_code == 401
+        # A browser that has it is told so, and sent nothing.
+        unchanged = client.get(
+            "/preferences", headers={**ada, "If-None-Match": first.headers["etag"]}
+        )
+        assert (unchanged.status_code, unchanged.content) == (304, b"")
+
+        dark = {"theme": "dark", "language": "en"}
+        assert client.put("/preferences", headers=ada, json=dark).json() == dark
+        assert client.get("/preferences", headers=ada).json() == dark
+        assert client.get("/preferences", headers=grace).json() == first.json()
+        assert db.reads == [1, 2, 1]  # hers was read again, and nobody else's
 
 
 def test_cache_redis_keeps_each_releases_values_apart_and_a_persistent_namespace_together() -> None:

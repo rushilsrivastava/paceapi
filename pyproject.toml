@@ -116,6 +116,9 @@ ignore = [
 "src/paceapi/cache/namespace.py" = [
     "A002",    # `type=` is what a declared type is called, as in msgspec and Pydantic
 ]
+"src/paceapi/cache/_decorating.py" = [
+    "A002",    # as above: these are a namespace's methods
+]
 "examples/**" = [
     "D",       # the examples explain themselves in comments, as the docs show them
     "INP001",  # standalone scripts, not a package

@@ -3,7 +3,7 @@
 import inspect
 from collections.abc import Callable
 from types import UnionType
-from typing import Annotated, Any, Union, get_args, get_origin
+from typing import Annotated, Any, Union, cast, get_args, get_origin
 
 from starlette.requests import HTTPConnection
 
@@ -20,7 +20,7 @@ def takes_one_connection(key: Callable[..., object]) -> bool:
     if inspect.isasyncgenfunction(key) or inspect.isgeneratorfunction(key):
         return False
     try:
-        signature = _signature(key)
+        signature = evaluated(key)
     except (TypeError, ValueError):
         return False
     parameters = list(signature.parameters.values())
@@ -33,13 +33,42 @@ def takes_one_connection(key: Callable[..., object]) -> bool:
     return _may_be_a_connection(first.annotation)
 
 
-def _signature(key: Callable[..., object]) -> inspect.Signature:
+def evaluated(function: Callable[..., object]) -> inspect.Signature:
+    """A function's signature, with its annotations as objects where they can be read.
+
+    Under `from __future__ import annotations` they are text, to be read
+    against the module they were written in. One that cannot be read
+    stays as text and says nothing either way, and the others are read
+    all the same.
+
+    Raises:
+        TypeError: If it is not something that can be called.
+        ValueError: If it has no signature to read.
+    """
     try:
-        return inspect.signature(key, eval_str=True)
-    except NameError:
-        # An annotation names something that exists only for the type
-        # checker. It stays as text, and says nothing either way.
-        return inspect.signature(key)
+        return inspect.signature(function, eval_str=True)
+    except Exception:  # noqa: BLE001 - an annotation is code, and can fail as any code can
+        signature = inspect.signature(function)
+    # One of them could not be read: most often a name that exists only for the type
+    # checker. Each of the others is still read, where it was written.
+    names: dict[str, object] = getattr(inspect.unwrap(function), "__globals__", {})
+    return signature.replace(
+        parameters=[
+            each.replace(annotation=_read(each.annotation, names))
+            for each in signature.parameters.values()
+        ],
+        return_annotation=_read(signature.return_annotation, names),
+    )
+
+
+def _read(annotation: object, names: dict[str, object]) -> object:
+    """One annotation as an object, or as it was if it cannot be read."""
+    if not isinstance(annotation, str):
+        return annotation
+    try:
+        return cast("object", eval(annotation, names))  # noqa: S307 - the module's own text
+    except Exception:  # noqa: BLE001 - as above
+        return annotation
 
 
 def _is_injected(parameter: inspect.Parameter) -> bool:

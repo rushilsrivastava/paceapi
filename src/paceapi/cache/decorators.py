@@ -8,25 +8,49 @@ worked out from them and from nothing else.
 
 import functools
 import inspect
-import typing
-from collections.abc import Callable, Coroutine, Mapping, Sequence
-from typing import cast
+from collections.abc import Callable, Coroutine
+from typing import Protocol, cast, overload
 
+from paceapi._signatures import evaluated
 from paceapi.cache._checks import entity_text, named, yes_or_no
+from paceapi.cache._declared import (
+    Key,
+    Scope,
+    async_function,
+    chosen,
+    codec_for,
+    keyed,
+    one_scope,
+)
 from paceapi.cache._handle import Handle, Times
-from paceapi.cache._keys import arguments, encoded
-from paceapi.cache._values import Codec, seconds
+from paceapi.cache._keys import arguments
+from paceapi.cache._values import seconds
 
-type Scope = str | Callable[..., str | int | None]
-"""Which entity a call is about: the name of an argument, or a function of some."""
-
-type Key = str | Sequence[str] | Callable[..., object]
-"""What a call's key is made from: names of arguments, or a function of some."""
+__all__ = [
+    "AsyncFunction",
+    "EndpointDecorator",
+    "Key",
+    "Scope",
+    "cached",
+    "invalidates",
+    "times",
+]
 
 type AsyncFunction[**P, T] = Callable[P, Coroutine[object, object, T]]
 """An async function, which is what the decorators take and what they give back."""
 
-type _Chosen = Callable[[Mapping[str, object]], object]
+
+class EndpointDecorator(Protocol):
+    """What [`Namespace.response`][paceapi.cache.namespace.Namespace.response] returns.
+
+    It takes an endpoint, async or not, and gives back an async function
+    that takes what the endpoint took.
+    """
+
+    @overload
+    def __call__[**P, T](self, endpoint: AsyncFunction[P, T], /) -> AsyncFunction[P, T]: ...
+    @overload
+    def __call__[**P, T](self, endpoint: Callable[P, T], /) -> AsyncFunction[P, T]: ...
 
 
 def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-only
@@ -40,14 +64,14 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
 ) -> Callable[[AsyncFunction[P, T]], AsyncFunction[P, T]]:
     """Make the decorator that `Namespace.cached` returns."""
     named("resource", resource)
-    _one_scope(handle, scope)
+    one_scope(handle, scope)
 
     def decorate(function: AsyncFunction[P, T]) -> AsyncFunction[P, T]:
-        owner = _async_function("cached", function)
+        owner = async_function("cached", function)
         signature = inspect.signature(function)
-        entity_of = None if scope is None else _chosen("scope", scope, signature, owner)
-        key_of = _key(key, signature, owner)
-        codec = _codec(handle, function, owner, kind)
+        entity_of = None if scope is None else chosen("scope", scope, signature, owner)
+        key_of = keyed(key, signature, owner)
+        codec = codec_for(handle, function, owner, kind)
         # A resource can have more than one function, and what one of them made must
         # never be handed out by another that happens to take the same arguments.
         itself = f"{function.__module__}.{function.__qualname__}"
@@ -107,12 +131,12 @@ def invalidates[**P, T](
     """Make the decorator that `Namespace.invalidates` returns."""
     if resource is not None:
         named("resource", resource)
-    _one_scope(handle, scope)
+    one_scope(handle, scope)
 
     def decorate(function: AsyncFunction[P, T]) -> AsyncFunction[P, T]:
-        owner = _async_function("invalidates", function)
-        signature = inspect.signature(function)
-        entity_of = None if scope is None else _chosen("scope", scope, signature, owner)
+        owner = async_function("invalidates", function)
+        signature = evaluated(function)
+        entity_of = None if scope is None else chosen("scope", scope, signature, owner)
 
         @functools.wraps(function)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
@@ -132,133 +156,10 @@ def invalidates[**P, T](
                 await handle.backend.finish(target.invalidate(resource))
             return result
 
+        # With its annotations read where they were written: a route that changes
+        # something is such a function, and FastAPI before 0.117 reads text
+        # annotations against the module of the function it is handed.
+        vars(wrapper)["__signature__"] = signature
         return wrapper
 
     return decorate
-
-
-def _codec(
-    handle: Handle, function: Callable[..., object], owner: str, kind: type[object] | None
-) -> Codec:
-    """What writes and reads a function's values: as the type it returns, or the one given."""
-    if kind is not None:
-        return handle.how.codec(_typed(kind))
-    try:
-        return handle.how.codec(_returned(function, owner))
-    except ImportError as error:
-        msg = (
-            f"{error} {owner}() says what it returns, and its values are kept as that type. "
-            "Pass type=object to keep them as plain JSON instead."
-        )
-        raise ImportError(msg) from None
-
-
-def _one_scope(handle: Handle, scope: object) -> None:
-    if handle.entity is not None and scope is not None:
-        msg = (
-            "This handle already has a scope, so there is nothing for scope= to say. "
-            "Decorate with the namespace itself to work the scope out from the arguments."
-        )
-        raise TypeError(msg)
-
-
-def _async_function(what: str, function: object) -> str:
-    """Refuse what is not an async function, and give the function's name for messages."""
-    owner = getattr(function, "__qualname__", type(function).__name__).rpartition(".")[2]
-    if not inspect.iscoroutinefunction(function):
-        msg = f"{what}() is for async functions, and {owner} is not one."
-        raise TypeError(msg)
-    return owner
-
-
-def _chosen(what: str, given: object, signature: inspect.Signature, owner: str) -> _Chosen:
-    """Make what picks a scope, or a key, out of a call's arguments.
-
-    Raises:
-        TypeError: If it names something that is not an argument of the function.
-    """
-    if isinstance(given, str):
-        _an_argument(what, "names", given, signature, owner)
-        return lambda arguments: arguments[given]
-    if callable(given):
-        wanted = tuple(inspect.signature(given).parameters)
-        for name in wanted:
-            _an_argument(what, "takes", name, signature, owner)
-        return lambda arguments: given(**{name: arguments[name] for name in wanted})
-    expected = {
-        "scope": "the name of an argument or a function of arguments",
-        "key": "names of arguments or a function of arguments",
-    }
-    msg = f"{what} must be {expected[what]} of {owner}(); got a {type(given).__name__}."
-    raise TypeError(msg)
-
-
-def _an_argument(what: str, how: str, name: str, signature: inspect.Signature, owner: str) -> None:
-    if name not in signature.parameters:
-        msg = f"{what} {how} {name!r}, which is not an argument of {owner}()."
-        raise TypeError(msg)
-
-
-def _key(
-    key: Key | None, signature: inspect.Signature, owner: str
-) -> Callable[[Mapping[str, object]], str]:
-    """Make what writes a call's key from its arguments.
-
-    Every argument counts unless `key` chooses. Each is written under its
-    name, so a refusal can say which one it was.
-    """
-    if key is None or isinstance(key, str) or not callable(key):
-        names = None if key is None else (key,) if isinstance(key, str) else _names(key, owner)
-        for name in names or ():
-            _an_argument("key", "names", name, signature, owner)
-
-        def by_name(given: Mapping[str, object]) -> str:
-            chosen = given if names is None else {name: given[name] for name in names}
-            return "".join(
-                encoded(name, what="a name")
-                + encoded(value, what=f"the argument {name!r} of {owner}()")
-                for name, value in sorted(chosen.items())
-            )
-
-        return by_name
-    made = _chosen("key", key, signature, owner)
-
-    def by_function(given: Mapping[str, object]) -> str:
-        return encoded(made(given), what=f"what key= made for {owner}()")
-
-    return by_function
-
-
-def _names(key: object, owner: str) -> tuple[str, ...]:
-    """The names a key was given as, if that is what it was given as."""
-    what = type(key).__name__
-    if isinstance(key, Sequence):
-        names = cast("Sequence[object]", key)
-        if all(isinstance(name, str) for name in names):
-            return tuple(cast("Sequence[str]", names))
-    msg = f"key must be names of arguments or a function of arguments of {owner}(); got a {what}."
-    raise TypeError(msg)
-
-
-def _returned(function: Callable[..., object], owner: str) -> type[object] | None:
-    """The type a function says it returns, or `None` if it does not say.
-
-    Raises:
-        TypeError: If it says so in a way that cannot be worked out here.
-    """
-    try:
-        hints = typing.get_type_hints(function, include_extras=True)
-    except Exception as error:
-        # An annotation is code, and can fail in any way code can: most often a name
-        # that exists only for a type checker.
-        msg = (
-            f"what {owner}() returns cannot be worked out ({type(error).__name__}: {error}). "
-            "Say it with type=."
-        )
-        raise TypeError(msg) from error
-    return _typed(hints.get("return"))
-
-
-def _typed(kind: object) -> type[object] | None:
-    """A declared type, or `None` for one that says nothing: none at all, `object` or `Any`."""
-    return None if kind is None or kind is object or kind is typing.Any else cast("type", kind)
