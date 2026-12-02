@@ -83,3 +83,23 @@ def test_the_readme_links_nowhere_relative() -> None:
     targets = re.findall(r"\]\(([^)]+)\)", (ROOT / "README.md").read_text())
     assert targets
     assert [target for target in targets if not target.startswith("https://")] == []
+
+
+SITE = "https://rushilsrivastava.github.io/paceapi/"
+
+
+def address_of(page: str) -> str:
+    """Where a page of the docs is published."""
+    if page == "index.md":
+        return SITE
+    return SITE + page.removesuffix("index.md").removesuffix(".md").rstrip("/") + "/"
+
+
+def test_llms_txt_lists_every_page_in_the_nav_and_says_what_each_is_for() -> None:
+    nav = re.findall(r":\s+(\S+\.md)\s*$", (ROOT / "mkdocs.yml").read_text(), flags=re.MULTILINE)
+    text = (DOCS / "llms.txt").read_text()
+    assert text.startswith("# paceapi\n\n> ")
+    listed = re.findall(r"^- \[[^\]]+\]\((\S+)\): \S.+$", text, flags=re.MULTILINE)
+    assert sorted(listed) == sorted(address_of(page) for page in nav)
+    # Nothing that looks like a link to a page and was not counted above.
+    assert text.count("](") == len(listed)

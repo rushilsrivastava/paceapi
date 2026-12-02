@@ -1,0 +1,66 @@
+# paceapi
+
+> Rate limiting, caching and traffic management for Starlette and FastAPI. Async, strictly typed, and with Starlette as its only required dependency. Redis and Valkey, OpenTelemetry and FastAPI support come as optional extras.
+
+Code on these pages is included from files under `examples/` and `tests/` in the repository, where a test runs it: https://github.com/rushilsrivastava/paceapi
+
+## Start here
+
+- [paceapi](https://rushilsrivastava.github.io/paceapi/): What the library does, how to install it, and a first limit on a FastAPI route.
+
+## Learn: rate limiting
+
+- [First steps](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first-steps/): A limiter, a limit on a route, what a caller over the limit is sent, and how rates are written.
+- [Keys](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/keys/): Who a request is from: the address, behind a proxy, a header, a function of your own, and a key with no answer.
+- [Limiting by user](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/by-user/): Counting signed-in callers by account and the rest by address, and different rates for different plans.
+- [Several limits](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/several-limits/): Rates that apply together, limits on routers and whole apps, scopes, and requests that cost more than one.
+- [Counting what matters](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/counting/): Costs known only after the response, counting only failures, and meters.
+- [Headers and errors](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/headers-and-errors/): The rate limit headers, the 429 response, changing either, and the OpenAPI documentation.
+- [Without FastAPI](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/starlette/): The Starlette middleware and the endpoint decorator.
+- [Stores](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/stores/): Counts in memory or in Redis and Valkey: clusters, shared clients, memory, and an algorithm of your own on Redis.
+- [Failure modes](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/failure-modes/): What a limiter does when its store is slow or down: timeouts, a fallback store, failing open or closed.
+- [Testing your app](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/testing/): A clock you move by hand, switching limits off, and asserting on decisions.
+
+## Learn: caching
+
+- [First steps](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/): A cache, a namespace, an entity and a resource; time to live; typed values; where values are kept; a failing store; tests.
+- [Caching functions](https://rushilsrivastava.github.io/paceapi/learn/caching/functions/): The decorator for a function: what the key is made of, whose a value is, and what comes back.
+- [Caching responses](https://rushilsrivastava.github.io/paceapi/learn/caching/responses/): Keeping a route's response after authentication, what tells responses apart, what the client is told, and the middleware for a whole app.
+- [Invalidation](https://rushilsrivastava.github.io/paceapi/learn/caching/invalidation/): Four levels of invalidation, each one write, and what can and cannot undo one.
+- [Deploys and schema changes](https://rushilsrivastava.github.io/paceapi/learn/caching/deploys/): A release keeps its own values; models and meanings that change; upgrading Pydantic.
+- [Stampedes and stale values](https://rushilsrivastava.github.io/paceapi/learn/caching/stampedes/): Making a missing value once, a lock across processes, serving a value while the next is made, and jitter.
+
+## Learn: the rest
+
+- [Observability](https://rushilsrivastava.github.io/paceapi/learn/observability/): Observers for decisions, store errors and cache events, and the OpenTelemetry observer.
+
+## Recipes
+
+- [A login throttle](https://rushilsrivastava.github.io/paceapi/recipes/login/): Counting only failed sign-ins, by account and by address.
+- [A token budget for an LLM endpoint](https://rushilsrivastava.github.io/paceapi/recipes/token-budget/): Charging a caller for tokens once a streamed reply has ended.
+- [Limits on a WebSocket](https://rushilsrivastava.github.io/paceapi/recipes/websockets/): A limit on connections and a limit on messages.
+- [Limits with fastapi-users](https://rushilsrivastava.github.io/paceapi/recipes/fastapi-users/): Keys from the user that fastapi-users found.
+
+## Migrating
+
+- [From slowapi](https://rushilsrivastava.github.io/paceapi/migrating/slowapi/): What each slowapi feature becomes, and what behaves differently.
+- [From fastapi-cache2](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-cache2/): What each fastapi-cache2 feature becomes, what behaves differently, and what has no equivalent.
+
+## Extending
+
+- [What can be replaced](https://rushilsrivastava.github.io/paceapi/extending/): The six protocols that take something of your own, and where each is taught.
+- [A store of your own](https://rushilsrivastava.github.io/paceapi/extending/store/): The rules a limiter's store and a cache's store keep, with a store on SQLite and the tests to hold one to.
+- [An algorithm of your own](https://rushilsrivastava.github.io/paceapi/extending/algorithm/): An algorithm as a pure step from one state to the next, its rules, and the property tests for them.
+- [A serializer of your own](https://rushilsrivastava.github.io/paceapi/extending/serializer/): A name, a fingerprint and two methods; why changing a serializer clears nothing.
+- [A header style of your own](https://rushilsrivastava.github.io/paceapi/extending/headers/): One method that turns a decision into response headers.
+
+## Concepts
+
+- [Algorithms](https://rushilsrivastava.github.io/paceapi/concepts/algorithms/): Fixed window, sliding window and token bucket compared: what each keeps and how each behaves at a boundary.
+- [What is exact, and what is not](https://rushilsrivastava.github.io/paceapi/concepts/consistency/): What each store and each feature guarantees to the request, and what a failing store costs.
+- [What a limit costs](https://rushilsrivastava.github.io/paceapi/concepts/performance/): Measured overhead of a limit, in memory and on Redis, and how to run the benchmarks.
+
+## Reference
+
+- [API reference](https://rushilsrivastava.github.io/paceapi/reference/): Every public class, function and protocol, from their docstrings.
+- [Contributing](https://rushilsrivastava.github.io/paceapi/contributing/): Setting up, the checks a change has to pass, and how changes are reviewed.

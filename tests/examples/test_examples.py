@@ -71,6 +71,7 @@ def codes(
 def test_every_example_also_builds_an_app_of_its_own() -> None:
     names = sorted(path.stem for path in EXAMPLES.glob("*.py"))
     assert names == [
+        "algorithm_window",
         "anonymous_or_user",
         "cache_basics",
         "cache_functions",
@@ -90,6 +91,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "fastapi_users",
         "from_fastapi_cache",
         "from_slowapi",
+        "header_style",
         "load_shedding",
         "logging_observer",
         "login_attempts",
@@ -101,8 +103,10 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "quickstart",
         "redis_fallback",
         "redis_store",
+        "serializer_compressed",
         "several_limits",
         "starlette_app",
+        "store_sqlite",
         "tenant_quota",
         "token_budget",
         "traffic_together",
@@ -111,7 +115,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     for name in names:
         module = load(name)
         assert isinstance(module.app, Starlette)  # which a FastAPI app is as well
-        if name.startswith(("cache", "from_fastapi_cache")):
+        if name.startswith(("cache", "from_fastapi_cache", "serializer")):
             assert isinstance(module.cache, Cache)
         elif name.startswith("concurrency"):
             assert isinstance(module.limit, ConcurrencyLimit)

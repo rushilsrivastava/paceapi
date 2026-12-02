@@ -98,8 +98,15 @@ nav:
   - Migrating:
       - From slowapi: migrating/slowapi.md
       - From fastapi-cache2: migrating/fastapi-cache2.md
+  - Extending:
+      - What can be replaced: extending/index.md
+      - A store of your own: extending/store.md
+      - An algorithm of your own: extending/algorithm.md
+      - A serializer of your own: extending/serializer.md
+      - A header style of your own: extending/headers.md
   - Concepts:
       - Algorithms: concepts/algorithms.md
+      - What is exact, and what is not: concepts/consistency.md
       - What it costs: concepts/performance.md
       - What you can rely on: concepts/stability.md
   - API reference: reference.md
