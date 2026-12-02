@@ -122,14 +122,14 @@ async def test_a_task_begun_under_a_deadline_is_under_it_all_the_same() -> None:
 
 
 async def test_a_store_that_had_most_of_a_requests_time_is_held_to_account() -> None:
-    # A third of its time on work of its own, and the rest at a store that never answered.
+    # A sixth of its time on work of its own, and the rest at a store that never answered.
     store, seen = HungStore(), Seen()
     limiter = Limiter(store, store_timeout=30, observers=[seen])
 
     async def request() -> None:
-        async with asyncio.timeout(0.09) as running:
+        async with asyncio.timeout(0.3) as running:
             with under(running):
-                await asyncio.sleep(0.03)
+                await asyncio.sleep(0.05)
                 await limiter.hit("user:1", "5/minute")
 
     with pytest.raises(TimeoutError):
@@ -159,10 +159,10 @@ async def test_a_store_that_had_its_time_and_is_a_moment_letting_go_is_held_to_a
     # A moment: within the tenth of a second in which a cancellation is still taken to
     # be the deadline's doing.
     seen = Seen()
-    limiter = Limiter(SlowToLetGo(0.05), store_timeout=30, observers=[seen])
+    limiter = Limiter(SlowToLetGo(0.03), store_timeout=30, observers=[seen])
 
     async def request() -> None:
-        async with asyncio.timeout(0.06) as running:
+        async with asyncio.timeout(0.04) as running:
             with under(running):
                 await limiter.hit("user:1", "5/minute")
 

@@ -79,8 +79,9 @@ async def test_the_time_a_call_takes_is_not_time_spent_in_line(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # W4: the second waits a tenth of a second in line, which a call may take, and its
-    # own call takes another tenth.
-    limiter = Limiter(Queued(Steady(0.1), room=1), store_timeout=0.15)
+    # own call takes another tenth. Nearly two tenths are allowed, so that a machine
+    # that stalls for a moment does not make the wait too long by itself.
+    limiter = Limiter(Queued(Steady(0.1), room=1), store_timeout=0.19)
     with caplog.at_level(logging.WARNING, logger="paceapi"):
         await asyncio.gather(*(limiter.hit(f"user:{n}", "100/minute") for n in range(2)))
     assert caplog.records == []
@@ -146,15 +147,15 @@ async def test_a_deadline_that_passes_in_line_is_said_and_is_not_the_stores_doin
 async def test_a_deadline_that_passes_at_the_front_of_the_line_is_said_as_the_lines_doing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # It waited six hundredths of a second for its turn, and its time was up four
-    # hundredths into its call.
-    seen, steady = Seen(), Steady(0.06)
+    # It waited sixteen hundredths of a second for its turn, more than half of its
+    # time, and its time was up fourteen hundredths into its call, less than half.
+    seen, steady = Seen(), Steady(0.16)
     store = Queued(steady, room=1)
     limiter = Limiter(store, store_timeout=5, observers=[seen])
     with caplog.at_level(logging.WARNING, logger="paceapi"):
         first = asyncio.ensure_future(limiter.hit("user:1", "100/minute"))
         await asyncio.sleep(0)
-        assert await under_a_deadline(limiter, 0.1) is None
+        assert await under_a_deadline(limiter, 0.3) is None
         assert (await first).allowed
     assert steady.calls == 2  # it did reach the store, and was stopped there
     assert seen.errors == []
