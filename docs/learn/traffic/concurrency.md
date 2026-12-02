@@ -8,6 +8,10 @@ process. Ten reports a minute is a rate. Ten reports at once is this.
 ## A limit, and a route that holds a place
 
 ```python
+--8<-- "examples/concurrency_limit.py:imports"
+```
+
+```python
 --8<-- "examples/concurrency_limit.py:limits"
 ```
 
@@ -94,6 +98,8 @@ cache could have answered is turned away when every place is held.
 --8<-- "examples/traffic_together.py:concurrency"
 ```
 
+`busy` is a limit like those above, `ConcurrencyLimit(50, wait=0.5)` say, and
+the middleware is imported from `paceapi.integrations.starlette`.
 [`ConcurrencyMiddleware`][paceapi.integrations.starlette.ConcurrencyMiddleware]
 takes a place before the app is reached and lets it go when the app is done
 with the request, after the last byte of its response. Its `key=` is a key as

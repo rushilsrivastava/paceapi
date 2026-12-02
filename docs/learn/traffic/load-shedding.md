@@ -8,6 +8,10 @@ rest are still answered.
 ## Who is turned away first
 
 ```python
+--8<-- "examples/load_shedding.py:imports"
+```
+
+```python
 --8<-- "examples/load_shedding.py:shedder"
 ```
 
@@ -20,6 +24,12 @@ What class a request is comes from a key, called with the connection alone:
 
 ```python
 --8<-- "examples/load_shedding.py:priority"
+```
+
+And the middleware takes the two:
+
+```python
+--8<-- "examples/load_shedding.py:middleware"
 ```
 
 It is a function of your own that gives the name of a class, read from the

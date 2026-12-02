@@ -9,6 +9,10 @@ is below.
 ## A deadline for one route
 
 ```python
+--8<-- "examples/deadline.py:imports"
+```
+
+```python
 --8<-- "examples/deadline.py:deadlines"
 ```
 

@@ -4,6 +4,10 @@ Each of the four does one thing. An app under real load wants several, and
 then the order they are in decides what each one sees.
 
 ```python
+--8<-- "examples/traffic_together.py:imports"
+```
+
+```python
 --8<-- "examples/traffic_together.py:parts"
 ```
 

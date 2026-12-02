@@ -6,6 +6,10 @@ once: the first request reaches the app, and the others wait for it and are
 sent the same response.
 
 ```python
+--8<-- "examples/coalescing.py:imports"
+```
+
+```python
 --8<-- "examples/coalescing.py:coalescing"
 ```
 
