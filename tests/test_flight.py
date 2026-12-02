@@ -247,3 +247,49 @@ async def test_a_load_runs_with_what_its_first_caller_had_set() -> None:
 
     who.set("the first caller")
     assert await flight.run("k", load) == ("the first caller", True)
+
+
+async def test_whoever_asks_while_a_load_nobody_wants_winds_up_begins_one_of_their_own() -> None:
+    # The last caller has gone and the load has been told to stop, which can take it a
+    # while. Someone who asks in the meantime did nothing to be cancelled for.
+    flight: Flight[str, object] = Flight()
+    winding_up, let_go = asyncio.Event(), asyncio.Event()
+    begun: list[str] = []
+
+    async def slow_to_stop() -> object:
+        begun.append("first")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            winding_up.set()
+            await asyncio.shield(let_go.wait())
+        return "never"
+
+    async def quick() -> object:
+        begun.append("second")
+        return "loaded"
+
+    gone = asyncio.create_task(flight.run("k", slow_to_stop))
+    await started()
+    gone.cancel()
+    await winding_up.wait()
+    assert await asyncio.wait_for(flight.run("k", quick), 5) == ("loaded", True)
+    assert begun == ["first", "second"]
+    let_go.set()
+    await asyncio.gather(gone, return_exceptions=True)
+    await started()
+    assert len(flight) == 0
+
+
+async def test_a_load_that_asks_for_its_own_key_loads_it_instead_of_waiting_for_itself() -> None:
+    flight: Flight[str, object] = Flight()
+
+    async def inner() -> object:
+        return "inner"
+
+    async def outer() -> object:
+        again, began = await flight.run("k", inner)
+        return (again, began)
+
+    assert await asyncio.wait_for(flight.run("k", outer), 5) == (("inner", True), True)
+    assert len(flight) == 0

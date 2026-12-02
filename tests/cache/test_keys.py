@@ -35,6 +35,11 @@ class Word(enum.StrEnum):
     ONE = "1"
 
 
+class May(enum.IntFlag):
+    READ = 1
+    WRITE = 2
+
+
 @dataclasses.dataclass(frozen=True)
 class Page:
     number: int
@@ -78,6 +83,10 @@ DIFFERENT: list[tuple[object, object]] = [
     (Color.RED, Color.GREEN),
     (Level.LOW, 1),
     (Level.LOW, Color.RED),
+    (May(8), May(16)),  # neither has a name
+    (May(0), May(8)),
+    (May.READ, May.READ | May.WRITE),
+    (May.READ, Level.LOW),
     (Word.ONE, "1"),
     (Page(1), Other(1)),
     (Page(1), Page(2)),
@@ -103,6 +112,8 @@ def test_two_values_that_differ_never_share_a_key(one: object, other: object) ->
 SAME: list[tuple[object, object]] = [
     ({1, 2, 3}, {3, 2, 1}),
     ({1, 2}, frozenset({2, 1})),
+    ({0, 8}, {8, 0}),  # which Python keeps in the order they went in
+    (May.READ | May.WRITE, May.WRITE | May.READ),
     ({"a": 1, "b": 2}, {"b": 2, "a": 1}),
     (0.0, -0.0),
     (Page(1), Page(1, 20)),
@@ -114,6 +125,20 @@ SAME: list[tuple[object, object]] = [
 @pytest.mark.parametrize(("one", "other"), SAME, ids=repr)
 def test_two_values_that_are_the_same_share_a_key(one: object, other: object) -> None:
     assert key(one) == key(other)
+
+
+def test_a_key_is_written_as_its_kind_its_length_and_itself() -> None:
+    assert key(None) == "n0-"
+    assert key(True) == "b1-1"  # noqa: FBT003 - the value under test
+    assert key(-42) == "i3--42"
+    assert key(1.5) == "f3-1.5"
+    assert key("a-b") == "s3-a-b"
+    assert key(b"\x00\xff") == "y4-00ff"
+    assert key((1, "a")) == "(8-i1-1s1-a"
+    assert key([1.5]) == "[6-f3-1.5"
+    assert key({2, 1}) == "{8-i1-1i1-2"
+    assert key({"b": 1, "a": 2}) == "<16-s1-ai1-2s1-bi1-1"
+    assert key(Color.RED) == "e35-s27-tests.cache.test_keys.Colori1-1"
 
 
 class Session:

@@ -180,15 +180,32 @@ class Unreadable:
         return await self.inner.sweep(prefix)
 
 
-async def test_with_the_store_down_a_value_is_still_loaded_once_for_those_asking_together() -> None:
-    # A cache that is down must not turn every request into a load of its own.
+async def test_with_the_store_unreadable_nobody_is_given_what_another_caller_was_loading() -> None:
+    # Without the tokens there is no telling a question asked before an invalidation
+    # from one asked after it. So each caller loads for itself, as with no cache at all.
     users = Cache(Unreadable(), clock=FrozenClock(), ttl=60).namespace("user")
     load = Loader()
-    asking = [asyncio.create_task(users.get_or_set("profile", load)) for _ in range(5)]
+    before = asyncio.create_task(users.get_or_set("profile", load))
     await started()
+    await users.invalidate("profile")
+    after = asyncio.create_task(users.get_or_set("profile", load))
+    await started()
+    assert load.begun == 2
     load.go.set()
-    assert await asyncio.gather(*asking) == [{"load": 1, "name": "Ada"}] * 5
-    assert load.begun == 1
+    assert await before == {"load": 1, "name": "Ada"}
+    assert await after == {"load": 2, "name": "Ada"}
+
+
+async def test_a_value_can_be_asked_for_while_it_is_being_made() -> None:
+    things = Cache(clock=FrozenClock(), ttl=60).namespace("thing")
+
+    async def inner() -> str:
+        return "inner"
+
+    async def outer() -> str:
+        return f"outer of {await things.get_or_set('it', inner)}"
+
+    assert await asyncio.wait_for(things.get_or_set("it", outer), 5) == "outer of inner"
 
 
 class Listening:

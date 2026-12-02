@@ -1,5 +1,7 @@
 """Values made at one moment do not all run out at one moment."""
 
+import itertools
+
 import pytest
 
 from paceapi import Cache, MemoryStore
@@ -57,20 +59,53 @@ async def test_a_namespace_can_have_a_jitter_of_its_own() -> None:
     assert min(kept) < 80
 
 
+async def made(number: int) -> int:
+    return number
+
+
 async def test_a_cached_functions_values_are_spread_and_the_time_they_may_be_stale_is_not() -> None:
     store, clock = MemoryStore(), FrozenClock()
     things = Cache(store, clock=clock, ttl=100, jitter=0.2).namespace("thing")
-
-    @things.cached("made", stale=30)
-    async def made(number: int) -> int:
-        return number
-
+    cached = things.cached("made", stale=30)(made)
     for number in range(20):
-        await made(number)
-    keys = [f"pace:c:thing:-:made:s6-numberi{len(str(n))}-{n}" for n in range(20)]
+        await cached(number)
+    under = "pace:c:thing:-:made:tests.cache.test_jitter.made"
+    keys = [f"{under}:s6-numberi{len(str(n))}-{n}" for n in range(20)]
     kept = await lives(store, clock, keys)
     assert all(110 <= life <= 130 for life in kept)  # the time to live, spread, and then 30
     assert min(kept) < 125
+
+
+async def test_a_value_that_is_made_again_at_an_age_is_kept_for_its_whole_time() -> None:
+    # Its age is told from how long it has left. Kept for less, it would look old at once.
+    store, clock = MemoryStore(), FrozenClock()
+    things = Cache(store, clock=clock, ttl=100, jitter=0.5).namespace("thing")
+    cached = things.cached("made", refresh_after=50, stale=30)(made)
+    for number in range(20):
+        await cached(number)
+    under = "pace:c:thing:-:made:tests.cache.test_jitter.made"
+    keys = [f"{under}:s6-numberi{len(str(n))}-{n}" for n in range(20)]
+    assert await lives(store, clock, keys) == [130] * 20
+
+
+async def test_with_jitter_a_value_is_made_again_about_as_often_as_was_asked() -> None:
+    clock = FrozenClock()
+    cache = Cache(clock=clock, jitter=0.5)
+    calls: list[float] = []
+
+    @cache.namespace("thing", ttl=3600).cached("count", refresh_after=300)
+    async def count() -> int:
+        calls.append(clock.now())
+        return len(calls)
+
+    for _ in range(2000):  # a request every ten seconds, for five and a half hours
+        await count()
+        await cache.drain()
+        clock.advance(10)
+    gaps = [later - earlier for earlier, later in itertools.pairwise(calls)]
+    assert all(150 <= gap <= 310 for gap in gaps)  # from half the age asked for, to all of it
+    assert 67 <= len(calls) <= 134
+    assert len({round(gap) for gap in gaps}) > 3  # and not all at the same age
 
 
 @pytest.mark.parametrize("jitter", [-0.1, 1, 1.5, float("nan")])

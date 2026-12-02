@@ -2,7 +2,8 @@
 
 import asyncio
 import inspect
-from typing import TYPE_CHECKING, cast
+import sys
+from typing import TYPE_CHECKING, Annotated, cast
 
 import pytest
 from pydantic import BaseModel
@@ -10,6 +11,7 @@ from pydantic import BaseModel
 from paceapi import Cache, MemoryStore
 from paceapi.observe import CacheErrorEvent, CacheEvent
 from paceapi.testing import FrozenClock
+from tests.cache.test_typed_values import Refusing, forget_pydantic
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -41,6 +43,9 @@ async def test_a_cached_function_is_called_once_for_the_same_arguments() -> None
     assert calls == [(1, 1), (1, 2), (2, 1)]
 
 
+HERE = "test_a_cached_value_lives_under_its_resource_and_its_arguments"
+
+
 async def test_a_cached_value_lives_under_its_resource_and_its_arguments() -> None:
     store, clock = MemoryStore(), FrozenClock()
     users = Cache(store, clock=clock, ttl=60).namespace("user")
@@ -50,10 +55,52 @@ async def test_a_cached_value_lives_under_its_resource_and_its_arguments() -> No
         return [user_id, page]
 
     await orders(7, page=2)
-    key = "pace:c:user:e=7:orders:s4-pagei1-2s7-user_idi1-7"
+    function = f"tests.cache.test_cached.{HERE}.%3Clocals%3E.orders"
+    key = f"pace:c:user:e=7:orders:{function}:s4-pagei1-2s7-user_idi1-7"
     entry, _ = await store.read(key, [], now=clock.now())
     assert entry is not None
     assert entry.value.endswith(b"\n[7,2]")
+
+
+async def test_two_functions_on_one_resource_keep_their_values_apart() -> None:
+    # Both are about a user's orders, and one invalidation should cover both. What one
+    # of them made must never be handed out by the other.
+    users = Cache(ttl=60).namespace("user")
+    calls: list[str] = []
+
+    @users.cached("orders", scope="user_id")
+    async def list_orders(user_id: int) -> list[int]:
+        calls.append("list")
+        return [10, 11]
+
+    @users.cached("orders", scope="user_id")
+    async def count_orders(user_id: int) -> list[int]:
+        calls.append("count")
+        return [2]
+
+    assert await list_orders(1) == [10, 11]
+    assert await count_orders(1) == [2]
+    assert await list_orders(1) == [10, 11]
+    assert calls == ["list", "count"]
+    await users.scope(1).invalidate("orders")
+    assert await count_orders(1) == [2]
+    assert await list_orders(1) == [10, 11]
+    assert calls == ["list", "count", "count", "list"]
+
+
+async def test_a_cached_function_can_call_another_on_the_same_resource() -> None:
+    users = Cache(ttl=60).namespace("user")
+
+    @users.cached("orders", scope="user_id")
+    async def list_orders(user_id: int) -> list[int]:
+        return [10, 11]
+
+    @users.cached("orders", scope="user_id")
+    async def count_orders(user_id: int) -> int:
+        return len(await list_orders(user_id))
+
+    assert await asyncio.wait_for(count_orders(1), 5) == 2
+    assert await asyncio.wait_for(count_orders(1), 5) == 2
 
 
 async def test_invalidating_the_resource_covers_every_set_of_arguments() -> None:
@@ -105,6 +152,18 @@ async def test_a_value_comes_back_as_what_the_function_says_it_returns() -> None
     assert len(made) == 1
 
 
+async def test_a_return_type_with_notes_on_it_is_still_the_type() -> None:
+    store, clock = MemoryStore(), FrozenClock()
+    things = Cache(store, clock=clock, ttl=60).namespace("thing")
+
+    @things.cached("pair", key=())
+    async def pair() -> Annotated[tuple[int, int], "a pair of counts"]:
+        return (1, 2)
+
+    assert await pair() == (1, 2)
+    assert await pair() == (1, 2)  # a tuple again, which plain JSON would not give back
+
+
 async def test_the_type_can_be_given_where_the_function_does_not_say() -> None:
     users = Cache(ttl=60).namespace("user")
 
@@ -150,10 +209,7 @@ async def test_the_scope_can_be_worked_out_from_the_arguments() -> None:
 
     await load_profile("acme", 7)
     await users.scope("acme/7").invalidate()  # an entity that can be named, and so reached
-    entry, _ = await store.read(
-        "pace:c:user:e=acme%2F7:profile:s6-tenants4-acmes7-user_idi1-7", [], now=clock.now()
-    )
-    assert entry is not None
+    assert await store.sweep("pace:c:user:e=acme%2F7:profile:") == 1
 
 
 class Listening:
@@ -315,6 +371,43 @@ async def test_a_scope_or_a_key_that_does_not_fit_the_function_is_refused_when_d
     decorate = cast("Callable[..., Callable[[object], object]]", users.cached)
     with pytest.raises(TypeError, match=message):
         decorate("thing", **options)(load)
+
+
+async def test_without_pydantic_a_function_that_says_what_it_returns_is_told_the_way_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    forget_pydantic(monkeypatch)
+    monkeypatch.setattr(sys, "meta_path", [Refusing("pydantic"), *sys.meta_path])
+    store, clock = MemoryStore(), FrozenClock()
+    users = Cache(store, clock=clock, ttl=60).namespace("user")
+
+    async def count(user_id: int) -> int:
+        return user_id
+
+    with pytest.raises(ImportError, match=r"paceapi\[pydantic\].*type=object"):
+        users.cached("count")(count)
+    plain = users.cached("count", type=object)(count)  # plain JSON, and no Pydantic
+    assert await plain(3) == 3
+    assert await store.sweep("pace:c:user:-:count:") == 1
+    assert not any(name.split(".")[0] == "pydantic" for name in sys.modules)
+
+
+async def test_a_type_of_object_keeps_plain_json_whatever_the_function_says() -> None:
+    store, clock = MemoryStore(), FrozenClock()
+    things = Cache(store, clock=clock, ttl=60).namespace("thing")
+
+    @things.cached("pair", key=(), type=object)
+    async def pair() -> tuple[int, int]:
+        return (1, 2)
+
+    await pair()
+    key = (
+        "pace:c:thing:-:pair:tests.cache.test_cached."
+        "test_a_type_of_object_keeps_plain_json_whatever_the_function_says.%3Clocals%3E.pair:"
+    )
+    entry, _ = await store.read(key, [], now=clock.now())
+    assert entry is not None
+    assert entry.value == b'["json","-",1]\n[1,2]'
 
 
 async def test_only_an_async_function_can_be_cached() -> None:

@@ -50,11 +50,29 @@ class Times:
     stale: float = 0.0
     refresh_after: float | None = None
 
-    def due(self, fresh_for: float) -> bool:
-        """Whether a value with this long left of its time should be made again behind."""
+    def due(self, fresh_for: float, spread: Callable[[float], float]) -> bool:
+        """Whether a value with this long left of its time should be made again behind.
+
+        Args:
+            fresh_for: How many seconds the value has before its time is up.
+            spread: What takes a random part of the jitter off a length of
+                time, so that values of one age are not all made again at
+                the same moment.
+        """
         if fresh_for <= 0:
             return True
-        return self.refresh_after is not None and self.keep - fresh_for >= self.refresh_after
+        if self.refresh_after is None:
+            return False
+        return self.keep - fresh_for >= spread(self.refresh_after)
+
+    def kept_for(self, spread: Callable[[float], float]) -> float:
+        """How long the store is to keep a value that has just been made.
+
+        A value that is made again at an age is kept for its whole time:
+        its age is told from how long it has left, so kept for less it
+        would look old from the start. The jitter is on the age instead.
+        """
+        return (self.keep if self.refresh_after is not None else spread(self.keep)) + self.stale
 
 
 @final
@@ -78,10 +96,10 @@ class Handle:
         """The same namespace, for one entity."""
         return Handle(self.backend, self.name, entity, self.how)
 
-    def place(self, resource: str, arguments: str | None = None) -> Place:
+    def place(self, resource: str, *within: str) -> Place:
         """Where a resource's value lives, or one of a cached function's for some arguments."""
         return place(
-            self.backend.prefix, self.name, self.entity, named("resource", resource), arguments
+            self.backend.prefix, self.name, self.entity, named("resource", resource), within
         )
 
     def keep(self, what: str, ttl: float | None) -> float:
@@ -142,7 +160,7 @@ class Handle:
                 # Written under the tokens seen before the value was made, so that an
                 # invalidation in the meantime leaves it stale from the start. If the
                 # store could not be read there are none to go by, and it is not kept.
-                keep = self.how.spread(times.keep) + times.stale
+                keep = times.kept_for(self.how.spread)
                 await self.backend.write(where, made, seen=seen, ttl=keep, must=False)
             return made
 
@@ -151,12 +169,26 @@ class Handle:
             try:
                 await self.backend.flight.run(flying, load)
             except Exception as error:  # noqa: BLE001 - told, and the old value goes on
-                self.backend.not_refreshed(where.about, error)
+                self.backend.not_refreshed(where, error)
+            finally:
+                self.backend.refreshing.discard(flying)
 
         if not found.there:
+            if seen is None:
+                # The store could not be read. Without the tokens there is no telling this
+                # question from one asked before an invalidation, so nobody else's load
+                # will do: this caller makes the value for itself, as with no cache at all.
+                return codec.unpack(await load())
             made, _ = await self.backend.flight.run(flying, load)
             return codec.unpack(made)
-        if times.due(found.fresh_for) and flying not in self.backend.flight:
+        if (
+            times.due(found.fresh_for, self.how.spread)
+            and flying not in self.backend.refreshing
+            and self.backend.may_refresh(where.key)
+        ):
+            # Noted before the task is begun: everyone else served this value in the
+            # meantime finds it being seen to, and begins nothing.
+            self.backend.refreshing.add(flying)
             self.backend.spawn(behind())
         return found.value
 

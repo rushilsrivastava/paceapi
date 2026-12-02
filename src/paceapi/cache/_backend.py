@@ -22,8 +22,17 @@ from paceapi.stores.caching import CacheStore
 _LOG_EVERY: Final = 60.0
 """A store that keeps failing is logged once in this many seconds, and so is an observer."""
 
+_RETRY_REFRESH: Final = 5.0
+"""How many seconds a value is left alone after loading it again behind has failed."""
+
+_REMEMBERED_FAILURES: Final = 1024
+"""How many values' failed loads are remembered at once."""
+
 _logger = logging.getLogger("paceapi")
 monotonic = time.monotonic
+
+type Flying = tuple[str, bytes, tuple[str, ...] | None]
+"""What a load in flight is known by: the value's key, its stamp, and the tokens its caller saw."""
 
 type About = tuple[str | None, str | None, str | None]
 """A namespace, an entity and a resource, any of which may be left out."""
@@ -43,6 +52,7 @@ class Backend:
             already escaped.
         flight: What makes a missing value be loaded once for everyone who
             asks for it at the same moment.
+        refreshing: The values that are being loaded again behind a call.
     """
 
     def __init__(
@@ -58,9 +68,12 @@ class Backend:
         self._observers = tuple(observers)
         self._logged = -math.inf
         # Loads in flight, by the value's key, its stamp and the tokens its caller saw.
-        self.flight: Flight[tuple[str, bytes, tuple[str, ...] | None], bytes] = Flight()
+        self.flight: Flight[Flying, bytes] = Flight()
+        self.refreshing: set[Flying] = set()
         self._failure_logged = -math.inf
         self._refresh_logged = -math.inf
+        # When loading a value again behind last failed, by the value's key, oldest first.
+        self._not_refreshed: dict[str, float] = {}
         # What is running behind the calls that began it, held so that it is not dropped.
         self._behind: set[asyncio.Future[None]] = set()
 
@@ -148,19 +161,38 @@ class Backend:
     async def drain(self) -> None:
         """Wait for everything that is running behind."""
         while self._behind:
-            await asyncio.gather(*self._behind, return_exceptions=True)
+            # `wait`, and not `gather`: over tasks that are all finished, `gather` is done
+            # at once and never lets the loop let go of them, so this would spin for
+            # ever. And cancelling `gather` cancels what it waits for.
+            await asyncio.wait(self._behind)
 
-    def not_refreshed(self, about: About, error: Exception) -> None:
-        """Tell the observers that a value could not be loaded again, and log it now and then."""
-        event = CacheErrorEvent(*about, "refresh", error)
-        self._each(lambda observer: observer.on_cache_error(event))
+    def may_refresh(self, key: str) -> bool:
+        """Whether a value may be loaded again behind: not if that has just failed.
+
+        A function that fails keeps failing for a while, and every request
+        for a value that is running out would otherwise call it again.
+        """
+        failed_at = self._not_refreshed.get(key)
+        return failed_at is None or monotonic() - failed_at >= _RETRY_REFRESH
+
+    def not_refreshed(self, where: Place, error: Exception) -> None:
+        """Note that a value could not be loaded again, tell observers, and log it now and then."""
         now = monotonic()
+        self._not_refreshed.pop(where.key, None)
+        self._not_refreshed[where.key] = now
+        if len(self._not_refreshed) > _REMEMBERED_FAILURES:
+            del self._not_refreshed[next(iter(self._not_refreshed))]
+        event = CacheErrorEvent(*where.about, "refresh", error)
+        self._each(lambda observer: observer.on_cache_error(event))
         if now - self._refresh_logged >= _LOG_EVERY:
             self._refresh_logged = now
             _logger.error(
-                "A cached value could not be loaded again behind the one that is running out, "
-                "which goes on being served until its time is up. "
+                "A cached value (namespace %r, entity %r, resource %r) could not be loaded again "
+                "behind the one that is running out, which goes on being served until its time "
+                "is up. It is not tried again for %d seconds. "
                 "This is logged at most once every %d seconds while it lasts.",
+                *where.about,
+                _RETRY_REFRESH,
                 _LOG_EVERY,
                 exc_info=error,
             )

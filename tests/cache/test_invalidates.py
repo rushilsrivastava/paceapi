@@ -96,6 +96,22 @@ async def test_nothing_is_invalidated_when_the_function_raises() -> None:
     assert len(await left(users)) == 4
 
 
+async def test_a_scope_that_cannot_be_worked_out_stops_the_call_before_anything_is_changed() -> (
+    None
+):
+    # Found out afterwards, the change would have been made and nothing invalidated.
+    users = Cache(ttl=60).namespace("user")
+    done: list[float] = []
+
+    @users.invalidates("profile", scope="user_id")
+    async def rename(user_id: float) -> None:
+        done.append(user_id)
+
+    with pytest.raises(TypeError, match="scope must be text or a whole number"):
+        await rename(1.5)
+    assert done == []
+
+
 class Listening:
     def __init__(self) -> None:
         self.outcomes: list[str] = []

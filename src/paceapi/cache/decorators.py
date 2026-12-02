@@ -15,7 +15,7 @@ from typing import cast
 from paceapi.cache._checks import entity_text, named
 from paceapi.cache._handle import Handle, Times
 from paceapi.cache._keys import arguments, encoded
-from paceapi.cache._values import seconds
+from paceapi.cache._values import Codec, seconds
 
 type Scope = str | Callable[..., str | int | None]
 """Which entity a call is about: the name of an argument, or a function of some."""
@@ -47,7 +47,10 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
         signature = inspect.signature(function)
         entity_of = None if scope is None else _chosen("scope", scope, signature, owner)
         key_of = _key(key, signature, owner)
-        codec = handle.how.codec(_returned(function, owner) if kind is None else _typed(kind))
+        codec = _codec(handle, function, owner, kind)
+        # A resource can have more than one function, and what one of them made must
+        # never be handed out by another that happens to take the same arguments.
+        itself = f"{function.__module__}.{function.__qualname__}"
 
         @functools.wraps(function)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
@@ -61,7 +64,7 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
                     handle.backend.tell((handle.name, None, resource), "skip")
                     return await function(*args, **kwargs)
                 target = handle.narrowed(entity_text(entity))
-            where = target.place(resource, key_of(given))
+            where = target.place(resource, itself, key_of(given))
             made = await target.get_or_make(where, codec, times, lambda: function(*args, **kwargs))
             return cast("T", made)
 
@@ -103,21 +106,39 @@ def invalidates[**P, T](
 
         @functools.wraps(function)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
-            result = await function(*args, **kwargs)
-            target = handle
+            # Whose it is is worked out first. Found wanting afterwards, the function
+            # would have made its change and nothing would be invalidated.
+            target: Handle | None = handle
             if entity_of is not None:
                 entity = entity_of(arguments(signature, args, kwargs))
-                if entity is None:
-                    # Whatever a call with no entity read was never kept either.
-                    handle.backend.tell((handle.name, None, resource), "skip")
-                    return result
-                target = handle.narrowed(entity_text(entity))
-            await target.invalidate(resource)
+                target = None if entity is None else handle.narrowed(entity_text(entity))
+            result = await function(*args, **kwargs)
+            if target is None:
+                # Whatever a call with no entity read was never kept either.
+                handle.backend.tell((handle.name, None, resource), "skip")
+            else:
+                await target.invalidate(resource)
             return result
 
         return wrapper
 
     return decorate
+
+
+def _codec(
+    handle: Handle, function: Callable[..., object], owner: str, kind: type[object] | None
+) -> Codec:
+    """What writes and reads a function's values: as the type it returns, or the one given."""
+    if kind is not None:
+        return handle.how.codec(_typed(kind))
+    try:
+        return handle.how.codec(_returned(function, owner))
+    except ImportError as error:
+        msg = (
+            f"{error} {owner}() says what it returns, and its values are kept as that type. "
+            "Pass type=object to keep them as plain JSON instead."
+        )
+        raise ImportError(msg) from None
 
 
 def _one_scope(handle: Handle, scope: object) -> None:

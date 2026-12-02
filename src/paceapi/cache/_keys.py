@@ -88,9 +88,10 @@ def _plain(value: object, what: str) -> tuple[str, str] | None:
     if value is None:
         return "n", ""
     if isinstance(value, enum.Enum):
-        # By its name, before anything else: a member of an IntEnum is an int as well.
-        home = type(value)
-        return "e", f"{home.__module__}.{home.__qualname__}.{value.name}"
+        # Before anything else: a member of an IntEnum is an int as well. By its class
+        # and its value, since a combination of flags can have a value and no name.
+        home = encoded(f"{type(value).__module__}.{type(value).__qualname__}", what=what)
+        return "e", home + encoded(value.value, what=what)
     if isinstance(value, (float, Decimal)):
         if value.is_nan() if isinstance(value, Decimal) else value != value:  # noqa: PLR0124
             msg = (

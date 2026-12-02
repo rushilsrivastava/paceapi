@@ -255,8 +255,15 @@ class Namespace:
                 one in steady use never runs out. Less than the time to
                 live.
 
+        A call behind is made after the call that set it off has returned,
+        with that call's arguments. So with `stale` or `refresh_after` the
+        function must not rely on anything that ends with a request, such
+        as a database session that a dependency opened and has closed
+        since: let it open what it needs itself.
+
         A call behind that fails is told to observers as a `refresh` error
-        and logged, and the old value goes on being returned until the
+        and logged, the value is left alone for a few seconds before it is
+        tried again, and the old one goes on being returned until the
         store drops it. [`Cache.drain`][paceapi.cache.cache.Cache.drain]
         waits for the calls that are running behind.
 

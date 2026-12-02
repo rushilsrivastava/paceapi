@@ -27,7 +27,8 @@ class Flight[K, T]:
 
     The load runs in a task of its own, with the context its first caller
     had. A caller that is cancelled stops waiting and leaves the load to
-    the others. When nobody is left waiting, the load is cancelled.
+    the others. When nobody is left waiting, the load is cancelled and its
+    key is free at once.
     """
 
     def __init__(self) -> None:
@@ -35,9 +36,6 @@ class Flight[K, T]:
 
     def __len__(self) -> int:
         return len(self._loads)
-
-    def __contains__(self, key: K) -> bool:
-        return key in self._loads
 
     async def run(self, key: K, load: Callable[[], Awaitable[T]]) -> tuple[T, bool]:
         """Get the result of the load for a key, beginning it if none is in flight.
@@ -54,6 +52,10 @@ class Flight[K, T]:
             Exception: Whatever the load raised, to everyone who waited for it.
         """
         flying = self._loads.get(key)
+        if flying is not None and flying.task is asyncio.current_task():
+            # The load itself, asking for what it is loading. To wait would be to wait
+            # for itself, so this one is made here and now.
+            return await load(), True
         began = flying is None
         if flying is None:
             flying = _Load(asyncio.ensure_future(load()))
@@ -67,15 +69,15 @@ class Flight[K, T]:
             return await waiter, began
         finally:
             flying.waiting.discard(waiter)
-            if waiter.done() and not waiter.cancelled():
-                # Looked at here in case this caller was cancelled with the load's error
-                # already on its way: it would otherwise be reported as never retrieved.
-                waiter.exception()
-            if not flying.waiting:
-                flying.task.cancel()  # which does nothing to a load that is over
+            if not flying.waiting and not flying.task.done():
+                # Nobody wants it any more. The key is free at once: a load can take a
+                # while to stop, and whoever asks meanwhile did nothing to be cancelled for.
+                flying.task.cancel()
+                del self._loads[key]
 
     def _landed(self, key: K, flown: _Load[T]) -> None:
-        del self._loads[key]
+        if self._loads.get(key) is flown:
+            del self._loads[key]
         task = flown.task
         error = None if task.cancelled() else task.exception()
         for waiter in flown.waiting:
