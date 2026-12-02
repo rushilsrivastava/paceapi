@@ -27,6 +27,9 @@ the same things your endpoints ask for:
   allowance or fill the store with keys.
 - **Give keys a prefix**, such as `user:`. It keeps a user's key from ever
   matching a key of another kind.
+- **The allowance is a user's on one route.** Put on a router, `"100/hour"`
+  by user is a hundred an hour on each of its routes. For a hundred an hour
+  across them, give the limit a [`scope`](several-limits.md#each-route-counts-on-its-own-unless-you-give-the-limit-a-scope).
 
 The whole app is in [`examples/per_user.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/per_user.py).
 

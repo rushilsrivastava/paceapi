@@ -3,7 +3,8 @@
 A limit counts requests for *someone*. The key decides who. It is a function
 that looks at a request and returns a string naming the caller, such as
 `"ip:203.0.113.7"` or `"user:42"`. Requests with the same key share one
-allowance.
+allowance on a route. To share one across routes, give the limit a
+[`scope`](several-limits.md#each-route-counts-on-its-own-unless-you-give-the-limit-a-scope).
 
 ## The caller's address
 

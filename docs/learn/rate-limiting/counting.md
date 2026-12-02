@@ -88,7 +88,9 @@ What counts as a failure:
   slow down, by this limit or by anything else, is not the caller getting it
   wrong.
 - `failures={401, 403}` names the statuses that count, and nothing else does.
-  On a limit for the whole app, name them: the default counts every 404.
+  On a limit for the whole app, name them: the default counts every 404. And
+  give that limit a [`scope`](several-limits.md#each-route-counts-on-its-own-unless-you-give-the-limit-a-scope), or each route keeps a count of its
+  own failures and a caller has as many tries as there are routes.
 - An error that nothing handles is a failure of status 500.
 - A request that is cancelled, or whose caller goes away, is not a failure.
 

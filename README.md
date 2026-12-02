@@ -90,6 +90,10 @@ FastAPI resolves `current_user` once per request and shares the result between
 the limit and the endpoint. A request that fails authentication is turned away
 before it is counted, so a stranger cannot use up anyone's allowance.
 
+A limit counts for each route it is on. Put on a router, this one would give
+each user a hundred an hour on every route: `scope="api"` makes it a hundred
+an hour across them.
+
 The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first-steps/) goes on from here.
 
 ## What works today
