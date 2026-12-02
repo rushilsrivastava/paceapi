@@ -140,6 +140,16 @@ def cache_status(
     return said if before is None else f"{before}, {said}"
 
 
+def is_private(lines: Sequence[str]) -> bool:
+    """Whether `Cache-Control` lines say that the whole response is for one user.
+
+    `private` with a value, as in `private="Set-Cookie"`, says so of those
+    headers alone: a cache that many share may keep the rest.
+    """
+    found = directives(lines)
+    return "private" in found and found["private"] is None
+
+
 def directives(lines: Sequence[str]) -> dict[str, str | None]:
     """Read `Cache-Control` lines: directives by name, without case, each with a value or none."""
     found: dict[str, str | None] = {}

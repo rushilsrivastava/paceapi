@@ -6,7 +6,7 @@ from typing import Final, cast, final
 
 from starlette.responses import Response
 
-from paceapi.cache._http import directives, etag, vary
+from paceapi.cache._http import directives, etag, is_private, vary
 from paceapi.cache._kept import Kept
 
 type Headers = Sequence[tuple[str, str]]
@@ -174,7 +174,7 @@ def dressed(response: Response, said: Said, status: str, tag: str | None) -> Res
         ours = ours or ("private" if said.private else None)
         if ours is not None:
             response.headers["cache-control"] = ours
-    elif said.private and "private" not in directives(controls):
+    elif said.private and not is_private(controls):
         response.headers["cache-control"] = ", ".join([*controls, "private"])
     varied = vary(", ".join(all_of(have, "vary")) or None, said.varying)
     if varied is not None:

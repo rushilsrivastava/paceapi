@@ -6,7 +6,7 @@ from typing import final
 from starlette.responses import Response
 from starlette.types import Message, Send
 
-from paceapi.cache._http import directives
+from paceapi.cache._http import is_private
 
 type Headers = list[tuple[bytes, bytes]]
 """A response's headers, as an app sends them."""
@@ -118,18 +118,19 @@ def saying(start: Message, said: str, *, private: bool = False) -> Message:
 
     With `private` it is said to be for one caller as well, as a kept one
     is: added to what the response says of keeping it, unless that says
-    so already.
+    so already of the whole response.
     """
-    headers = _with(list(start.get("headers", [])), b"cache-status", said, always=True)
-    if private:
-        headers = _with(headers, b"cache-control", "private", always=False)
+    headers = _with(list(start.get("headers", [])), b"cache-status", said)
+    if private and not is_private(_values(headers, b"cache-control")):
+        headers = _with(headers, b"cache-control", "private")
     return {**start, "headers": headers}
 
 
-def _with(headers: Headers, name: bytes, more: str, *, always: bool) -> Headers:
+def _values(headers: Headers, name: bytes) -> list[str]:
+    return [value.decode("latin-1") for each, value in headers if each.lower() == name]
+
+
+def _with(headers: Headers, name: bytes, more: str) -> Headers:
     """Headers with one more member in a list header, written as one line after the others."""
-    theirs = [value.decode("latin-1") for each, value in headers if each.lower() == name]
-    if not always and more in directives(theirs):
-        return headers
     rest = [pair for pair in headers if pair[0].lower() != name]
-    return [*rest, (name, ", ".join([*theirs, more]).encode("latin-1"))]
+    return [*rest, (name, ", ".join([*_values(headers, name), more]).encode("latin-1"))]

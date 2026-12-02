@@ -130,6 +130,23 @@ def test_a_route_that_is_private_says_so_whatever_else_is_said() -> None:
             assert said == "Private, max-age=5"  # said already, and not said twice
 
 
+def test_private_for_one_header_alone_is_not_private_for_the_response() -> None:
+    # `private="Set-Cookie"` keeps a shared cache from storing that one header, and lets
+    # it store the rest: the body, which was made for one caller.
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/partly")
+    @kept.users.response("partly", scope=user_id, private=True)
+    async def partly(user: CurrentUser) -> Response:
+        said = {"Cache-Control": 'private="X-Session", max-age=5'}
+        return PlainTextResponse("hers", headers=said)
+
+    with TestClient(app) as client:
+        for _ in range(2):
+            said = client.get("/partly", headers=ADA).headers["cache-control"]
+            assert said == 'private="X-Session", max-age=5, private'
+
+
 def test_a_response_that_is_passed_on_still_says_what_the_route_says_of_it() -> None:
     # Whether it is kept here or not, it is for one user, and depends on what it depends on.
     kept, app = Kept(), FastAPI()

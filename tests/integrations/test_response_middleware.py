@@ -703,6 +703,11 @@ def test_with_a_key_what_is_passed_on_says_it_is_for_one_caller_too() -> None:
         ([(b"Cache-Control", b"max-age=60")], b"max-age=60, private"),
         ([(b"cache-control", b"max-age=60"), (b"cache-control", b"no-transform")], None),
         ([(b"cache-control", b"PRIVATE, max-age=60")], b"PRIVATE, max-age=60"),
+        # Private in one header only: the rest of the response is for one caller as well.
+        (
+            [(b"cache-control", b'private="Set-Cookie", max-age=60')],
+            b'private="Set-Cookie", max-age=60, private',
+        ),
     ],
 )
 def test_with_a_key_private_is_added_to_what_a_passed_on_response_says_of_itself(
