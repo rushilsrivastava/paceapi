@@ -22,12 +22,18 @@ What class a request is comes from a key, called with the connection alone:
 --8<-- "examples/load_shedding.py:priority"
 ```
 
-It is read from the request, before the app is reached: a header, an API key
-looked up in memory, the user that authentication middleware put on the
-connection. It cannot be a FastAPI dependency, because by the time one of
-those has run, the work that shedding was to save has been done. A request the
-key gives `None` for, or a name that was not given a share, is never turned
-away.
+It is a function of your own that gives the name of a class, read from the
+request before the app is reached: a header, an API key looked up in memory,
+the user that authentication middleware put on the connection. It cannot be a
+FastAPI dependency, because by the time one of those has run, the work that
+shedding was to save has been done. And it is not one of the keys a rate limit
+takes: `client_ip` and `RequestHeader` tell one caller from another, and never
+give a name you gave a share to.
+
+A request the key gives `None` for, or a name that was not given a share, is
+never turned away. That is what a load balancer's health check should be, as
+above: told 503, the balancer would take the instance out just when the others
+need it most.
 
 The whole app is in
 [`examples/load_shedding.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/load_shedding.py).
@@ -51,6 +57,12 @@ the count.
 The lag is measured only while requests are coming. An app that nobody calls
 has no timer running, and the first request after a quiet spell starts one.
 
+It takes an event loop that runs without pause, as a server's does. Where
+the loop is stopped between requests, under an adapter that runs it one
+request at a time, the time between two requests reads as lag: give
+`in_flight` alone there. A test suite that keeps one loop for many tests
+is the same case, and is what `disabled()` is for.
+
 ## A request that is turned away
 
 It is answered 503, with `Retry-After` and a JSON body, before the app has
@@ -71,7 +83,25 @@ stays healthy with 200 requests in flight, `in_flight=200` and a share of
 for everyone else.
 
 A lag of a quarter of a second is a loop in trouble. On a healthy one it is a
-few milliseconds.
+few milliseconds, so a `lag=` under a hundredth of a second is noise.
+
+One long hold of the loop turns every named class away for a moment, a tenth
+of a second or so, and not one class before the next: lag is what was last
+measured, with no smoothing. The count of requests in flight is what rises
+by degrees.
+
+## Where it goes
+
+Outermost. With `add_middleware`, that is last. A request that is turned
+away has then cost nothing and been counted by nothing. Inside a rate limit
+it has already been counted against its caller, and where only failures are
+counted, its 503 is one. Inside a concurrency limit it has waited for a
+place first.
+
+Two things belong outside it all the same: whatever `priority` reads from,
+which is authentication middleware if the class comes from the signed-in
+user, and CORS middleware, or a browser is not shown the 503.
+[Putting them together](together.md) has the whole order.
 
 ## What it is not
 
@@ -83,8 +113,11 @@ few milliseconds.
   chooses.
 - **It has no form for one route.** A request has to be turned away before
   any work is done for it, and that is before a route is chosen.
+- **A response that never ends is in flight for as long as it lasts.** A
+  stream of events counts toward `in_flight` until its client goes.
 - **Nobody is told.** A request that is turned away is not passed to an
-  observer.
+  observer. The response is made outside the app, so an exception handler
+  for `Overloaded` is not called for it either.
 
 ## In tests
 

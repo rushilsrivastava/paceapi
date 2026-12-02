@@ -5,10 +5,18 @@ import time
 from collections.abc import Awaitable, Callable
 
 import httpx
+import pytest
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse, Response
+from starlette.routing import Route
 
-from paceapi import ConcurrencyLimit, Deadline, FixedWindow, Limiter, LoadShedder
+from paceapi import Cache, ConcurrencyLimit, Deadline, FixedWindow, Limiter, LoadShedder
+from paceapi.integrations.starlette import CoalescingMiddleware, ResponseCacheMiddleware
 from paceapi.testing import FrozenClock
 from tests.examples.test_examples import load
+from tests.integrations.responses import Watching
 
 PAID, FREE = {"X-API-Key": "key-paid"}, {"X-API-Key": "key-free"}
 
@@ -102,3 +110,39 @@ def test_a_request_that_is_turned_away_is_not_counted_by_the_limit() -> None:
     # Had the one turned away been counted, the rate of two would be used up by now.
     assert (paying.status_code, also_paying.status_code) == (200, 200)
     assert site.db.asked == ["2026-10", "2026-12"]
+
+
+@pytest.mark.parametrize(
+    ("coalescing_outside", "misses_and_writes"), [(True, (1, 1)), (False, (10, 10))]
+)
+def test_a_response_cache_goes_just_inside_coalescing(
+    *, coalescing_outside: bool, misses_and_writes: tuple[int, int]
+) -> None:
+    watching, calls, answer = Watching(), 0, asyncio.Event()
+    pages = Cache(ttl=60, observers=[watching]).namespace("pages")
+
+    async def page(request: Request) -> Response:
+        nonlocal calls
+        calls += 1
+        await answer.wait()
+        return PlainTextResponse("made")
+
+    kept = Middleware(ResponseCacheMiddleware, namespace=pages, resource="public")
+    together = Middleware(CoalescingMiddleware)
+    # The first in this list is the outermost.
+    order = [together, kept] if coalescing_outside else [kept, together]
+    app = Starlette(routes=[Route("/", page)], middleware=order)
+
+    async def a_crowd() -> list[httpx.Response]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            crowd = [asyncio.create_task(client.get("/")) for _ in range(10)]
+            await asyncio.sleep(0.02)
+            answer.set()
+            return [await each for each in crowd]
+
+    replies = asyncio.run(a_crowd())
+    assert [(reply.status_code, reply.text) for reply in replies] == [(200, "made")] * 10
+    assert calls == 1  # the app is asked once either way
+    # What differs is the store: one read and one write, or one of each for everyone.
+    assert (watching.told.count("miss"), watching.told.count("set")) == misses_and_writes

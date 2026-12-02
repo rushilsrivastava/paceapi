@@ -25,6 +25,11 @@ further in, because it was the server that could not take it. And the
 shedder's count of what is in flight is then a count of everything, the
 requests that are waiting further in included.
 
+Only two things go outside it. Authentication middleware, if `priority` reads
+the signed-in user: inside, every caller looks anonymous, and the wrong class
+is turned away. And CORS middleware, which has to see every response for a
+browser to be shown it, a 503 included.
+
 **The deadline is outside whatever a request can wait in.** A request can
 wait for a place, for a rate limit's store, or for another request's
 response. With the deadline outside all three, that time is part of what it
