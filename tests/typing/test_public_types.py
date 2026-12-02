@@ -45,6 +45,7 @@ from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
 from paceapi.integrations.otel import OTelObserver
 from paceapi.integrations.starlette import (
+    CoalescingMiddleware,
     LoadSheddingMiddleware,
     PaceMiddleware,
     ResponseCacheMiddleware,
@@ -876,3 +877,18 @@ def test_load_shedding_middleware_takes_a_shedder_and_a_key() -> None:
         paceapi.LoadShedder({"anonymous": "half"}, in_flight=100)  # type: ignore[dict-item]  # pyright: ignore[reportArgumentType]
     with pytest.raises(TypeError):
         shedder.admit(7)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+def test_the_coalescing_middleware_takes_header_names_and_a_size() -> None:
+    assert_type(CoalescingMiddleware(_an_app), CoalescingMiddleware)
+    tuned = CoalescingMiddleware(
+        _an_app,
+        vary=["Accept-Language"],
+        credentials=("Authorization", "Cookie", "X-API-Key"),
+        max_body=65_536,
+    )
+    assert_type(tuned, CoalescingMiddleware)
+    listed = Middleware(CoalescingMiddleware, vary=["Accept-Language"])
+    assert listed.kwargs == {"vary": ["Accept-Language"]}
+    with pytest.raises(TypeError, match="max_body must be a whole number of bytes"):
+        CoalescingMiddleware(_an_app, max_body="1MB")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
