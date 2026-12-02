@@ -4,6 +4,7 @@ import pytest
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from paceapi.observe import CacheEvent
 from tests.integrations.responses import (
     ADA,
     BYPASSED,
@@ -310,3 +311,43 @@ def test_what_was_added_to_the_endpoint_does_not_show_in_the_api() -> None:
         "$ref": "#/components/schemas/Profile"
     }
     assert me.__name__ == "me"
+
+
+def test_a_cache_that_is_off_keeps_no_response() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/count")
+    @kept.pages.response("count", client_ttl=30)
+    async def count() -> int:
+        return kept.called()
+
+    @app.get("/me")
+    @kept.users.response("me", scope=user_id, private=True)
+    async def me(user: CurrentUser) -> int:
+        return kept.called()
+
+    @app.get("/switched")
+    @kept.pages.response("switched")
+    async def switched() -> int:
+        kept.cache.enabled = False  # while the response is being made
+        return kept.called()
+
+    with TestClient(app) as client:
+        assert client.get("/count").json() == 1
+        with kept.cache.disabled():
+            off = client.get("/count")
+            assert off.json() == 2
+            assert off.headers["cache-status"] == BYPASSED
+            assert "etag" not in off.headers
+            assert client.get("/count").json() == 3
+            hers = client.get("/me", headers=ADA)
+            assert hers.headers["cache-status"] == BYPASSED
+            assert hers.headers["cache-control"] == "private"  # still said, kept or not
+            assert "etag" not in hers.headers
+        assert client.get("/count").json() == 1  # what was kept before is there again
+        assert kept.watching.told == ["miss", "set", "skip", "skip", "skip", "hit"]
+        assert kept.watching.events[4] == CacheEvent("user", "1", "me", "skip")  # and whose
+        late = client.get("/switched")
+        assert late.headers["cache-status"] == "paceapi; fwd=miss"  # made, and not kept
+        kept.cache.enabled = True
+        assert client.get("/switched").json() == late.json() + 1

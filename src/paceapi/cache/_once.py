@@ -52,6 +52,8 @@ async def made_once(
     Returns:
         The value as it is kept.
     """
+    if not backend.enabled:
+        return await keep(seen)  # turned off since the look: no lock, and nothing is kept
     lock = lock_name(where, seen)
     held = await backend.locks.acquire(where.about, lock)
     if held is None:

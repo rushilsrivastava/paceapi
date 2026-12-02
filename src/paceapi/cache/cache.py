@@ -1,6 +1,7 @@
 """A cache: where values are kept for a while."""
 
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from typing import final
 
 from paceapi.cache._backend import Backend
@@ -91,6 +92,16 @@ class Cache:
             caller waits for a value another process is making before it
             makes it as well. Shorter than your callers are themselves
             willing to wait: one that gives up first gets nothing.
+        enabled: Whether to cache at all. When false the store is never
+            touched: every value is made each time it is asked for, and
+            comes back as it would from the cache; nothing is kept, and
+            nothing is invalidated or removed. For running without the
+            store, and for tests. A change that is asked for meanwhile
+            (a `set`, a `delete`, an invalidation) is not forgotten: when
+            the cache is on again, everything it kept before is made out
+            of date before anything is read, so nothing the change would
+            have touched is served. Other processes that share the store
+            are told nothing until then.
         observers: Told about everything the cache does, and every failure
             of its store. Their methods are called synchronously. One that
             raises is logged, and the call carries on.
@@ -119,6 +130,7 @@ class Cache:
         store_timeout: float | None = 1.0,
         lock_ttl: float = 30.0,
         lock_wait: float = 5.0,
+        enabled: bool = True,
         observers: Sequence[CacheObserver] = (),
     ) -> None:
         an_instance("store", store)
@@ -139,7 +151,39 @@ class Cache:
             timeout,
             lock_ttl=seconds("lock_ttl", lock_ttl),
             lock_wait=seconds("lock_wait", lock_wait),
+            enabled=yes_or_no("enabled", enabled),
         )
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the cache is on. It can be changed at any time.
+
+        Setting it inside a [`disabled`][paceapi.cache.cache.Cache.disabled]
+        block takes effect when the block is over.
+        """
+        return self._backend.enabled
+
+    @enabled.setter
+    def enabled(self, enabled: bool) -> None:
+        self._backend.switch.on = yes_or_no("enabled", enabled)
+
+    @contextmanager
+    def disabled(self) -> Generator[None, None, None]:
+        """Switch the cache off for the length of a `with` block.
+
+        Meant for tests that are not about caching. The cache is off for
+        the whole process, and not only for the task that opened the
+        block: every other task finds it off as well. Blocks can be
+        nested and can overlap, and the cache is on again when the last
+        of them is over, if it was on before. Not for use as a decorator
+        on an `async` function, where the block would be over before the
+        function had run.
+        """
+        self._backend.switch.blocks += 1
+        try:
+            yield
+        finally:
+            self._backend.switch.blocks -= 1
 
     def namespace(  # noqa: PLR0913 - each option is independent and keyword-only
         self,
@@ -199,8 +243,8 @@ class Cache:
         Raises:
             Exception: Whatever the store raised, if it could not do it.
         """
-        await self._backend.replace(cache_token(self._backend.prefix), _ALL, "invalidate")
-        self._backend.tell(_ALL, "invalidate")
+        done = await self._backend.replace(cache_token(self._backend.prefix), _ALL, "invalidate")
+        self._backend.tell(_ALL, "invalidate" if done else "skip")
 
     async def drain(self) -> None:
         """Wait for every value that is being loaded behind a call that has returned.
@@ -225,7 +269,9 @@ class Cache:
         Raises:
             Exception: Whatever the store raised, if it could not do it.
         """
-        await self._backend.replace(cache_token(self._backend.prefix), _ALL, "purge")
+        if not await self._backend.replace(cache_token(self._backend.prefix), _ALL, "purge"):
+            self._backend.tell(_ALL, "skip")
+            return 0
         removed = await self._backend.sweep(keys_under(self._backend.prefix), _ALL)
         self._backend.tell(_ALL, "purge")
         return removed

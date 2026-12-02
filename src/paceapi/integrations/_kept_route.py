@@ -115,6 +115,10 @@ class KeptRoute:
             return await self._call(args, kwargs)
         given = arguments(self._own, args, kwargs)
         target = self._for(request, given)
+        if target is not None and not target.backend.enabled:
+            # The cache is off: the endpoint answers, as for a request nothing is kept for.
+            target.backend.tell((target.name, target.entity, self._resource), "skip")
+            target = None
         wants = asked(request.headers.getlist("cache-control"), request.headers.getlist("pragma"))
         if target is None or wants.unkept:
             return self._passed_on(await self._call(args, kwargs), out, "bypass")

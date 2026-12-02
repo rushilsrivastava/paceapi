@@ -134,6 +134,7 @@ class Handle:
             codec: What reads it.
             stale: How long past its time the value was kept to be served.
         """
+        on = self.backend.enabled
         data, seen, left = await self.backend.read(where)
         if data is not None:
             try:
@@ -147,7 +148,7 @@ class Handle:
             else:
                 self.backend.tell(where.about, "hit" if left > stale else "stale")
                 return Found(True, value, seen, left - stale)  # noqa: FBT003 - what was found
-        self.backend.tell(where.about, "miss")
+        self.backend.tell(where.about, "miss" if on else "skip")
         return Found(False, None, seen, 0.0)  # noqa: FBT003 - as above
 
     async def get_or_make(
@@ -222,6 +223,8 @@ class Handle:
         """
         held: str | None = ""
         try:
+            if not self.backend.enabled:
+                return  # turned off since: what was made would not be kept
             if lock:
                 held = await self.backend.locks.acquire(where.about, lock)
                 if held is None:
@@ -250,13 +253,15 @@ class Handle:
     async def invalidate(self, resource: str | None) -> None:
         """Make one resource stale, or everything this handle covers."""
         about = (self.name, self.entity, resource)
-        await self.backend.replace(self._token(resource), about, "invalidate")
-        self.backend.tell(about, "invalidate")
+        done = await self.backend.replace(self._token(resource), about, "invalidate")
+        self.backend.tell(about, "invalidate" if done else "skip")
 
     async def purge(self) -> int:
         """Invalidate everything this handle covers, and remove it from the store."""
         about = (self.name, self.entity, None)
-        await self.backend.replace(self._token(None), about, "purge")
+        if not await self.backend.replace(self._token(None), about, "purge"):
+            self.backend.tell(about, "skip")
+            return 0
         under = keys_under(self.backend.prefix, self.name, self.entity)
         removed = await self.backend.sweep(under, about)
         self.backend.tell(about, "purge")
