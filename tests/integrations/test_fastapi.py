@@ -316,5 +316,6 @@ def test_limit_explains_itself_when_fastapi_is_not_installed(
     monkeypatch.setitem(sys.modules, "fastapi", None)
     monkeypatch.delitem(sys.modules, "paceapi.integrations.fastapi", raising=False)
     monkeypatch.delitem(sys.modules, "paceapi.integrations._dependencies", raising=False)
+    monkeypatch.delitem(sys.modules, "paceapi.integrations._request_keys", raising=False)
     with pytest.raises(ImportError, match="needs FastAPI installed"):
         Limiter().limit("1/minute")

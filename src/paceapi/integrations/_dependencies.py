@@ -36,6 +36,9 @@ except ModuleNotFoundError as _error:
     )
     raise ImportError(_needs_fastapi) from None
 
+# After the above, since it needs FastAPI as well: one without it is told so once, there.
+from paceapi.integrations._request_keys import asked
+
 _UNREADABLE: Final = 422
 """The status FastAPI answers a request with when it cannot read its parameters or body."""
 
@@ -64,7 +67,7 @@ class Resolved:
         self._parameters = [
             _injected("connection", HTTPConnection),
             _injected("response", Response),
-            _injected("identity", Annotated[str | None, Depends(key)]),
+            *asked("identity", key),
         ]
         # A rate that is a dependency becomes one more thing for FastAPI to
         # resolve; fixed ones are simply kept.
@@ -220,6 +223,6 @@ def _injected(name: str, annotation: object) -> inspect.Parameter:
     return inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation)
 
 
-def key_parameter(index: int, key: Key) -> inspect.Parameter:
-    """One of several keys, as a parameter for FastAPI to resolve and pass by name."""
-    return _injected(f"key{index}", Annotated[str | None, Depends(key)])
+def key_parameters(index: int, key: Key) -> list[inspect.Parameter]:
+    """One of several keys, as parameters for FastAPI to resolve and pass by name."""
+    return asked(f"key{index}", key)

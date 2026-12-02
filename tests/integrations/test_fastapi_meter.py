@@ -157,6 +157,7 @@ def test_a_meter_explains_itself_when_fastapi_is_not_installed(
     monkeypatch.setitem(sys.modules, "fastapi", None)
     monkeypatch.delitem(sys.modules, "paceapi.integrations.fastapi", raising=False)
     monkeypatch.delitem(sys.modules, "paceapi.integrations._dependencies", raising=False)
+    monkeypatch.delitem(sys.modules, "paceapi.integrations._request_keys", raising=False)
     with pytest.raises(ImportError, match=r"Limiter\.meter\(\).*needs FastAPI installed"):
         Limiter().meter("100/day")
 
