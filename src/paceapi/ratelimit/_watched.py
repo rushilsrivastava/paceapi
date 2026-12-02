@@ -86,13 +86,15 @@ class Watched:
         if self._turn is None:
             return await self._count(self._store, buckets, cost=cost, force=force, now=now)
         self._claim(only_look=True)  # no point in joining the line for a store left alone
-        # Waiting in line is not the store taking long. It is not timed and
+        # Waiting in line is not the store taking long. It is not cut short and
         # not held against the store, and what is known about the store may
         # have changed by the time the wait is over.
+        asked = time.monotonic()
         async with self._turn(buckets) as ready:
-            return await self._count(ready, buckets, cost=cost, force=force, now=now)
+            waited = time.monotonic() - asked
+            return await self._count(ready, buckets, cost=cost, force=force, now=now, waited=waited)
 
-    async def _count(
+    async def _count(  # noqa: PLR0913 - the store's own arguments, and how long the line was
         self,
         store: LimiterStore,
         buckets: Sequence[Bucket],
@@ -100,8 +102,11 @@ class Watched:
         cost: int,
         force: bool,
         now: float | None,
+        waited: float = 0.0,
     ) -> list[Decision]:
         finder = self._claim()
+        # Only a request that stood in line has to know how long the store then had.
+        begun = time.monotonic() if waited else 0.0
         try:
             if self._timeout is None or not can_time():
                 decisions = await store.apply(buckets, cost=cost, force=force, now=now)
@@ -113,10 +118,14 @@ class Watched:
             self._failed(error, finder)
             raise
         except asyncio.CancelledError:
-            if passed():
+            if passed() and time.monotonic() - begun >= waited:
                 # Stopped by its own deadline, which is the store taking longer than
                 # the request had. It counts as a timeout would, or a store that has
-                # hung is never left alone where deadlines are the shorter.
+                # hung is never left alone where deadlines are the shorter. But only
+                # where the store had at least as long as the line did: a request
+                # that spent its time in line, and was stopped a moment into its call,
+                # says nothing about the store. Held against it, a burst behind a
+                # store that is answering would look like an outage.
                 late = TimeoutError(_LATE)
                 self._failed(late, finder)
                 self._late(late)
