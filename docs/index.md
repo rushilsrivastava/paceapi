@@ -5,8 +5,8 @@ Async-native, strictly typed, and built on one dependency: Starlette.
 
 !!! warning "Alpha"
 
-    Rate limiting for FastAPI is ready to try. Caching and traffic management
-    are planned. The API may change without notice until `1.0`.
+    Rate limiting and caching are ready to try. Traffic management is
+    planned. The API may change without notice until `1.0`.
 
 ## A limit in a few lines
 
@@ -53,15 +53,31 @@ how long to wait.
 - **Tests without sleeping.** See
   [Testing your app](learn/rate-limiting/testing.md).
 
-## Coming from slowapi
+And for caching:
 
-[Migrating from slowapi](migrating/slowapi.md) says what each thing you wrote
-becomes, and what behaves differently.
+- **A place for every value:** a namespace, an entity within it and a
+  resource. See [First steps](learn/caching/first-steps.md).
+- **Functions**, kept by the arguments you name. See
+  [Caching functions](learn/caching/functions.md).
+- **Responses**, looked for only after authentication has run, with `ETag`,
+  `Cache-Control`, `Vary` and `Cache-Status` done for you. See
+  [Caching responses](learn/caching/responses.md).
+- **Invalidation in one step**, from one user's one resource up to the whole
+  cache. See [Invalidation](learn/caching/invalidation.md).
+- **Deploys that clear nothing**, and models that can change. See
+  [Deploys and schema changes](learn/caching/deploys.md).
+- **A value made once**, however many ask for it together, and one served
+  while the next is made. See
+  [Stampedes and stale values](learn/caching/stampedes.md).
+
+## Coming from another library
+
+[Migrating from slowapi](migrating/slowapi.md) and
+[Migrating from fastapi-cache2](migrating/fastapi-cache2.md) say what each
+thing you wrote becomes, and what behaves differently.
 
 ## What is planned
 
-- **Caching** for functions and HTTP responses, organised by namespace so
-  related entries are invalidated together.
 - **Traffic management:** concurrency limits, deadlines and load shedding.
 
 ## Design goals

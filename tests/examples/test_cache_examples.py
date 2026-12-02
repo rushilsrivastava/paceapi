@@ -108,6 +108,44 @@ def test_cache_schema_reads_nothing_kept_under_another_number() -> None:
     assert module.LOADS == [7, 7]
 
 
+def test_from_fastapi_cache_keeps_what_the_app_kept_before() -> None:
+    module = load("from_fastapi_cache")
+    db = module.Database()
+    ada, grace = {"Authorization": "Bearer 1"}, {"Authorization": "Bearer 2"}
+    with TestClient(module.create_app(Cache(), db)) as client:
+        # A route kept for everyone, and told apart by the language asked for.
+        assert len(client.get("/articles").json()) == 2
+        assert client.get("/articles").headers["cache-status"].startswith("paceapi; hit")
+        client.get("/articles", headers={"Accept-Language": "mi"})
+        assert db.reads == ["articles in en", "articles in mi"]
+        db.reads.clear()
+
+        # A route kept for each user, and cleared for one by their own write.
+        mine = client.get("/me/saved", headers=ada)
+        assert mine.json() == []
+        assert mine.headers["cache-control"] == "private, max-age=30"
+        assert client.get("/me/saved", headers=grace).json() == []
+        assert client.get("/me/saved").status_code == 401
+        client.put("/me/saved/2", headers=ada)
+        assert client.get("/me/saved", headers=ada).json() == [{"id": 2, "title": "Cups"}]
+        assert client.get("/me/saved", headers=grace).json() == []
+        assert db.reads == ["saved by 1", "saved by 2", "saved by 1"]
+        db.reads.clear()
+
+        # A namespace cleared for everyone.
+        client.post("/admin/articles/refresh")
+        client.get("/articles")
+        assert db.reads == ["articles in en"]
+        db.reads.clear()
+
+        # A function that is not an endpoint, and a namespace that keeps pickles.
+        assert client.get("/rates").json() == client.get("/rates").json()
+        assert (
+            client.get("/blob").json() == client.get("/blob").json() == {"EUR": 0.92, "NZD": 1.71}
+        )
+        assert db.reads == ["rates", "rates"]
+
+
 # The tests from here on are shown on the "First steps" page of the documentation. They
 # are written as a test for the cache_basics example would be in an app of your own.
 

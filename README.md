@@ -8,8 +8,8 @@
 
 Async-native, strictly typed, and built on one dependency: Starlette.
 
-> **Status: alpha.** Rate limiting for FastAPI is ready to try. Caching and
-> traffic management are planned. The API may change without notice until `1.0`.
+> **Status: alpha.** Rate limiting and caching are ready to try. Traffic
+> management is planned. The API may change without notice until `1.0`.
 
 ## Install
 
@@ -128,6 +128,33 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
   never switched off without anyone noticing.
 - **Tests without sleeping:** `limiter.disabled()` and a clock you control.
 
+And for caching:
+
+- **A place for every value:** a namespace, an entity within it, and a
+  resource, as in `user` / `42` / `profile`. One user's one resource,
+  everything of that user, a namespace or the whole cache is invalidated in
+  one step, with nothing scanned.
+- **Functions:** `@ns.cached` keeps what a function returns, by the arguments
+  you name. A database session among them never reaches the key.
+- **Responses:** `@ns.response` keeps what a route answers with, and looks
+  for it only after authentication has run. `ETag` and 304, `Cache-Control`,
+  `Vary` and `Cache-Status` are done for you.
+- **Values with their types:** a model comes back as the model, a `Decimal`
+  as a `Decimal`, and a model that changed no longer reads what the old one
+  kept.
+- **Deploys that clear nothing:** a release keeps its own values, so two
+  releases side by side never read each other's.
+- **No stampedes:** a missing value is made once however many requests ask
+  for it together, once across processes with a lock, and a value that is
+  running out can be served while the next is made.
+- **Shared by every process:** the same Redis store, tested against Redis 7,
+  Redis 8, Valkey 8 and Redis Cluster. The default is memory.
+- **A store that fails is a miss**, never an error for whoever asked.
+- **Tests without sleeping:** `cache.disabled()` and a clock you control.
+
+The [caching guide](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/)
+starts from the beginning.
+
 ## Coming from slowapi
 
 | With slowapi | With paceapi |
@@ -141,10 +168,21 @@ The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first
 The [migration guide](https://rushilsrivastava.github.io/paceapi/migrating/slowapi/)
 has the rest, and what behaves differently.
 
+## Coming from fastapi-cache2
+
+| With fastapi-cache2 | With paceapi |
+|---|---|
+| `FastAPICache.init(RedisBackend(redis))` at startup | `cache = Cache(RedisStore(redis))`, an object like any other |
+| `@cache(expire=60)` on an endpoint | `@pages.response("articles", ttl=60)` |
+| `@cache(expire=60)` on any other function | `@pages.cached("rates", ttl=60)` |
+| `key_builder=` | `scope=` for whose it is, `vary=` for headers, `key=` for the rest |
+| `FastAPICache.clear(namespace="articles")` | `pages.invalidate("articles")`, or `@pages.invalidates("articles")` on the route that writes |
+
+The [migration guide](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-cache2/)
+has the rest, and what behaves differently.
+
 ## What is planned
 
-- **Caching** for functions and HTTP responses, organised by namespace so
-  related entries are invalidated together.
 - **Traffic management:** concurrency limits, deadlines and load shedding.
 
 ## Design goals

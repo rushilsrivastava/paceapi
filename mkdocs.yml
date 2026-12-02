@@ -91,6 +91,7 @@ nav:
       - Limits with fastapi-users: recipes/fastapi-users.md
   - Migrating:
       - From slowapi: migrating/slowapi.md
+      - From fastapi-cache2: migrating/fastapi-cache2.md
   - Concepts:
       - Algorithms: concepts/algorithms.md
       - What a limit costs: concepts/performance.md

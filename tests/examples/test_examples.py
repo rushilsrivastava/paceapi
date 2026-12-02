@@ -81,6 +81,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "cache_typed",
         "every_response",
         "fastapi_users",
+        "from_fastapi_cache",
         "from_slowapi",
         "logging_observer",
         "login_attempts",
@@ -101,7 +102,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     for name in names:
         module = load(name)
         assert isinstance(module.app, Starlette)  # which a FastAPI app is as well
-        if name.startswith("cache"):
+        if name.startswith(("cache", "from_fastapi_cache")):
             assert isinstance(module.cache, Cache)
         else:
             assert isinstance(module.limiter, Limiter)
