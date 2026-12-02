@@ -6,6 +6,7 @@ be reading what this one wrote.
 
     <prefix>:c:<namespace>:-:<resource>              a value with no entity
     <prefix>:c:<namespace>:e=<entity>:<resource>     a value of one entity
+    <...>:<resource>:<arguments>                     a cached function's, for some arguments
     <prefix>:t                                       the cache's token
     <prefix>:t:<namespace>                           a namespace's
     <prefix>:t:<namespace>:e=<entity>                an entity's
@@ -65,13 +66,23 @@ def resource_token(prefix: str, namespace: str, entity: str | None, resource: st
     return f"{prefix}:t:{part(namespace)}:{_slot(entity)}:{part(resource)}"
 
 
-def place(prefix: str, namespace: str, entity: str | None, resource: str) -> Place:
-    """Work out where a value lives. `prefix` is already escaped."""
+def place(
+    prefix: str, namespace: str, entity: str | None, resource: str, arguments: str | None = None
+) -> Place:
+    """Work out where a value lives. `prefix` is already escaped.
+
+    A cached function's values live one part further down than a plain
+    value of the same resource, under what its arguments were written as.
+    They are filed under the same tokens, so invalidating the resource
+    covers every one of them.
+    """
     tokens = [cache_token(prefix), namespace_token(prefix, namespace)]
     if entity is not None:
         tokens.append(entity_token(prefix, namespace, entity))
     tokens.append(resource_token(prefix, namespace, entity, resource))
     key = f"{prefix}:c:{part(namespace)}:{_slot(entity)}:{part(resource)}"
+    if arguments is not None:
+        key = f"{key}:{part(arguments)}"
     return Place(namespace, entity, resource, key, tuple(tokens))
 
 

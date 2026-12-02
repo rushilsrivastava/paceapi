@@ -12,6 +12,7 @@ from paceapi.cache._checks import (
     plain_observers,
     whole,
 )
+from paceapi.cache._handle import Handle
 from paceapi.cache._names import cache_token, keys_under
 from paceapi.cache._values import Keeping, lifetime
 from paceapi.cache.namespace import Namespace
@@ -126,7 +127,7 @@ class Cache:
         chosen = self._serializer if serializer is None else serializer
         a_serializer(chosen)
         how = Keeping(self._ttl if ttl is None else lifetime(ttl), chosen, whole("schema", schema))
-        return Namespace(self._backend, named("namespace", name), None, how)
+        return Namespace(Handle(self._backend, named("namespace", name), None, how))
 
     async def invalidate(self) -> None:
         """Make everything in this cache stale, in one step.

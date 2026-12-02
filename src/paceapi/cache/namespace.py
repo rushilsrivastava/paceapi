@@ -3,17 +3,9 @@
 from collections.abc import Awaitable, Callable
 from typing import final, overload
 
-from paceapi.cache._backend import About, Backend
-from paceapi.cache._checks import entity_text, named
-from paceapi.cache._names import (
-    Place,
-    entity_token,
-    keys_under,
-    namespace_token,
-    place,
-    resource_token,
-)
-from paceapi.cache._values import Codec, Keeping, lifetime
+from paceapi.cache import decorators
+from paceapi.cache._checks import entity_text
+from paceapi.cache._handle import Handle
 
 
 @final
@@ -26,15 +18,12 @@ class Namespace:
     made each time it is needed.
     """
 
-    def __init__(self, backend: Backend, name: str, entity: str | None, how: Keeping) -> None:
-        self._backend = backend
-        self._name = name
-        self._entity = entity
-        self._how = how
+    def __init__(self, handle: Handle) -> None:
+        self._handle = handle
 
     def __repr__(self) -> str:
-        scope = "" if self._entity is None else f", scope={self._entity!r}"
-        return f"Namespace({self._name!r}{scope})"
+        scope = "" if self._handle.entity is None else f", scope={self._handle.entity!r}"
+        return f"Namespace({self._handle.name!r}{scope})"
 
     def scope(self, entity: str | int) -> "Namespace":
         """Narrow the handle to one entity, such as one user.
@@ -46,10 +35,10 @@ class Namespace:
             TypeError: If the entity is neither, or this handle already has a scope.
             ValueError: If the entity is empty.
         """
-        if self._entity is not None:
+        if self._handle.entity is not None:
             msg = f"{self!r} already has a scope; call scope() on the namespace itself."
             raise TypeError(msg)
-        return Namespace(self._backend, self._name, entity_text(entity), self._how)
+        return Namespace(self._handle.narrowed(entity_text(entity)))
 
     @overload
     async def get(self, resource: str, default: object = None) -> object: ...
@@ -75,7 +64,8 @@ class Namespace:
         Raises:
             TypeError: If the serializer cannot keep values of that type.
         """
-        found, value, _ = await self._look(self._place(resource), self._how.codec(type))
+        here = self._handle
+        found, value, _ = await here.look(here.place(resource), here.how.codec(type))
         return value if found else default
 
     async def set(
@@ -111,12 +101,9 @@ class Namespace:
             Exception: Whatever the store raised, if it could not keep the
                 value. What was there before may then still be served.
         """
-        where, keep = self._place(resource), self._keep("set", ttl)
-        data = self._how.codec(type).pack(value)
-        # A value being loaded for this place right now was read before this
-        # one was known. Renewing the token first leaves that one stale.
-        await self._backend.replace(self._token(resource), where.about, "set")
-        await self._backend.write(where, data, seen=None, ttl=keep, must=True)
+        here = self._handle
+        where, keep = here.place(resource), here.keep("set", ttl)
+        await here.put(where, here.how.codec(type).pack(value), keep)
 
     async def delete(self, resource: str) -> None:
         """Remove one value, if it is there.
@@ -127,9 +114,7 @@ class Namespace:
         Raises:
             Exception: Whatever the store raised, if it could not remove it.
         """
-        where = self._place(resource)
-        await self._backend.replace(self._token(resource), where.about, "delete")
-        await self._backend.remove(where)
+        await self._handle.remove(self._handle.place(resource))
 
     @overload
     async def get_or_set(
@@ -179,26 +164,9 @@ class Namespace:
                 returned or it is not of the type given.
             ValueError: If the time to live is not more than zero and finite.
         """
-        where, keep = self._place(resource), self._keep("get_or_set", ttl)
-        codec = self._how.codec(type)
-        found, value, seen = await self._look(where, codec)
-        if found:
-            return value
-
-        async def load() -> bytes:
-            made = codec.pack(await make())
-            if seen is not None:
-                # Written under the tokens seen before the value was made, so that an
-                # invalidation in the meantime leaves it stale from the start. If the
-                # store could not be read there are none to go by, and it is not kept.
-                await self._backend.write(where, made, seen=seen, ttl=keep, must=False)
-            return made
-
-        # Whoever asks for the same value before this load is over waits for it. The
-        # tokens are part of what "the same" means: someone who asks after an
-        # invalidation saw other tokens, and is not handed what was loading before it.
-        made, _ = await self._backend.flight.run((where.key, codec.stamp, seen), load)
-        return codec.unpack(made)
+        here = self._handle
+        where, keep = here.place(resource), here.keep("get_or_set", ttl)
+        return await here.get_or_make(where, here.how.codec(type), keep, make)
 
     async def invalidate(self, resource: str | None = None) -> None:
         """Make what is cached here stale, in one step.
@@ -219,9 +187,7 @@ class Namespace:
             ValueError: If the resource is empty.
             Exception: Whatever the store raised, if it could not do it.
         """
-        about = (self._name, self._entity, resource)
-        await self._backend.replace(self._token(resource), about, "invalidate")
-        self._backend.tell(about, "invalidate")
+        await self._handle.invalidate(resource)
 
     async def purge(self) -> int:
         """Invalidate everything this handle covers, and remove it from the store.
@@ -235,52 +201,85 @@ class Namespace:
         Raises:
             Exception: Whatever the store raised, if it could not do it.
         """
-        about: About = (self._name, self._entity, None)
-        await self._backend.replace(self._token(None), about, "purge")
-        under = keys_under(self._backend.prefix, self._name, self._entity)
-        removed = await self._backend.sweep(under, about)
-        self._backend.tell(about, "purge")
-        return removed
+        return await self._handle.purge()
 
-    async def _look(
-        self, where: Place, codec: Codec
-    ) -> tuple[bool, object, tuple[str, ...] | None]:
-        """Whether a value is cached, the value, and the tokens as they are now."""
-        data, seen = await self._backend.read(where)
-        if data is not None:
-            try:
-                value = codec.unpack(data)
-            except ValueError:
-                pass  # kept by something else, or for another shape: as good as nothing
-            except Exception as error:  # noqa: BLE001 - what cannot be read is a miss
-                # Damaged, or a serializer that failed in a way of its own. Raising it
-                # would make every read of this value an error until its time is up.
-                self._backend.failed(where.about, "get", error, what="serializer")
-            else:
-                self._backend.tell(where.about, "hit")
-                return True, value, seen
-        self._backend.tell(where.about, "miss")
-        return False, None, seen
+    def cached[**P, T](
+        self,
+        resource: str,
+        *,
+        scope: decorators.Scope | None = None,
+        key: decorators.Key | None = None,
+        ttl: float | None = None,
+        type: type[object] | None = None,
+    ) -> Callable[[decorators.AsyncFunction[P, T]], decorators.AsyncFunction[P, T]]:
+        """Cache what an async function returns, by its arguments.
 
-    def _token(self, resource: str | None) -> str:
-        """The token to replace for one resource, or for everything this handle covers."""
-        prefix = self._backend.prefix
-        if resource is not None:
-            return resource_token(prefix, self._name, self._entity, named("resource", resource))
-        if self._entity is not None:
-            return entity_token(prefix, self._name, self._entity)
-        return namespace_token(prefix, self._name)
+        ```python
+        @users.cached("orders", scope="user_id", ttl=300)
+        async def load_orders(user_id: int, page: int = 1) -> list[Order]: ...
+        ```
 
-    def _place(self, resource: str) -> Place:
-        return place(self._backend.prefix, self._name, self._entity, named("resource", resource))
+        The decorated function has the same arguments and returns the same
+        type. A call with arguments it has seen returns what it kept, and
+        callers that ask for the same missing value at the same moment
+        share one call. Every argument counts, by name and with defaults
+        filled in, so `f(1)` and `f(user_id=1)` are one call. Invalidating
+        the resource covers every set of arguments.
 
-    def _keep(self, what: str, ttl: float | None) -> float:
-        if ttl is not None:
-            return lifetime(ttl)
-        if self._how.ttl is None:
-            msg = (
-                f"{what}() needs to know how long to keep the value: pass ttl=, or give "
-                "the namespace or the cache one."
-            )
-            raise TypeError(msg)
-        return self._how.ttl
+        Args:
+            resource: The name the values are kept under in this namespace.
+            scope: Which entity a call's value belongs to: the name of an
+                argument, or a function of the arguments it names. If it
+                gives `None` the call skips the cache: nothing is read or
+                kept, and observers are told `skip`. Leave it out on a
+                handle that has a scope already, or for values that belong
+                to no entity.
+            key: What the key is made from, when it is not every argument:
+                the names of those that count, or a function of the
+                arguments it names. Needed when an argument is something
+                like a database session, which cannot be part of a key.
+            ttl: How many seconds to keep each value. Defaults to the
+                namespace's, and then to the cache's.
+            type: The type the values are kept and come back as. Defaults
+                to what the function says it returns. `object`, or a
+                function that does not say, keeps plain JSON.
+
+        Raises:
+            TypeError: If no time to live was given anywhere; and, when the
+                function is decorated, if it is not async, `scope` or `key`
+                names something that is not one of its arguments, or what
+                it returns cannot be worked out or kept.
+            ValueError: If the resource is empty, or the time to live is
+                not more than zero and finite.
+        """
+        return decorators.cached(self._handle, resource, scope=scope, key=key, ttl=ttl, kind=type)
+
+    def invalidates[**P, T](
+        self, resource: str | None = None, *, scope: decorators.Scope | None = None
+    ) -> Callable[[decorators.AsyncFunction[P, T]], decorators.AsyncFunction[P, T]]:
+        """Invalidate what is cached here whenever an async function returns.
+
+        ```python
+        @users.invalidates("orders", scope="user_id")
+        async def place_order(user_id: int, order: Order) -> None: ...
+        ```
+
+        The function runs first. If it raises, nothing is invalidated.
+
+        Args:
+            resource: The resource to invalidate, or `None` for everything
+                of the entity, or of the namespace when there is no scope.
+            scope: Which entity the call was about, as for
+                [`cached`][paceapi.cache.namespace.Namespace.cached]. If it
+                gives `None`, nothing is invalidated and observers are told
+                `skip`.
+
+        Raises:
+            TypeError: When the function is decorated, if it is not async
+                or `scope` names something that is not one of its arguments.
+            ValueError: If the resource is empty.
+            Exception: When the function is called: whatever the store
+                raised, if it could not invalidate. The function has run by
+                then.
+        """
+        return decorators.invalidates(self._handle, resource, scope=scope)

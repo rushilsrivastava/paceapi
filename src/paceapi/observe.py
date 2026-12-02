@@ -76,7 +76,7 @@ class Observer(Protocol):
         ...
 
 
-type CacheOutcome = Literal["hit", "miss", "set", "delete", "invalidate", "purge"]
+type CacheOutcome = Literal["hit", "miss", "set", "delete", "invalidate", "purge", "skip"]
 """What a cache did: found a value or did not, kept one, removed one, or made
 everything at some level stale, with or without removing it from the store."""
 

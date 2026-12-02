@@ -4,6 +4,7 @@ Each `assert_type` fails type-checking if the API's types drift. The functions
 also run under pytest, so every example here is real, working code.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, assert_type
@@ -243,7 +244,9 @@ def test_cache_events_have_the_documented_types() -> None:
     assert_type(happened.namespace, str | None)
     assert_type(happened.entity, str | None)
     assert_type(happened.resource, str | None)
-    assert_type(happened.outcome, Literal["hit", "miss", "set", "delete", "invalidate", "purge"])
+    assert_type(
+        happened.outcome, Literal["hit", "miss", "set", "delete", "invalidate", "purge", "skip"]
+    )
     failed = CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))
     assert_type(failed.operation, Literal["get", "set", "delete", "invalidate", "purge"])
     assert_type(failed.error, Exception)
@@ -613,3 +616,41 @@ async def test_typed_cache_values_have_the_documented_types() -> None:
 
     # With no type declared, what comes back is whatever the serializer read.
     assert_type(await users.get_or_set("name", make_text, ttl=10), object)
+
+
+@pytest.mark.anyio
+async def test_cached_functions_keep_their_signatures() -> None:
+    users = Cache(ttl=60).namespace("user")
+
+    @users.cached("profile", scope="user_id", key=("user_id",), ttl=30)
+    async def load_profile(user_id: int, *, fresh: bool = False) -> _Profile:
+        return _Profile("Ada")
+
+    assert_type(await load_profile(1), _Profile)
+    assert_type(await load_profile(user_id=1, fresh=True), _Profile)
+    with pytest.raises(TypeError):
+        await load_profile()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+
+    def whose(user_id: int) -> int:
+        return user_id
+
+    @users.cached("names", scope=whose, key=whose, type=object)
+    async def names(user_id: int) -> list[str]:
+        return ["Ada"]
+
+    assert_type(await names(1), list[str])
+    # What comes back is a coroutine, as from any async function, so it can be made a task.
+    assert await asyncio.create_task(names(1)) == ["Ada"]
+
+    @users.invalidates("profile", scope="user_id")
+    async def rename(user_id: int, name: str) -> bool:
+        return True
+
+    assert_type(await rename(1, "Countess"), bool)
+    with pytest.raises(TypeError):
+        await rename(1)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+
+    @users.scope(1).invalidates()
+    async def close() -> None: ...
+
+    assert_type(await close(), None)
