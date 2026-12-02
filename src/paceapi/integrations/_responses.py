@@ -14,9 +14,9 @@ from starlette.responses import Response
 from paceapi._signatures import evaluated
 from paceapi.cache._checks import named
 from paceapi.cache._declared import Key, Scope, chosen, keyed, one_scope, returned, typed
+from paceapi.cache._decorators import AsyncFunction, EndpointDecorator
 from paceapi.cache._handle import Handle
 from paceapi.cache._http import cache_control
-from paceapi.cache.decorators import AsyncFunction, EndpointDecorator
 from paceapi.integrations._kept_responses import Said
 from paceapi.integrations._kept_route import KeptRoute
 from paceapi.integrations._response_options import (

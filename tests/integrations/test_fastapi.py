@@ -17,8 +17,9 @@ from paceapi.ratelimit.limiter import RateLimitDependency
 from paceapi.testing import FrozenClock
 
 if TYPE_CHECKING:
-    from paceapi.policies import MissingKeyPolicy
     from collections.abc import Awaitable, Callable
+
+    from paceapi.policies import MissingKeyPolicy
 
 
 class Scopes:

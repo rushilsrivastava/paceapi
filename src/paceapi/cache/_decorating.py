@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Sequence
 
-from paceapi.cache import decorators
+from paceapi.cache import _decorators as decorators
 from paceapi.cache._handle import Handle
 
 

@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import final, overload
 
-from paceapi.cache import decorators
+from paceapi.cache import _decorators as decorators
 from paceapi.cache._checks import entity_text
 from paceapi.cache._decorating import Decorating
 from paceapi.cache._handle import Handle

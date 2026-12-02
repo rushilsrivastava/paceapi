@@ -14,6 +14,7 @@ import importlib
 import inspect
 import re
 import sys
+import textwrap
 from pathlib import Path
 from types import ModuleType
 from typing import cast
@@ -94,7 +95,37 @@ def members(cls: type) -> list[str]:
                 found[name] = name + shape(value)
             else:
                 found.setdefault(name, f"{name}: an attribute")
+        for name in set_when_made(owner):
+            found.setdefault(name, f"{name}: an attribute")
     return [found[name] for name in sorted(found)]
+
+
+def set_when_made(owner: type) -> list[str]:
+    """The public attributes a class's own `__init__` sets on the object it makes."""
+    made = vars(owner).get("__init__")
+    if not inspect.isfunction(made):
+        return []
+    try:
+        source = textwrap.dedent(inspect.getsource(made))
+    except OSError:  # written by `dataclass`, whose fields are listed already
+        return []
+    names: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        names.extend(
+            target.attr
+            for target in targets
+            if isinstance(target, ast.Attribute)
+            and isinstance(target.value, ast.Name)
+            and target.value.id == "self"
+            and not target.attr.startswith("_")
+        )
+    return names
 
 
 def described(name: str, value: object) -> list[str]:
@@ -141,6 +172,13 @@ def test_what_the_package_exports_is_the_very_thing_the_reference_documents() ->
         homes = [module for module in modules if name in defined_in(module)]
         assert homes, name
         assert all(getattr(paceapi, name) is getattr(home, name) for home in homes), name
+
+
+def test_attributes_set_when_an_object_is_made_are_in_the_listing() -> None:
+    # `deadline.seconds` and `limiter.header_style` are public, and no class body names them.
+    assert "    seconds: an attribute" in described("Deadline", paceapi.Deadline)
+    assert "    header_style: an attribute" in described("Limiter", paceapi.Limiter)
+    assert not [line for line in described("Limiter", paceapi.Limiter) if "_report" in line]
 
 
 def test_a_shape_says_what_kind_each_parameter_is() -> None:

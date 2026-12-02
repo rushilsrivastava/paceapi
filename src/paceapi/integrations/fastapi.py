@@ -22,6 +22,10 @@ from paceapi.ratelimit.limiter import (
 )
 from paceapi.rates import RateLike, as_rate
 
+__all__ = [
+    "too_many_requests",
+]
+
 
 def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are independent
     limiter: Limiter,

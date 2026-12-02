@@ -43,7 +43,7 @@ from paceapi import (
 from paceapi.cache.namespace import Namespace
 from paceapi.cache.serializers import JSONSerializer, PickleSerializer, Serializer
 from paceapi.clock import Clock
-from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
+from paceapi.integrations.fastapi import too_many_requests
 from paceapi.integrations.otel import OTelObserver
 from paceapi.integrations.starlette import (
     CoalescingMiddleware,
@@ -51,7 +51,7 @@ from paceapi.integrations.starlette import (
     RateLimitMiddleware,
     ResponseCacheMiddleware,
 )
-from paceapi.keys import ConnectionKey, Key, address_alone, resolve, takes_connection
+from paceapi.keys import ConnectionKey, Key
 from paceapi.observe import (
     CacheErrorEvent,
     CacheEvent,
@@ -78,7 +78,6 @@ from paceapi.stores.limiting import (
 )
 from paceapi.stores.redis import RedisStore
 from paceapi.testing import FrozenClock
-from paceapi.traffic.concurrency import Slot
 
 
 def test_version_is_a_str() -> None:
@@ -378,9 +377,6 @@ async def test_keys_have_the_documented_types() -> None:
     assert callable(_as_key(combine(_user_key, client_ip)))
     assert _as_connection_key(paceapi.authenticated_user) is paceapi.authenticated_user
     assert_type(await paceapi.authenticated_user(connection), str | None)
-    assert_type(await resolve(first_of(tenant, client_ip), connection), str | None)
-    assert_type(takes_connection(client_ip), bool)
-    assert_type(address_alone(first_of(tenant, client_ip)), bool)
 
 
 def test_limits_have_the_documented_types() -> None:
@@ -438,11 +434,14 @@ def test_the_opentelemetry_observer_has_the_documented_types() -> None:
 
 def test_the_fastapi_integration_has_the_documented_types() -> None:
     limiter = Limiter()
-    built = rate_limit(
-        limiter, ["5/minute"], key=client_ip, cost=1, scope=None, on_missing_key="raise"
-    )
+    built = limiter.limit("5/minute", key=client_ip, cost=1, scope=None, on_missing_key="raise")
     assert_type(built, RateLimitDependency)
-    assert list(keys_signature([client_ip, _user_key]).parameters) == ["key0", "key1"]
+    assert_type(paceapi.Slot(None), paceapi.Slot)
+    assert_type(paceapi.XRateLimitHeaders(), paceapi.XRateLimitHeaders)
+    assert_type(paceapi.IETFRateLimitHeaders(), paceapi.IETFRateLimitHeaders)
+    assert_type(paceapi.JSONSerializer(), paceapi.JSONSerializer)
+    assert_type(paceapi.PickleSerializer(), paceapi.PickleSerializer)
+    assert_type(paceapi.Cache().namespace("user"), paceapi.Namespace)
 
 
 def test_the_documented_429_is_what_fastapi_takes_as_responses() -> None:
@@ -804,7 +803,7 @@ async def test_a_concurrency_limit_gives_places_and_keeps_an_endpoints_type() ->
     assert_type(limit.wait, float)
     assert_type(limit.in_flight, int)
     place = await limit.acquire("user:1")
-    assert_type(place, Slot | None)
+    assert_type(place, paceapi.Slot | None)
     assert place is not None
     assert_type(place.release(), None)
 
@@ -861,7 +860,7 @@ def test_a_load_shedder_admits_or_turns_away() -> None:
     assert_type(shedder.in_flight, int)
     assert_type(shedder.retry_after, float)
     place = shedder.admit("anonymous")
-    assert_type(place, Slot | None)
+    assert_type(place, paceapi.Slot | None)
     error = paceapi.Overloaded(shedder)
     assert_type(error.shedder, paceapi.LoadShedder)
     with shedder.disabled() as nothing:

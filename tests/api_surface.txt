@@ -9,23 +9,29 @@ paceapi
   Decision
   FixedWindow
   HOUR
+  IETFRateLimitHeaders
   InvalidRateError
+  JSONSerializer
   Limiter
   LoadShedder
   MINUTE
   MemoryStore
   Meter
   MissingKeyError
+  Namespace
   Overloaded
   PaceError
+  PickleSerializer
   Rate
   RateLimitExceeded
   RequestHeader
   SECOND
   SlidingWindow
+  Slot
   StoreUnavailableError
   TieredStore
   TokenBucket
+  XRateLimitHeaders
   __version__
   authenticated_user
   client_ip
@@ -38,6 +44,7 @@ paceapi.ratelimit.limiter
     __init__(self, store=…, *, algorithm=…, clock=…, prefix=…, enabled=…, on_store_error=…, observers=…, header_style=…, store_timeout=…, store_cooldown=…, fallback=…)
     disabled(self)
     enabled: a property, settable
+    header_style: an attribute
     hit(self, key, *rates, cost=…, scope=…, force=…)
     limit(self, *rates, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
     limited(self, *rates, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
@@ -107,9 +114,9 @@ paceapi.traffic.concurrency
     enabled: a property, settable
     held(self, *, key=…, on_missing_key=…)
     in_flight: a property
-  class HeldEndpoint
-    __call__(*args, **kwds)
-  Key: a type
+    limit: an attribute
+    retry_after: an attribute
+    wait: an attribute
   class Slot
     __init__(self, let_go)
     release(self)
@@ -120,6 +127,7 @@ paceapi.traffic.deadline
     disabled(self)
     enabled: a property, settable
     enforced(self)
+    seconds: an attribute
 
 paceapi.traffic.shed
   class LoadShedder
@@ -129,19 +137,20 @@ paceapi.traffic.shed
     enabled: a property, settable
     in_flight: a property
     load: a property
+    retry_after: an attribute
 
 paceapi.traffic.exceeded
   class ConcurrencyLimitExceeded
     __init__(self, limit, *, headers=…)
+    limit: an attribute
   class DeadlineExceeded
     __init__(self, deadline, *, headers=…)
+    deadline: an attribute
   class Overloaded
     __init__(self, shedder, *, headers=…)
+    shedder: an attribute
 
 paceapi.integrations.fastapi
-  keys_signature(keys)
-  meter(limiter, rates, *, key, scope, on_missing_key)
-  rate_limit(limiter, rates, *, key, cost, scope, on_missing_key, count=…, failures=…)
   too_many_requests(*limiters)
 
 paceapi.integrations.starlette
@@ -174,13 +183,10 @@ paceapi.keys
     __call__(self, connection)
     __init__(self, name)
     name: a field
-  address_alone(key)
   authenticated_user(connection)
   client_ip: ClientIP
   combine(*keys)
   first_of(*keys)
-  resolve(key, connection)
-  takes_connection(key)
 
 paceapi.ratelimit.headers
   class HeaderStyle
@@ -195,6 +201,7 @@ paceapi.ratelimit.headers
 paceapi.ratelimit.exceeded
   class RateLimitExceeded
     __init__(self, decision, *, headers=…)
+    decision: an attribute
 
 paceapi.rates
   DAY: float

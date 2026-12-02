@@ -10,6 +10,11 @@ from typing import Final, Protocol, final, overload
 
 from paceapi.policies import MissingKeyPolicy
 
+__all__ = [
+    "ConcurrencyLimit",
+    "Slot",
+]
+
 type Key = str | Callable[..., str | int | None]
 """Whose place a request takes: the name of an argument of its endpoint, or a function of some."""
 

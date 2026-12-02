@@ -1,6 +1,6 @@
 # API reference
 
-Core symbols are re-exported directly from `paceapi`: `Limiter`, `Cache`, `ConcurrencyLimit`, `Deadline`, `LoadShedder`, `Rate`, unit constants, built-in keys, `Decision`, the three algorithms, `MemoryStore`, `TieredStore`, and exception classes. ASGI middleware lives in `paceapi.integrations.starlette`.
+Core symbols are re-exported directly from `paceapi`: `Limiter`, `Meter`, `Cache`, `Namespace`, `ConcurrencyLimit`, `Slot`, `Deadline`, `LoadShedder`, `Rate`, unit constants, built-in keys, `Decision`, the three algorithms, both header styles, both serializers, `MemoryStore`, `TieredStore`, and exception classes. ASGI middleware lives in `paceapi.integrations.starlette`.
 
 ## Limiter
 
