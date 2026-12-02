@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import cast
 
@@ -56,7 +57,7 @@ class TestTheSQLiteStore(LimiterStoreContract):
         for key in ("a", "b", "c"):
             await store.apply([Bucket(key, FixedWindow(), rate)], cost=1, force=False, now=0.0)
         await store.apply([Bucket("d", FixedWindow(), rate)], cost=1, force=False, now=60.0)
-        with sqlite3.connect(tmp_path / "limits.db") as db:
+        with closing(sqlite3.connect(tmp_path / "limits.db")) as db:
             assert [key for (key,) in db.execute("SELECT key FROM buckets")] == ["d"]
 
     async def test_a_state_that_says_nothing_is_not_kept_for_a_clock_set_back_to_find(
@@ -83,7 +84,7 @@ async def test_what_has_run_out_is_found_without_reading_every_row(tmp_path: Pat
     # that reads the whole table, and a busy store is then slower than its limiter waits.
     store = sqlite_store.SQLiteStore(tmp_path / "limits.db")
     await store.apply([Bucket("k", FixedWindow(), Rate(1, 10.0))], cost=1, force=False, now=0.0)
-    with sqlite3.connect(tmp_path / "limits.db") as db:
+    with closing(sqlite3.connect(tmp_path / "limits.db")) as db:
         plan = db.execute("EXPLAIN QUERY PLAN DELETE FROM buckets WHERE expires <= 5").fetchall()
     assert any("INDEX" in str(step[-1]) for step in plan)
 
