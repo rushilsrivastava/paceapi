@@ -24,6 +24,8 @@ def test_public_api_is_exactly_what_all_declares() -> None:
         "ClientIP",
         "ConcurrencyLimit",
         "ConcurrencyLimitExceeded",
+        "Deadline",
+        "DeadlineExceeded",
         "Decision",
         "FixedWindow",
         "InvalidRateError",

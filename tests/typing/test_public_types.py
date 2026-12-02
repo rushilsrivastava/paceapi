@@ -798,3 +798,28 @@ async def test_a_concurrency_limit_gives_places_and_keeps_an_endpoints_type() ->
     # A limit is a whole number of places.
     with pytest.raises(TypeError, match="limit must be a whole number"):
         paceapi.ConcurrencyLimit("2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.anyio
+async def test_a_deadline_keeps_an_endpoints_type() -> None:
+    deadline = paceapi.Deadline(5)
+    assert_type(deadline.seconds, float)
+    assert_type(deadline.enabled, bool)
+
+    @deadline.enforced()
+    async def report(user_id: int, month: str = "2026-11") -> dict[str, int]:
+        return {month: user_id}
+
+    assert_type(await report(1, month="2026-12"), dict[str, int])
+    error = paceapi.DeadlineExceeded(deadline)
+    assert_type(error.deadline, paceapi.Deadline)
+    with deadline.disabled() as nothing:
+        assert_type(nothing, None)
+
+    def plain(user_id: int) -> str:
+        return str(user_id)
+
+    # Work in a thread cannot be stopped, so an endpoint that is not async is refused:
+    # by the type checkers, and when it is decorated.
+    with pytest.raises(TypeError, match="is not async"):
+        deadline.enforced()(plain)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
