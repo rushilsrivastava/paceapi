@@ -203,12 +203,12 @@ class Limiter:
         self, key: str, scope: str, buckets: Sequence[Bucket], *, cost: int, force: bool
     ) -> Decision:
         now = None if self._clock is None else self._clock.now()
-        counted = await self._guard.apply(buckets, cost=cost, force=force, now=now)
+        counted, seconds = await self._guard.apply(buckets, cost=cost, force=force, now=now)
         if isinstance(counted, Decision):  # the store failed, and this is the policy's answer
             return counted
         decision = combine(counted)
         if self._observers:
-            event = DecisionEvent(key, scope, cost, decision, forced=force)
+            event = DecisionEvent(key, scope, cost, decision, forced=force, store_seconds=seconds)
             self._tell(lambda observer: observer.on_decision(event))
         return decision
 

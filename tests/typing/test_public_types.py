@@ -135,11 +135,13 @@ def test_events_have_the_documented_types() -> None:
     assert_type(happened.cost, int)
     assert_type(happened.decision, Decision)
     assert_type(happened.forced, bool)
+    assert_type(happened.store_seconds, float | None)
     assert_type(DecisionEvent("user:1", "search", 1, decision, forced=True), DecisionEvent)
     failed = StoreErrorEvent(RuntimeError("down"), "allow")
     assert_type(failed.error, Exception)
     assert_type(failed.outcome, Literal["allow", "deny", "raise", "fallback"])
     assert_type(failed.asked, bool)
+    assert_type(failed.store_seconds, float | None)
     assert_type(StoreErrorEvent(RuntimeError("down"), "allow", asked=False), StoreErrorEvent)
 
 

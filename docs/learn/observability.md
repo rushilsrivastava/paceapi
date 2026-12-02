@@ -96,13 +96,21 @@ describes, before or after the observer is made. Until they are, the observer
 counts nothing and costs next to nothing. One observer can be given to every
 limiter you have.
 
-| Counter | Attributes |
+| Instrument | Attributes |
 |---|---|
 | `paceapi.rate_limit.decisions` | `paceapi.rate_limit.scope`, `paceapi.rate_limit.rate` (such as `100/60s`), `paceapi.rate_limit.result` (`allowed` or `denied`), and `paceapi.rate_limit.kind`: `count`, `look` or `charge`, the three kinds above |
+| `paceapi.rate_limit.store.duration` (a histogram, in seconds) | `error.type` on a call that failed, and nothing otherwise |
 | `paceapi.rate_limit.store.errors` | `paceapi.rate_limit.store.outcome` (`allow`, `deny`, `raise` or `fallback`), `paceapi.rate_limit.store.asked` (false for a request answered while the store was being left alone) and `error.type`, the exception's class, with its module unless it is built in |
 
 Requests turned away are the decisions with a kind of `count` and a result of
 `denied`.
+
+The histogram is how long each call to the store took: the call alone, without
+any wait in line for it. It comes from `store_seconds` on both kinds of event,
+which is `None` for a store in memory, where there is nothing to time. A store
+that is getting slow shows here before it shows as timeouts. Its buckets run
+from half a millisecond to five seconds; before OpenTelemetry 1.30 an
+instrument could not say which buckets suit it, so set them with a view there.
 
 A request that is turned away also marks the span it happened in, if your app
 traces its requests, with `paceapi.rate_limit.result`, `paceapi.rate_limit.scope`

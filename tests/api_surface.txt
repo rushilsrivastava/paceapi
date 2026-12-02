@@ -318,20 +318,22 @@ paceapi.observe
   CacheOperation: a type
   CacheOutcome: a type
   class DecisionEvent
-    __init__(self, key, scope, cost, decision, forced=…)
+    __init__(self, key, scope, cost, decision, forced=…, store_seconds=…)
     cost: a field
     decision: a field
     forced: a field
     key: a field
     scope: a field
+    store_seconds: a field
   class Observer
     on_decision(self, event)
     on_store_error(self, event)
   class StoreErrorEvent
-    __init__(self, error, outcome, asked=…)
+    __init__(self, error, outcome, asked=…, store_seconds=…)
     asked: a field
     error: a field
     outcome: a field
+    store_seconds: a field
   StoreErrorOutcome: a type
   StoreErrorPolicy: a type
 

@@ -5,13 +5,13 @@ This module needs OpenTelemetry's API, which a recent FastAPI installs and
 imports it.
 """
 
-from typing import cast, final
+from typing import Final, cast, final
 
 from paceapi import __version__
 from paceapi.observe import DecisionEvent, StoreErrorEvent
 
 try:
-    from opentelemetry.metrics import MeterProvider, get_meter
+    from opentelemetry.metrics import Histogram, Meter, MeterProvider, get_meter
     from opentelemetry.trace import get_current_span
 except ModuleNotFoundError as _error:
     # Several packages share the name `opentelemetry`, so the API can be missing
@@ -22,6 +22,40 @@ except ModuleNotFoundError as _error:
         "OTelObserver needs OpenTelemetry's API. Install it with: pip install 'paceapi[otel]'"
     )
     raise ImportError(_needs_otel) from None
+
+
+_BOUNDARIES: Final = (
+    0.0005,
+    0.001,
+    0.0025,
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    1.0,
+    2.5,
+    5.0,
+)
+"""Where the buckets of the store's latency end, in seconds: from half a millisecond up."""
+
+
+def _duration(meter: Meter) -> Histogram:
+    """The histogram of how long a store takes, with boundaries that suit one."""
+    name, said = (
+        "paceapi.rate_limit.store.duration",
+        "How long a call to a rate limiter's store took.",
+    )
+    try:
+        return meter.create_histogram(
+            name, unit="s", description=said, explicit_bucket_boundaries_advisory=_BOUNDARIES
+        )
+    except TypeError:
+        # Before OpenTelemetry 1.30 an instrument could not say which boundaries suit
+        # it. The SDK's own are for milliseconds: there, a view sets them.
+        return meter.create_histogram(name, unit="s", description=said)
 
 
 @final
@@ -52,6 +86,11 @@ class OTelObserver:
       one is false where the store was being left alone and was not
       asked: count those where it is true for the calls that failed. It
       is not a count of requests, which can ask a limiter more than once.
+    - `paceapi.rate_limit.store.duration`, a histogram of how long each
+      call to the store took, in seconds, with `error.type` on a call
+      that failed. A store in memory is not timed. Its buckets run from
+      half a millisecond to five seconds. Before OpenTelemetry 1.30 an
+      instrument could not say so, and a view of your own sets them.
 
     A request that is turned away also marks the span it happened in, if
     one is being recorded, with `paceapi.rate_limit.result`, and the scope
@@ -88,6 +127,7 @@ class OTelObserver:
             unit="{error}",
             description="Times a rate limiter's store did not count, because it has failed.",
         )
+        self._duration = _duration(meter)
 
     def on_decision(self, event: DecisionEvent) -> None:
         """Count a decision, and mark the current span if a request was turned away."""
@@ -100,6 +140,8 @@ class OTelObserver:
         if self._rate:
             told["paceapi.rate_limit.rate"] = str(decision.rate)
         self._decisions.add(1, {**told, "paceapi.rate_limit.kind": kind})
+        if event.store_seconds is not None:
+            self._duration.record(event.store_seconds)
         if kind == "count" and not decision.allowed:
             span = get_current_span()
             # A span that has ended, as the request's has for a task that
@@ -120,3 +162,5 @@ class OTelObserver:
             "error.type": name,
         }
         self._errors.add(1, told)
+        if event.store_seconds is not None:
+            self._duration.record(event.store_seconds, {"error.type": name})
