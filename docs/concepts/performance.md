@@ -44,15 +44,18 @@ which are in the repository so that you can run them on your own machine.
 
 - **A hit in memory takes about ten microseconds.** A hit in Redis is one
   round trip, as a count is.
-- **A miss costs several times a hit**, before whatever the load itself costs,
-  which here is nothing. The load is run so that whoever asks meanwhile waits
-  for it, and what it gives is turned into bytes and written. In Redis that
-  is a read and then a write: two round trips.
+- **A miss costs more than a hit**, before whatever the load itself costs,
+  which here is nothing: several times as much in memory, and about twice in
+  Redis. The load is run so that whoever asks meanwhile waits for it, and
+  what it gives is turned into bytes and written. In Redis that is a read
+  and then a write: two round trips.
 - **A response that is kept is not free.** The route here does no work, so
-  the cache has nothing to save and only its own cost shows: about 30
-  microseconds on the route, and about 20 in front of the app, where FastAPI
-  is not reached at all. A cache pays for itself when the endpoint costs more
-  than that, which is any endpoint that asks a database.
+  the cache has almost nothing to save. Kept on the route, it adds about 30
+  microseconds, all of them its own cost. Kept in front of the app, where
+  FastAPI is not reached at all, the request takes about 20 longer than the
+  bare route: the cache's cost, less the little it saved. A cache pays for
+  itself when the endpoint costs more than that, which is any endpoint that
+  asks a database.
 
 ## Traffic management
 

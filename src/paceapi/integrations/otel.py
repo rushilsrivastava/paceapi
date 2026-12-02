@@ -70,7 +70,7 @@ class OTelObserver:
     exporter, before or after this is made, it counts nothing and costs next
     to nothing. One observer can be given to every limiter you have.
 
-    Two counters are kept:
+    Two counters and a histogram are kept:
 
     - `paceapi.rate_limit.decisions`, with the attributes
       `paceapi.rate_limit.scope`, `paceapi.rate_limit.rate`,

@@ -71,9 +71,10 @@ class StoreErrorEvent:
             is answered without it: those say `False`. The events that
             say `True` are the calls to the store that failed.
         store_seconds: How long the call took before it failed, in
-            seconds. For a call that was given up on, about the
-            limiter's `store_timeout`. `None` where the store was not
-            asked.
+            seconds. For a call that was given up on, the limiter's
+            `store_timeout` and whatever the call then took to let go.
+            `None` where the store was not asked, and for a store in
+            memory, which is not timed.
     """
 
     error: Exception
