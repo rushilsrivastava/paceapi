@@ -122,6 +122,40 @@ def test_read_from_another_thread_it_is_what_the_loop_being_measured_would_say()
     run(scenario)
 
 
+def test_a_loop_that_has_stopped_is_not_late_however_long_ago_it_stopped() -> None:
+    # A test client that runs one request on a loop and closes it leaves the timer due
+    # for ever. Read from a thread afterwards, that looked like a loop held up for as
+    # long as the process had been idle since, and a shedder turned requests away for it.
+    lag = Lag(every=0.1)
+
+    async def scenario(loop: Stepped) -> None:
+        lag.read()
+        loop.now += 0.1
+        await turns()
+        loop.now += 0.35  # overdue when the loop stops, and never to run
+
+    run(scenario)
+    assert lag.read() == 0.0
+
+
+def test_a_reading_from_a_thread_keeps_what_the_loop_last_measured() -> None:
+    async def scenario(loop: Stepped) -> None:
+        lag = Lag(every=0.1)
+        lag.read()
+        loop.now += 0.1
+        await turns()
+        loop.now += 0.35
+        await turns()  # the overdue timer has run, noted how late it was, and set the next
+        seen: list[float] = []
+        reader = threading.Thread(target=lambda: seen.append(lag.read()))
+        reader.start()
+        reader.join()
+        # The next timer is not due yet, so nothing is overdue: this is what was measured.
+        assert seen == [pytest.approx(0.25)]
+
+    run(scenario)
+
+
 def test_where_no_loop_is_running_there_is_none_to_be_late() -> None:
     # As when something that is not async reads a shedder's load, for a metric.
     lag = Lag()
