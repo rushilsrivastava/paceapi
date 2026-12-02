@@ -181,3 +181,21 @@ async def test_a_deadline_that_passes_at_the_store_says_nothing_of_a_line(
     said = [record.getMessage() for record in caplog.records]
     assert len(said) == 1
     assert "stopped by their deadline" in said[0]
+
+
+async def test_a_request_that_came_late_to_the_store_says_nothing_of_a_line(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # It stood in no line. Its time went on work of its own, and that is nobody's
+    # doing but the request's.
+    limiter = Limiter(Queued(Steady(0.05), room=4), store_timeout=30)
+
+    async def request() -> None:
+        async with asyncio.timeout(0.1) as running:
+            with under(running):
+                await asyncio.sleep(0.08)
+                await limiter.hit("user:2", "100/minute")
+
+    with caplog.at_level(logging.WARNING, logger="paceapi"), pytest.raises(TimeoutError):
+        await request()
+    assert caplog.records == []
