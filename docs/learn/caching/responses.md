@@ -100,7 +100,11 @@ happen for every request.
 - **`Cache-Control`**, from `client_ttl=` and `private=`. One that the
   endpoint set stands, with `private` added if the route says so.
   `client_ttl` is how long whoever receives the response may keep it, and is
-  apart from `ttl`, which is how long the server does.
+  apart from `ttl`, which is how long the server does. A browser keeps a
+  response by its address unless `Vary` says more. So where a response that
+  is one user's has a `client_ttl`, name the header that says who is asking
+  in `vary=`, as the example above does. Without it, the next person to sign
+  in on that browser within that time is shown the last one's.
 - **`Vary`**, with the headers named in `vary=` added to any the response has.
 - **`Cache-Status`**, which says what the cache did:
 

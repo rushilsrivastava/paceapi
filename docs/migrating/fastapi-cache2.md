@@ -123,12 +123,19 @@ And a coder becomes a serializer, on the namespace that needs it:
 - **Other methods can be kept.** fastapi-cache2 keeps `GET` only. paceapi keeps
   `GET` and `HEAD`, and any method named in `methods=`, with a `key=` for one
   that has a body.
-- **A failing store is quieter.** Both treat it as a miss. fastapi-cache2 logs
-  a warning for each request that meets it, and paceapi logs once a minute
-  while it lasts and tells the cache's observers each time.
+- **A failing store is quieter.** For a read, both treat it as a miss.
+  fastapi-cache2 logs a warning for each request that meets it, and paceapi
+  logs once a minute while it lasts and tells the cache's observers each
+  time. A change is not a read. In both, clearing or invalidating raises
+  what the store raised. `@ns.invalidates` does it once the endpoint has
+  returned, so the endpoint's own write stands and its caller is answered
+  with the error, and knows that what is kept may be out of date.
 - **The cache starts empty.** The two libraries keep their values under
-  different names, so nothing carries over. What fastapi-cache2 kept runs out
-  by itself.
+  different names, so nothing carries over. What fastapi-cache2 kept with an
+  `expire` runs out by itself. What it kept with none, which is what it does
+  unless `init` or the decorator was given one, stays in Redis until it is
+  deleted: once the old app is no longer running, delete the keys under the
+  prefix you gave `FastAPICache.init`.
 
 ## What has no equivalent
 

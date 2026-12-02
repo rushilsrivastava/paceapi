@@ -111,3 +111,8 @@ writes are.
 call, and nothing kept before it is served again. It does not have to be
 followed by anything. [Deploys and schema changes](deploys.md) says why a
 deploy does not need it.
+
+With a [`TieredStore`](first-steps.md#memory-in-front-of-redis) there is a
+moment to wait out. Every other process may go on answering from the copy in
+its own memory for up to `local_ttl` seconds, two by default, after the call
+has returned.

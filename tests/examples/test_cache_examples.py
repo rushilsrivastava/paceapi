@@ -124,12 +124,16 @@ def test_from_fastapi_cache_keeps_what_the_app_kept_before() -> None:
         mine = client.get("/me/saved", headers=ada)
         assert mine.json() == []
         assert mine.headers["cache-control"] == "private, max-age=30"
+        assert mine.headers["vary"] == "Authorization"  # a browser keeps it for them alone
         assert client.get("/me/saved", headers=grace).json() == []
         assert client.get("/me/saved").status_code == 401
         client.put("/me/saved/2", headers=ada)
         assert client.get("/me/saved", headers=ada).json() == [{"id": 2, "title": "Cups"}]
         assert client.get("/me/saved", headers=grace).json() == []
         assert db.reads == ["saved by 1", "saved by 2", "saved by 1"]
+        # An article that is not there is not saved, and their list still reads.
+        assert client.put("/me/saved/3", headers=ada).status_code == 404
+        assert client.get("/me/saved", headers=ada).json() == [{"id": 2, "title": "Cups"}]
         db.reads.clear()
 
         # A namespace cleared for everyone.

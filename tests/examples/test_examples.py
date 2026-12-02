@@ -156,6 +156,9 @@ def test_cache_responses_keeps_each_users_response_and_drops_it_when_they_change
         first = client.get("/preferences", headers=ada)
         assert first.json() == {"theme": "light", "language": "en"}
         assert first.headers["cache-control"] == "private, max-age=30"
+        # A browser keeps it for half a minute, and for whoever sent this header only:
+        # not for the next person to sign in on it.
+        assert first.headers["vary"] == "Authorization"
         assert first.headers["cache-status"] == "paceapi; fwd=miss; stored"
         again = client.get("/preferences", headers=ada)
         assert again.json() == first.json()

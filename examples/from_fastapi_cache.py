@@ -75,7 +75,7 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     # --8<-- [start:per_user]
     # Was: @cache(expire=300, namespace="saved", key_builder=a_builder_that_read_the_user)
     @app.get("/me/saved")
-    @users.response("saved", scope=user_id, client_ttl=30, private=True)
+    @users.response("saved", scope=user_id, client_ttl=30, private=True, vary=["Authorization"])
     async def saved(user: CurrentUser) -> list[Article]:
         return await db.saved_by(user.id)
 
@@ -86,9 +86,12 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     @app.put("/me/saved/{article_id}")
     @users.invalidates("saved", scope=user_id)
     async def save(user: CurrentUser, article_id: int) -> list[int]:
+        if article_id not in db.articles:
+            raise HTTPException(404, "No such article")
         db.saved.setdefault(user.id, []).append(article_id)
         return db.saved[user.id]
 
+    # In an app of your own this is behind whatever lets only an administrator in.
     @app.post("/admin/articles/refresh")
     async def refresh_articles() -> None:
         # Was a call to FastAPICache.clear, with the namespace "articles".

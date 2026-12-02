@@ -60,7 +60,9 @@ request:
   it. One slow call is made by nobody in particular, where everyone who asked
   in the meantime would have made it.
 - **`refresh_after=`**: from this age, a value that is still in its time is
-  returned and replaced the same way. One in steady use never runs out.
+  returned and replaced the same way. One in steady use never runs out, as
+  long as the next is made before the old one's time is up: leave more
+  between `refresh_after` and `ttl` than the function takes.
 
 With `lock=True` as well, one process replaces the value and the others leave
 it to it.

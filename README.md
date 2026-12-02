@@ -145,9 +145,10 @@ And for caching:
 - **Deploys that clear nothing:** a release keeps its own values, so two
   releases side by side never read each other's.
 - **A value made once:** with `@ns.cached` or `get_or_set`, a missing value
-  is made once however many requests ask for it together, once across
-  processes with a lock, and a value that is running out can be served while
-  the next is made.
+  is made once in a process however many requests ask for it together. A
+  lock makes that one process among many, for as long as the others are
+  willing to wait. A value that is running out can be served while the next
+  is made.
 - **In front of the whole app too:** a middleware keeps what is the same
   for everyone, and answers without the app being reached.
 - **Shared by every process:** the same Redis store, tested against Redis 7,
