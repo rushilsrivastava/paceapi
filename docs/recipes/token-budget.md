@@ -49,6 +49,10 @@ whoever made it is cancelled while the store is being asked.
   the request then fails, as the streamed reply does.
 - **Key the budget on a caller you have checked.** Keyed on whatever a header
   says, every made-up value is a new caller with a full budget.
+- **Give the budget a scope.** A limit or a meter with no `scope` counts for
+  each route apart, which is right for "five searches a minute" and wrong for
+  a budget: a customer who had spent it on one route would have another on
+  the next. The scope is what makes it one.
 - **The headers show the balance on the way in**, before this request's cost.
 
 The whole app is in

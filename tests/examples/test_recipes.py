@@ -124,6 +124,22 @@ async def hang_up_after_two_words(app: FastAPI, spec: str) -> None:
     await asyncio.sleep(0.1)  # whatever the app left running has finished
 
 
+def test_one_budget_is_spent_on_both_routes() -> None:
+    # The budget is a customer's, whichever route spends it. Without a scope each route
+    # would keep a budget of its own, and a customer in debt on one would have the other.
+    app = load("token_budget").create_app(Limiter(algorithm=TokenBucket()))
+    acme = {"X-Api-Key": "acme-key"}
+    with TestClient(app) as client:
+        for _ in range(3):  # 400 tokens a reply: the third leaves 200 owing
+            assert client.post("/chat", json={"prompt": "hello"}, headers=acme).status_code == 200
+        streamed = client.post("/chat/stream", json={"prompt": "one two"}, headers=acme)
+        assert streamed.status_code == 429
+        globex = client.post(
+            "/chat/stream", json={"prompt": "one two"}, headers={"X-Api-Key": "globex-key"}
+        )
+        assert globex.status_code == 200  # another customer's budget is untouched
+
+
 @pytest.mark.anyio
 async def test_a_reply_streamed_to_the_end_is_charged_in_full() -> None:
     limiter = Limiter(Slow(), algorithm=TokenBucket())
@@ -133,7 +149,7 @@ async def test_a_reply_streamed_to_the_end_is_charged_in_full() -> None:
             "/chat/stream", json={"prompt": "one two three"}, headers={"X-Api-Key": "acme-key"}
         )
     assert (reply.status_code, reply.text) == (200, "ONE TWO THREE ")
-    left = await limiter.hit("customer:acme", "1000/day", cost=0, scope="POST /chat/stream")
+    left = await limiter.hit("customer:acme", "1000/day", cost=0, scope="tokens")
     assert left.remaining == 700
 
 
@@ -145,5 +161,5 @@ async def test_a_caller_who_hangs_up_is_charged_for_what_was_sent(spec: str, cha
     app = load("token_budget").create_app(limiter)
     assert isinstance(app, FastAPI)
     await hang_up_after_two_words(app, spec)
-    left = await limiter.hit("customer:acme", "1000/day", cost=0, scope="POST /chat/stream")
+    left = await limiter.hit("customer:acme", "1000/day", cost=0, scope="tokens")
     assert 1000 - left.remaining == charged
