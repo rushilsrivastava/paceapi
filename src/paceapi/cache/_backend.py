@@ -1,13 +1,15 @@
 """What every handle of one cache shares: its store, its clock, its prefix and who is watching."""
 
+import asyncio
 import logging
 import math
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from typing import Final, final
 
 from paceapi.cache._names import Place
 from paceapi.clock import Clock
+from paceapi.flight import Flight
 from paceapi.observe import (
     CacheErrorEvent,
     CacheEvent,
@@ -20,8 +22,17 @@ from paceapi.stores.caching import CacheStore
 _LOG_EVERY: Final = 60.0
 """A store that keeps failing is logged once in this many seconds, and so is an observer."""
 
+_RETRY_REFRESH: Final = 5.0
+"""How many seconds a value is left alone after loading it again behind has failed."""
+
+_REMEMBERED_FAILURES: Final = 1024
+"""How many values' failed loads are remembered at once."""
+
 _logger = logging.getLogger("paceapi")
 monotonic = time.monotonic
+
+type Flying = tuple[str, bytes, tuple[str, ...] | None]
+"""What a load in flight is known by: the value's key, its stamp, and the tokens its caller saw."""
 
 type About = tuple[str | None, str | None, str | None]
 """A namespace, an entity and a resource, any of which may be left out."""
@@ -39,6 +50,9 @@ class Backend:
     Attributes:
         prefix: What every name this cache uses in the store starts with,
             already escaped.
+        flight: What makes a missing value be loaded once for everyone who
+            asks for it at the same moment.
+        refreshing: The values that are being loaded again behind a call.
     """
 
     def __init__(
@@ -53,28 +67,37 @@ class Backend:
         self.prefix = prefix
         self._observers = tuple(observers)
         self._logged = -math.inf
+        # Loads in flight, by the value's key, its stamp and the tokens its caller saw.
+        self.flight: Flight[Flying, bytes] = Flight()
+        self.refreshing: set[Flying] = set()
         self._failure_logged = -math.inf
+        self._refresh_logged = -math.inf
+        # When loading a value again behind last failed, by the value's key, oldest first.
+        self._not_refreshed: dict[str, float] = {}
+        # What is running behind the calls that began it, held so that it is not dropped.
+        self._behind: set[asyncio.Future[None]] = set()
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:
         """Tell the observers what the cache did."""
         event = CacheEvent(*about, outcome)
         self._each(lambda observer: observer.on_cache(event))
 
-    async def read(self, where: Place) -> tuple[bytes | None, tuple[str, ...] | None]:
+    async def read(self, where: Place) -> tuple[bytes | None, tuple[str, ...] | None, float]:
         """Read a value, if it is there and nothing it was written under has changed.
 
         Returns:
-            The value or `None`, and the tokens as they are now, for a
-            writer to hand back. The tokens are `None` if the store failed.
+            The value or `None`; the tokens as they are now, for a writer
+            to hand back, or `None` if the store failed; and how many
+            seconds the store will keep the value for.
         """
         try:
             entry, current = await self._store.read(where.key, where.tokens, now=self._now())
         except Exception as error:  # noqa: BLE001 - a store that fails is a miss
             self.failed(where.about, "get", error)
-            return None, None
+            return None, None, 0.0
         if entry is None or entry.tokens != current:
-            return None, current
-        return entry.value, current
+            return None, current, 0.0
+        return entry.value, current, entry.expires_in
 
     async def write(
         self, where: Place, value: bytes, *, seen: tuple[str, ...] | None, ttl: float, must: bool
@@ -128,6 +151,51 @@ class Backend:
         except Exception as error:
             self.failed(about, "purge", error)
             raise
+
+    def spawn(self, work: Coroutine[object, object, None]) -> None:
+        """Run something behind the call that asked for it, and keep hold of it until it is done."""
+        task = asyncio.ensure_future(work)
+        self._behind.add(task)
+        task.add_done_callback(self._behind.discard)
+
+    async def drain(self) -> None:
+        """Wait for everything that is running behind."""
+        while self._behind:
+            # `wait`, and not `gather`: over tasks that are all finished, `gather` is done
+            # at once and never lets the loop let go of them, so this would spin for
+            # ever. And cancelling `gather` cancels what it waits for.
+            await asyncio.wait(self._behind)
+
+    def may_refresh(self, key: str) -> bool:
+        """Whether a value may be loaded again behind: not if that has just failed.
+
+        A function that fails keeps failing for a while, and every request
+        for a value that is running out would otherwise call it again.
+        """
+        failed_at = self._not_refreshed.get(key)
+        return failed_at is None or monotonic() - failed_at >= _RETRY_REFRESH
+
+    def not_refreshed(self, where: Place, error: Exception) -> None:
+        """Note that a value could not be loaded again, tell observers, and log it now and then."""
+        now = monotonic()
+        self._not_refreshed.pop(where.key, None)
+        self._not_refreshed[where.key] = now
+        if len(self._not_refreshed) > _REMEMBERED_FAILURES:
+            del self._not_refreshed[next(iter(self._not_refreshed))]
+        event = CacheErrorEvent(*where.about, "refresh", error)
+        self._each(lambda observer: observer.on_cache_error(event))
+        if now - self._refresh_logged >= _LOG_EVERY:
+            self._refresh_logged = now
+            _logger.error(
+                "A cached value (namespace %r, entity %r, resource %r) could not be loaded again "
+                "behind the one that is running out, which goes on being served until its time "
+                "is up. It is not tried again for %d seconds. "
+                "This is logged at most once every %d seconds while it lasts.",
+                *where.about,
+                _RETRY_REFRESH,
+                _LOG_EVERY,
+                exc_info=error,
+            )
 
     def failed(
         self, about: About, doing: CacheOperation, error: Exception, *, what: str = "store"

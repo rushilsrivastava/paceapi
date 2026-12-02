@@ -59,6 +59,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     assert names == [
         "anonymous_or_user",
         "cache_basics",
+        "cache_functions",
         "cache_typed",
         "every_response",
         "fastapi_users",
@@ -104,6 +105,28 @@ def test_cache_basics_loads_a_profile_once_and_again_when_it_has_changed() -> No
         assert client.get("/users/2").json() == {"name": "Grace"}
         assert module.LOADS == [1, 2, 1, 2]
         assert client.get("/users/3").status_code == 404
+
+
+def test_cache_functions_loads_each_page_once_and_again_after_an_order() -> None:
+    module = load("cache_functions")
+    db = module.Database()
+    with TestClient(module.create_app(Cache(clock=FrozenClock()), db)) as client:
+        first = client.get("/users/1/orders").json()
+        assert first == [{"id": 10, "item": "tea"}]
+        assert client.get("/users/1/orders").json() == first
+        assert client.get("/users/1/orders", params={"page": 1}).json() == first
+        assert client.get("/users/1/orders", params={"page": 2}).json() == [
+            {"id": 11, "item": "cups"}
+        ]
+        assert client.get("/users/2/orders").json() == []
+        assert db.queries == [(1, 1), (1, 2), (2, 1)]  # each page of each user, once
+
+        placed = client.post("/users/1/orders", json={"id": 12, "item": "a pot"})
+        assert placed.json() == {"id": 12, "item": "a pot"}
+        assert client.get("/users/1/orders", params={"page": 3}).json() == [placed.json()]
+        assert client.get("/users/1/orders").json() == first
+        assert client.get("/users/2/orders").json() == []  # nobody else's was dropped
+        assert db.queries == [(1, 1), (1, 2), (2, 1), (1, 3), (1, 1)]
 
 
 def test_cache_typed_gives_orders_back_as_orders() -> None:

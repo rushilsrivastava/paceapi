@@ -12,8 +12,9 @@ from paceapi.cache._checks import (
     plain_observers,
     whole,
 )
+from paceapi.cache._handle import Handle
 from paceapi.cache._names import cache_token, keys_under
-from paceapi.cache._values import Keeping, lifetime
+from paceapi.cache._values import Keeping, fraction, lifetime
 from paceapi.cache.namespace import Namespace
 from paceapi.cache.serializers import JSONSerializer, Serializer
 from paceapi.clock import Clock
@@ -60,6 +61,12 @@ class Cache:
         serializer: What turns values into bytes and back. Defaults to a
             [`JSONSerializer`][paceapi.cache.serializers.JSONSerializer].
             A namespace can have one of its own.
+        jitter: A fraction of its time to live, from 0 up to 1, that a
+            value which had to be made may be kept the less for, at
+            random: with 0.1, a value made for 600 seconds is kept for
+            between 540 and 600. Values made at the same moment then do
+            not all run out, and get made again, at the same moment. A
+            value that is `set` is kept for exactly what was said.
         observers: Told about everything the cache does, and every failure
             of its store. Their methods are called synchronously. One that
             raises is logged, and the call carries on.
@@ -71,8 +78,8 @@ class Cache:
         TypeError: If the store or the serializer is a class instead of
             an instance or is not one a cache can use, an observer's
             methods are async, or an argument is of the wrong kind.
-        ValueError: If the time to live is not more than zero and finite, or
-            the prefix is empty.
+        ValueError: If the time to live is not more than zero and finite,
+            the prefix is empty, or the jitter is not from 0 up to 1.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and all but the store keyword-only
@@ -83,10 +90,12 @@ class Cache:
         clock: Clock | None = None,
         prefix: str = "pace",
         serializer: Serializer | None = None,
+        jitter: float = 0.0,
         observers: Sequence[CacheObserver] = (),
     ) -> None:
         an_instance("store", store)
         self._ttl = None if ttl is None else lifetime(ttl)
+        self._jitter = fraction("jitter", jitter)
         self._serializer = JSONSerializer() if serializer is None else serializer
         a_serializer(self._serializer)
         chosen = MemoryStore() if store is None else store
@@ -101,6 +110,7 @@ class Cache:
         ttl: float | None = None,
         serializer: Serializer | None = None,
         schema: int = 1,
+        jitter: float | None = None,
     ) -> Namespace:
         """Get the handle for a namespace. Getting it twice gives the same place.
 
@@ -115,18 +125,26 @@ class Cache:
                 kept under another number are misses, and are replaced as
                 they are set again. Every handle for the namespace has to
                 be given the same one.
+            jitter: The fraction of its time to live that a value made in
+                this namespace may be kept the less for. Defaults to the
+                cache's.
 
         Raises:
             TypeError: If the name is not text, the time to live is not a
                 number, the serializer is not one, or the schema number is
                 not a whole number.
-            ValueError: If the name is empty, or the time to live is not
-                more than zero and finite.
+            ValueError: If the name is empty, the time to live is not more
+                than zero and finite, or the jitter is not from 0 up to 1.
         """
         chosen = self._serializer if serializer is None else serializer
         a_serializer(chosen)
-        how = Keeping(self._ttl if ttl is None else lifetime(ttl), chosen, whole("schema", schema))
-        return Namespace(self._backend, named("namespace", name), None, how)
+        how = Keeping(
+            self._ttl if ttl is None else lifetime(ttl),
+            chosen,
+            whole("schema", schema),
+            self._jitter if jitter is None else fraction("jitter", jitter),
+        )
+        return Namespace(Handle(self._backend, named("namespace", name), None, how))
 
     async def invalidate(self) -> None:
         """Make everything in this cache stale, in one step.
@@ -139,6 +157,16 @@ class Cache:
         """
         await self._backend.replace(cache_token(self._backend.prefix), _ALL, "invalidate")
         self._backend.tell(_ALL, "invalidate")
+
+    async def drain(self) -> None:
+        """Wait for every value that is being loaded behind a call that has returned.
+
+        A cached function with `stale=` or `refresh_after=` serves a value
+        that is running out and loads the next one behind it. Call this
+        when the app shuts down, to let those finish, and in tests, before
+        looking at what they did.
+        """
+        await self._backend.drain()
 
     async def purge(self) -> int:
         """Invalidate everything in this cache, and remove it from the store.

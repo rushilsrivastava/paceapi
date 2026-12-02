@@ -76,12 +76,15 @@ class Observer(Protocol):
         ...
 
 
-type CacheOutcome = Literal["hit", "miss", "set", "delete", "invalidate", "purge"]
-"""What a cache did: found a value or did not, kept one, removed one, or made
-everything at some level stale, with or without removing it from the store."""
+type CacheOutcome = Literal["hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip"]
+"""What a cache did: found a value, did not, or found one past its time and
+served it while another was loaded; kept one; removed one; made everything
+at some level stale, with or without removing it from the store; or left a
+call alone because it had no entity to keep a value for."""
 
-type CacheOperation = Literal["get", "set", "delete", "invalidate", "purge"]
-"""What a cache was doing when its store failed."""
+type CacheOperation = Literal["get", "set", "delete", "invalidate", "purge", "refresh"]
+"""What a cache was doing when its store failed, or `refresh` when a value
+could not be loaded again behind the one being served."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,17 +107,22 @@ class CacheEvent:
 
 @dataclass(frozen=True, slots=True)
 class CacheErrorEvent:
-    """A cache's store failed.
+    """Something a cache relies on failed: its store, a serializer, or a cached function.
 
-    A read that fails is a miss, and the miss is told as an event of its
-    own. A change that fails is raised to whoever asked for it as well.
+    A read that fails is a miss, whether it was the store that failed or
+    the serializer that could not read what was kept, and the miss is told
+    as an event of its own. A change that fails is raised to whoever asked
+    for it as well. With the operation `refresh`, it was a cached function
+    that failed when it was called again behind a value that was running
+    out: nobody was waiting for that call, so this event is where its
+    error goes.
 
     Attributes:
         namespace: The namespace, or `None` for the whole cache.
         entity: The entity within the namespace, or `None`.
         resource: The resource, or `None` for everything at that level.
         operation: What the cache was doing.
-        error: What the store raised.
+        error: What was raised.
     """
 
     namespace: str | None
