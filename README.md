@@ -8,8 +8,8 @@
 
 Async-native, strictly typed, and built on one dependency: Starlette.
 
-> **Status: alpha.** Rate limiting and caching are ready to try. Traffic
-> management is planned. The API may change without notice until `1.0`.
+> **Status: alpha.** Rate limiting, caching and traffic management are ready
+> to try. The API may change without notice until `1.0`.
 
 ## Install
 
@@ -159,6 +159,20 @@ And for caching:
   raised, since a lost invalidation would leave stale data behind.
 - **Tests without sleeping:** `cache.disabled()` and a clock you control.
 
+And for traffic:
+
+- **Concurrency limits:** only so many requests at work at once, for a route,
+  for each caller or for the whole app. One more waits a moment for a place,
+  and is then answered 503 and told when to come back.
+- **Deadlines:** a request is given only so long. When its time is up the
+  work is cancelled, what it held is free again, and the caller is answered
+  504.
+- **Load shedding:** when a process has more to do than it can, the requests
+  that matter least are turned away first, by how many are in flight and by
+  how late the event loop is running.
+- **Coalescing:** requests for the same thing at the same moment are
+  answered by one call to the app.
+
 The [caching guide](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/)
 starts from the beginning.
 
@@ -187,10 +201,6 @@ has the rest, and what behaves differently.
 
 The [migration guide](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-cache2/)
 has the rest, and what behaves differently.
-
-## What is planned
-
-- **Traffic management:** concurrency limits, deadlines and load shedding.
 
 ## Design goals
 
