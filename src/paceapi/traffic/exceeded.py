@@ -1,4 +1,4 @@
-"""The error a web integration raises when there is no place for a request."""
+"""The errors a web integration raises: no place for a request, and one that took too long."""
 
 import math
 from collections.abc import Mapping
@@ -7,6 +7,7 @@ from starlette.exceptions import HTTPException
 
 from paceapi.errors import PaceError
 from paceapi.traffic.concurrency import ConcurrencyLimit
+from paceapi.traffic.timeout import Deadline
 
 
 class ConcurrencyLimitExceeded(HTTPException, PaceError):  # noqa: N818 - as RateLimitExceeded is
@@ -40,3 +41,28 @@ class ConcurrencyLimitExceeded(HTTPException, PaceError):  # noqa: N818 - as Rat
             headers={**own, "Retry-After": str(wait)},
         )
         self.limit = limit
+
+
+class DeadlineExceeded(HTTPException, PaceError):  # noqa: N818 - as RateLimitExceeded is
+    """An endpoint was stopped because it took longer than its deadline.
+
+    It is an HTTP 504 that Starlette and FastAPI already know how to send.
+    To change the response, register your own exception handler for this
+    class.
+
+    Args:
+        deadline: The deadline that passed.
+        headers: Extra headers for the response.
+
+    Attributes:
+        deadline: The deadline that passed.
+    """
+
+    def __init__(self, deadline: Deadline, *, headers: Mapping[str, str] | None = None) -> None:
+        unit = "second" if deadline.seconds == 1 else "seconds"
+        super().__init__(
+            status_code=504,
+            detail=f"The request took longer than its deadline of {deadline.seconds:g} {unit}.",
+            headers=dict(headers) if headers else None,
+        )
+        self.deadline = deadline
