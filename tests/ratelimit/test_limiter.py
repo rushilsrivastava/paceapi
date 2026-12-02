@@ -463,6 +463,12 @@ def test_passing_a_class_where_an_instance_is_needed_fails_at_once() -> None:
         Limiter(MemoryStore)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
 
+class NotAStore:
+    """Something with an `apply` that cannot be called."""
+
+    apply = "to everything"
+
+
 def test_a_store_that_cannot_count_fails_at_once() -> None:
     # A cache's store has no `apply`. Left to the first request, the missing method would be
     # a store error, and a store error lets the request through by default.
@@ -470,6 +476,8 @@ def test_a_store_that_cannot_count_fails_at_once() -> None:
         Limiter(TieredStore(MemoryStore()))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     with pytest.raises(TypeError, match=r"fallback must be a limiter's store.*object has no"):
         Limiter(fallback=object())  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError, match=r"store must be a limiter's store.*NotAStore has no"):
+        Limiter(NotAStore())  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
 
 def test_a_limiter_reports_headers_in_the_default_style_unless_told_otherwise() -> None:

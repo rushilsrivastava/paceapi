@@ -8,7 +8,7 @@ import pytest
 from paceapi import MemoryStore
 from paceapi.stores.caching import Entry
 from paceapi.stores.tiered import TieredStore
-from tests.stores.test_tiered import T, kept
+from tests.stores.test_tiered import Behind, T, kept
 
 pytestmark = pytest.mark.anyio
 
@@ -199,3 +199,64 @@ async def test_a_copy_is_not_gone_by_at_a_time_before_it_was_read() -> None:
         entry, current = await store.read(key, T, now=700.0)
         assert entry is not None
         assert entry.tokens != current  # asked of the store behind, which says so
+
+
+async def test_a_name_changed_again_takes_its_place_among_the_newest_changes() -> None:
+    # Left in its old place it would be the next to be forgotten, and every copy older
+    # than its last change would be asked for again for nothing.
+    behind = Behind()
+    store = TieredStore(behind, local_ttl=30.0, max_entries=3)
+    await store.replace("t:other:1")
+    await kept(store)
+    await store.replace("t:other:2")
+    await store.replace("t:other:1")  # again
+    await store.replace("t:other:3")  # one change too many to remember: the oldest goes
+    before = behind.reads
+    entry, current = await store.read("c:a", T, now=1000.0)
+    assert entry is not None
+    assert entry.tokens == current
+    assert behind.reads == before  # from memory: nothing it is filed under has changed
+
+
+@pytest.mark.parametrize("how", ["removed here", "gone from the store behind"])
+async def test_a_copy_that_is_no_more_use_makes_room_at_once(how: str) -> None:
+    behind = Behind()
+    store = TieredStore(behind, local_ttl=2.0, max_entries=2)
+    await kept(store, "c:b")
+    await kept(store, "c:a")
+    if how == "removed here":
+        await store.remove("c:a")
+    else:
+        await behind.inner.remove("c:a")  # by another process
+        assert (await store.read("c:a", T, now=1002.0))[0] is None  # asked for when its time is up
+    await kept(store, "c:c")  # the second copy, and not a third
+    before = behind.reads
+    for key in ("c:b", "c:c"):
+        assert (await store.read(key, T, now=1000.0))[0] is not None
+    assert behind.reads == before
+
+
+async def test_a_copy_remembered_again_is_the_last_to_make_room() -> None:
+    # Two reads of one value on their way at once: the second to come back remembers it
+    # again, and it is then the newest copy and not the oldest.
+    behind = Slow()
+    store = TieredStore(behind, local_ttl=30.0, max_entries=2)
+    for key in ("c:a", "c:b", "c:c"):
+        await kept(behind.inner, key)
+    first = behind.hold["read"] = asyncio.Event()
+    one = asyncio.create_task(store.read("c:a", T, now=1000.0))
+    await asyncio.sleep(0)
+    second = behind.hold["read"] = asyncio.Event()
+    two = asyncio.create_task(store.read("c:a", T, now=1000.0))
+    await asyncio.sleep(0)
+    del behind.hold["read"]
+    first.set()
+    await one
+    await store.read("c:b", T, now=1000.0)
+    second.set()
+    await two  # remembered again, after the other
+    await store.read("c:c", T, now=1000.0)  # one too many: the other makes room
+    await behind.inner.replace("t:user")  # so that what is read from behind can be told
+    entry, current = await store.read("c:a", T, now=1000.0)
+    assert entry is not None
+    assert entry.tokens == current  # from memory still
