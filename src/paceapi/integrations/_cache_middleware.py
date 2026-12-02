@@ -121,7 +121,8 @@ class ResponseCacheMiddleware:
             known, or `scope` is a key that needs more than the request,
             or an address.
         ValueError: If a time is out of range, `max_body` is less than 1,
-            or `credentials` holds what could never be a header's name.
+            or `vary` or `credentials` holds what could never be a
+            header's name.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and keyword-only
@@ -141,11 +142,13 @@ class ResponseCacheMiddleware:
         self._key = _a_key(scope)
         self._most = whole_bytes(max_body)
         self._credentials = names_of_headers("credentials", credentials)
+        # Checked here and by itself: text is a sequence of letters, each a name.
+        varying = names_of_headers("vary", vary)
         # What tells kept responses apart: with a key, the key and not those headers.
-        self._varying = (*vary, *(() if scope is not None else self._credentials))
+        self._varying = (*varying, *(() if scope is not None else self._credentials))
         # Whatever keeps a response further on, a browser two callers share for one, is
         # told by `Vary` which headers a response was answered by: on every response.
-        self._told = (*vary, *self._credentials)
+        self._told = (*varying, *self._credentials)
         kept = _a_namespace(namespace).response(
             resource,
             scope=None if scope is None else "whose",

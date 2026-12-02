@@ -340,6 +340,10 @@ def test_with_a_key_what_is_kept_is_invalidated_for_one_caller_or_for_all() -> N
         ({"scope": combine(client_ip, ClientIP())}, "an address does not say whose"),
         ({"credentials": "Authorization"}, "credentials must be a list of header names"),
         ({"credentials": [b"Authorization"]}, "credentials must be a list of header names"),
+        # Text is a sequence too: taken letter by letter, it would tell nobody apart.
+        ({"vary": "Accept-Language"}, "vary must be a list of header names"),
+        # And what is said to be wrong is what was given, not the credentials beside it.
+        ({"vary": ["Accept Language"]}, r"vary must be .* names; got \['Accept Language'\]"),
         ({"resource": ""}, "resource"),
     ],
 )
