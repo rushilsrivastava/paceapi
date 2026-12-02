@@ -45,14 +45,11 @@ def create_app(cache: Cache, db: Settings) -> FastAPI:
 
 
 # --8<-- [start:tiered]
-# The store every worker shares: in production, RedisStore(client).
+# Shared L2 store (use RedisStore(client) in production).
 shared = MemoryStore()
 
-# Flags are read on every request and changed a few times a week. For two seconds after
-# a read, this process answers from its own memory and asks the shared store nothing.
-# Another worker's change is seen within those two seconds, and the worker that makes a
-# change sees it at once. It is one cache's store: give a cache of what each user must
-# read as they wrote it the shared store itself.
+# Cache hot reads in process-local L1 memory for 2s to avoid repeated L2 round trips.
+# Local writes update L1 immediately; peer worker writes become visible within `local_ttl`.
 cache = Cache(TieredStore(shared, local_ttl=2.0))
 # --8<-- [end:tiered]
 app = create_app(cache, Settings())

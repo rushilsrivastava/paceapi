@@ -1,102 +1,71 @@
-# First steps
+# Quickstart
 
-This page puts one limit on one route and shows what a caller sees. It takes
-about five minutes.
+Attach a rate limit to a FastAPI route and inspect the response headers.
 
-## Install
+## Installation
 
 ```bash
 pip install "paceapi>=0.1.0a1"
 ```
 
-With uv, `uv add "paceapi>=0.1.0a1"`. Naming the alpha version is what lets
-pip and uv choose a pre-release.
+Or with uv: `uv add "paceapi>=0.1.0a1"`. Specifying the pre-release version allows pip and uv to resolve the alpha build.
 
-paceapi needs Python 3.12 or newer. Its only dependency is Starlette, 0.44 or
-newer. The limits on this page use the FastAPI your app already has, which
-needs to be 0.115.7 or newer.
+Requirements: Python 3.12+, Starlette 0.44+ (installed automatically), and FastAPI 0.115.7+ if using FastAPI dependencies.
 
-!!! note "If that version cannot be found"
+!!! note "Installing before PyPI release"
 
-    `0.1.0a1` is the first release with rate limiting in it. Until it is
-    published, install from the repository:
+    Until `0.1.0a1` is published to PyPI, install directly from GitHub:
     `pip install git+https://github.com/rushilsrivastava/paceapi`.
 
-## One limit on one route
+## Limiting a route
 
 ```python
 --8<-- "examples/quickstart.py"
 ```
 
-Three things happen here:
+- `Limiter()` holds your store, algorithm, and default settings. Create one instance per app.
+- `limiter.limit("5/minute")` returns a FastAPI dependency that enforces the rate.
+- `dependencies=[Depends(...)]` runs the limit before the endpoint; requests over the limit never reach your handler.
 
-1. `Limiter()` holds the settings and keeps the counts. Make one for your app
-   and use it for every limit.
-2. `limiter.limit("5/minute")` makes a FastAPI dependency out of a rate.
-3. `dependencies=[Depends(...)]` attaches it to the route. It runs before the
-   endpoint, and the endpoint does not run for a request that is over the limit.
+With no `key=` specified, callers are keyed by [`client_ip`][paceapi.keys.client_ip]. See [Keys](keys.md) for proxy/Unix-socket setups and [Limiting by user](by-user.md) for account-based limits.
 
-No key was given, so callers are told apart by their network address.
-[Keys](keys.md) covers what to do behind a proxy or a Unix socket, and
-[Limiting by user](by-user.md) counts by account instead.
+## Response headers and 429 errors
 
-## What the caller sees
-
-A request within the limit gets its normal response, with three headers that
-say where the caller stands:
+Allowed responses include rate limit status headers:
 
 ```http
 HTTP/1.1 200 OK
 X-RateLimit-Limit: 5
 X-RateLimit-Remaining: 4
-X-RateLimit-Reset: 93
+X-RateLimit-Reset: 60
 ```
 
-The sixth request in a minute is turned away:
+Once the limit is exceeded, `paceapi` raises `RateLimitExceeded` (HTTP 429):
 
 ```http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 45
 X-RateLimit-Limit: 5
 X-RateLimit-Remaining: 0
-X-RateLimit-Reset: 93
+X-RateLimit-Reset: 60
 
 {"detail": "Rate limit exceeded. Try again in 45 seconds."}
 ```
 
-[Headers and errors](headers-and-errors.md) explains each header and how to
-change the response.
+See [Headers and errors](headers-and-errors.md) to customize headers, status responses, or OpenAPI docs.
 
-## Writing a rate
+## Rate syntax
 
-| You write | It means |
+| Syntax | Meaning |
 |---|---|
-| `"5/minute"` | 5 every minute |
-| `"100 per hour"` | 100 every hour |
-| `"10/30 seconds"` | 10 every 30 seconds |
-| `Rate(10, 30 * SECOND)` | The same, as an object |
+| `"5/minute"` | 5 requests per minute |
+| `"100 per hour"` | 100 requests per hour |
+| `"10/30 seconds"` | 10 requests per 30 seconds |
+| `Rate(10, 30 * SECOND)` | Equivalent explicit object |
 
-The units are `second`, `minute`, `hour` and `day`. A rate that cannot be read
-raises [`InvalidRateError`][paceapi.errors.InvalidRateError] at the line that
-calls `limit()`, so a typo stops the app from starting. It does not wait for
-the first request.
+Supported units: `second`, `minute`, `hour`, and `day`. Invalid rates raise [`InvalidRateError`][paceapi.errors.InvalidRateError] immediately when `limit()` is called (at app startup, not on the first request).
 
-## How requests are counted
+## Algorithms and stores
 
-By default a limit uses a sliding window: at any moment it allows about the
-limit over the period that ends now. Fixed windows and a token bucket are also
-available through `Limiter(algorithm=...)`.
-[Algorithms](../../concepts/algorithms.md) compares the three.
-
-## Where the counts are kept
-
-The counts are kept in the memory of the process. That is the right choice for
-development, for tests and for an app that runs as one process. It has two
-consequences when you run more than one:
-
-- Each process keeps its own counts. With four workers a caller can get up to
-  four times the limit.
-- The counts are gone when the process restarts.
-
-When that matters, keep the counts in Redis, which every process shares.
-[Stores](stores.md) shows how; it is one line.
+- **Algorithm:** Defaults to [`SlidingWindow`][paceapi.ratelimit.algorithms.SlidingWindow]. Pass `Limiter(algorithm=...)` to use `FixedWindow` or `TokenBucket` instead (see [Algorithms](../../concepts/algorithms.md)).
+- **Store:** Defaults to in-memory storage, suitable for single-process apps, development, and tests. For multi-worker deployments, pass a shared [`RedisStore`][paceapi.stores.redis.RedisStore] (see [Stores](stores.md)).

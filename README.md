@@ -1,25 +1,44 @@
 # paceapi
 
-**Rate limiting, caching and traffic management for Starlette and FastAPI.**
+**Rate limiting, caching, and traffic management for Starlette and FastAPI.**
 
 [![CI](https://github.com/rushilsrivastava/paceapi/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rushilsrivastava/paceapi/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/pyproject.toml)
 [![Typed: strict](https://img.shields.io/badge/typed-strict-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/LICENSE)
 
-Async-native, strictly typed, and built on one dependency: Starlette.
+Async-native, strictly typed (pyright and mypy), zero global state, and one required dependency: **Starlette**.
 
-> **Status: alpha.** Rate limiting, caching and traffic management are ready
-> to try. The API may change without notice until `1.0`.
+> **Status: alpha.** Rate limiting, caching, and traffic management are ready to try. Public APIs may change until `1.0` (see [stability policy](https://rushilsrivastava.github.io/paceapi/concepts/stability/)).
 
-## Install
+## Why paceapi?
+
+- **FastAPI-native dependencies & ASGI middleware:** attach limits to routes, routers, or whole apps without modifying endpoint signatures or relying on global singletons.
+- **Production-ready Redis & in-memory stores:** single-round-trip Lua scripts tested against Redis 7, Redis 8, Valkey 8, and Redis Cluster, with timeouts, circuit-breaker cooldowns, and in-memory fallback.
+- **One library for traffic protection:** rate limiting, structured caching with O(1) invalidation, concurrency limits, request deadlines, load shedding, and request coalescing—all composable in one stack.
+
+## Installation
 
 ```bash
 pip install "paceapi>=0.1.0a1"
 ```
 
-Naming the alpha version lets pip and uv choose a pre-release. `0.1.0a1` is the
-first release with rate limiting in it. Until it is published, install from the
-repository: `pip install git+https://github.com/rushilsrivastava/paceapi`.
+With [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv add "paceapi>=0.1.0a1"
+```
+
+> Until `0.1.0a1` is published to PyPI, install directly from GitHub:
+> `pip install git+https://github.com/rushilsrivastava/paceapi`
+
+### Optional extras
+
+| Extra | Installs | Purpose |
+|---|---|---|
+| `paceapi[redis]` | `redis>=8.0.0` | Shared `RedisStore` for multi-process rate limiting and caching |
+| `paceapi[pydantic]` | `pydantic>=2.7.0` | Typed cache serialization and automatic schema fingerprinting |
+| `paceapi[otel]` | `opentelemetry-api>=1.20.0` | `OTelObserver` metrics and span attributes for rate limits |
 
 ## Quickstart
 
@@ -37,16 +56,16 @@ async def search(q: str = "") -> dict[str, str]:
     return {"query": q}
 ```
 
-Each caller gets five searches a minute, and the response says where they stand:
+Requests within the limit include standard rate limit headers:
 
 ```http
 HTTP/1.1 200 OK
 X-RateLimit-Limit: 5
 X-RateLimit-Remaining: 4
-X-RateLimit-Reset: 93
+X-RateLimit-Reset: 60
 ```
 
-The sixth request is turned away before your endpoint runs:
+Once exceeded, the route is short-circuited before the endpoint runs:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -55,10 +74,11 @@ Retry-After: 45
 {"detail": "Rate limit exceeded. Try again in 45 seconds."}
 ```
 
-## Limit by user, not by address
+## Core capabilities
 
-An office shares one address, and a phone changes its own. A key is resolved as
-a FastAPI dependency, so it can use the user your own authentication found:
+### 1. Dependency-injected rate limiting
+
+Keys, rates, and costs are resolved as normal FastAPI dependencies. FastAPI deduplicates shared dependencies per request, and unauthenticated callers are rejected before any rate limit is consumed:
 
 ```python
 from typing import Annotated
@@ -72,7 +92,7 @@ app = FastAPI()
 
 
 async def current_user(authorization: Annotated[str | None, Header()] = None) -> str:
-    if authorization is None:  # your real authentication goes here
+    if authorization is None:
         raise HTTPException(401, "Not signed in")
     return authorization.removeprefix("Bearer ")
 
@@ -86,147 +106,126 @@ async def reports(user: Annotated[str, Depends(current_user)]) -> dict[str, str]
     return {"user": user}
 ```
 
-FastAPI resolves `current_user` once per request and shares the result between
-the limit and the endpoint. A request that fails authentication is turned away
-before it is counted, so a stranger cannot use up anyone's allowance.
+- **Algorithms:** sliding window (default), fixed window, and token bucket.
+- **Keys & proxies:** `ClientIP` (trusted proxy validation + IPv6 `/64` grouping), `RequestHeader` (hashed keys), `first_of`, `combine`, and custom dependencies.
+- **Advanced counting:** multi-rate limits, shared `scope` quotas, dynamic per-request costs, post-execution `Meter` budgets (e.g. LLM tokens), failure-only counting (`count="failures"`), and WebSocket message limits.
+- **Resilience & observability:** `store_timeout`, circuit-breaker `store_cooldown`, `fallback` store, `on_store_error`, OpenAPI 429 helpers, experimental IETF `RateLimit` headers, and `OTelObserver`.
+- **Full guide:** [Rate limiting](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first-steps/)
 
-The [guide](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first-steps/) goes on from here.
+### 2. Structured caching with O(1) invalidation
 
-## What works today
+Organize cached values by `namespace`, `scope` (entity), and `resource`. Invalidate a single resource, an entire entity, a namespace, or the whole cache in one constant-time write—no key scanning:
 
-- **Limits where FastAPI takes dependencies:** on a route, a router or the
-  whole app.
-- **Keys that know who is calling:** the caller's address, a header, or any
-  dependency of your own. `first_of` falls back from one key to the next, so
-  one limit can count signed-in callers by account and everyone else by
-  address.
-- **Addresses you can rely on:** `X-Forwarded-For` is believed only when it
-  comes from a proxy you named, and IPv6 callers are grouped by `/64`.
-- **A rate for each plan:** the rate can be a dependency as well, so free and
-  paid customers get different limits from one line.
-- **Several rates at once**, one allowance shared across routes, and requests
-  that count for more than one.
-- **Three algorithms:** sliding window, fixed window and token bucket.
-- **Counts shared by every process:** a Redis store that checks and counts a
-  limit in one round trip, tested against Redis 7, Redis 8 and Valkey 8. The
-  default keeps counts in memory, which needs no setup.
-- **A Redis outage that stays a Redis outage:** a slow store is given up on,
-  one that keeps failing is left alone for a moment, and limits can carry on
-  from memory until it is back.
-- **Counting what matters:** a meter for costs known only afterwards, such as
-  the tokens a reply used, limits that count only failed requests, and limits
-  on each WebSocket message.
-- **In your API's documentation:** a limited route can show its 429 in
-  OpenAPI, with its headers. The IETF draft's `RateLimit` headers are there to
-  try, marked experimental.
-- **Watching it work:** an observer is told of every decision and every store
-  failure, and one for OpenTelemetry is included.
-- **Plain Starlette too:** middleware for a limit on the whole app, a
-  decorator for one endpoint, and rate limit headers on every response.
-- **Mistakes that show up early:** a rate that cannot be read fails when the
-  app starts, and a key that names nobody fails the request, so a limit is
-  never switched off without anyone noticing.
-- **Tests without sleeping:** `limiter.disabled()` and a clock you control.
+```python
+from fastapi import FastAPI
+from pydantic import BaseModel
 
-And for caching:
+from paceapi import Cache
 
-- **A place for every value:** a namespace, an entity within it, and a
-  resource, as in `user` / `42` / `profile`. One user's one resource,
-  everything of that user, a namespace or the whole cache is invalidated in
-  one step, with nothing scanned.
-- **Functions:** `@ns.cached` keeps what a function returns, by the arguments
-  you name. A database session among them never reaches the key.
-- **Responses:** `@ns.response` keeps what a route answers with, and looks
-  for it only after authentication has run. `ETag` and 304, `Cache-Control`,
-  `Vary` and `Cache-Status` are done for you.
-- **Values with their types:** a model comes back as the model, a `Decimal`
-  as a `Decimal`, and a model that changed no longer reads what the old one
-  kept.
-- **Deploys that clear nothing:** a release keeps its own values, so two
-  releases side by side never read each other's.
-- **A value made once:** with `@ns.cached` or `get_or_set`, a missing value
-  is made once in a process however many requests ask for it together. A
-  lock makes that one process among many, for as long as the others are
-  willing to wait. A value that is running out can be served while the next
-  is made.
-- **In front of the whole app too:** a middleware keeps what is the same
-  for everyone, and answers without the app being reached.
-- **Shared by every process:** the same Redis store, tested against Redis 7,
-  Redis 8, Valkey 8 and Redis Cluster. The default is memory, and a tiered
-  store keeps a copy of what it reads from Redis in memory for a moment.
-- **A store that fails costs a read nothing:** the value is made and
-  returned as if it had not been cached. A change that could not be made is
-  raised, since a lost invalidation would leave stale data behind.
-- **Tests without sleeping:** `cache.disabled()` and a clock you control.
+cache = Cache(ttl=300)
+users = cache.namespace("user")
+app = FastAPI()
 
-And for traffic:
 
-- **Concurrency limits:** only so many requests at work at once, for a route,
-  for each caller or for the whole app. One more waits a moment for a place,
-  and is then answered 503 and told when to come back.
-- **Deadlines:** a request is given only so long before its response
-  starts. When its time is up the work is cancelled and the caller is
-  answered 504. Work that lets itself be stopped lets go of what it held. A
-  response that has started is not cut short.
-- **Load shedding:** when a process has more to do than it can, the requests
-  that matter least are turned away first, by how many are in flight and by
-  how late the event loop is running.
-- **Coalescing:** requests for the same thing at the same moment are
-  answered by one call to the app.
+class Profile(BaseModel):
+    name: str
 
-The [caching guide](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/)
-starts from the beginning.
 
-## Coming from slowapi
+DB: dict[int, Profile] = {1: Profile(name="Ada")}
 
-| With slowapi | With paceapi |
-|---|---|
-| `@limiter.limit("5/minute")`, on an endpoint that takes `request: Request` | `dependencies=[Depends(limiter.limit("5/minute"))]` |
-| `key_func=` | `key=`, which can be a FastAPI dependency |
-| `default_limits=[...]` | A limit on a router or on the app |
-| `@limiter.shared_limit("10/minute", scope="reports")` | `limiter.limit("10/minute", scope="reports")` |
-| `storage_uri="redis://..."` | `Limiter(RedisStore(client))` |
 
-The [migration guide](https://rushilsrivastava.github.io/paceapi/migrating/slowapi/)
-has the rest, and what behaves differently.
+@app.get("/users/{user_id}")
+@users.response("profile", scope="user_id", shared=True)
+async def get_profile(user_id: int) -> Profile:
+    return DB[user_id]
 
-## Coming from fastapi-cache2
 
-| With fastapi-cache2 | With paceapi |
-|---|---|
-| `FastAPICache.init(RedisBackend(redis))` at startup | `cache = Cache(RedisStore(redis))`, an object like any other |
-| `@cache(expire=60)` on an endpoint | `@pages.response("articles", ttl=60)` |
-| `@cache(expire=60)` on any other function | `@pages.cached("rates", ttl=60)` |
-| `key_builder=` | `scope=` for whose it is, `vary=` for headers, `key=` for the rest |
-| `FastAPICache.clear(namespace="articles")` | `pages.invalidate("articles")`, or `@pages.invalidates("articles")` on the route that writes |
+@app.put("/users/{user_id}")
+@users.invalidates("profile", scope="user_id")
+async def update_profile(user_id: int, profile: Profile) -> Profile:
+    DB[user_id] = profile
+    return profile
+```
 
-The [migration guide](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-cache2/)
-has the rest, and what behaves differently.
+- **Function & response decorators:** `@ns.cached` for async functions (explicit key selection so DB sessions never leak into keys) and `@ns.response` for endpoints (runs after auth, handles `ETag`/`304`, `Cache-Control`, `Vary`, and `Cache-Status`).
+- **Response middleware:** `ResponseCacheMiddleware` caches public responses before requests reach the app.
+- **Typed values & safe deploys:** Pydantic round-trip serialization with schema fingerprinting and `release=` isolation so rolling deploys never serve incompatible cached data.
+- **Stampede protection:** in-process single-flight deduplication, best-effort distributed locks (`lock=True`, bounded by `lock_wait` and `lock_ttl`), `stale=` / `refresh_after=` background refresh, and TTL `jitter=`.
+- **Stores:** in-memory, `RedisStore`, and `TieredStore` (process-local L1 in front of Redis).
+- **Full guide:** [Caching](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/)
 
-## Design goals
+### 3. Traffic management
 
-- Async-native, with no blocking storage calls on the event loop.
-- Strictly typed, and checked with both pyright and mypy.
-- One required dependency: Starlette.
-- Small, readable modules with protocol-based extension points.
+Protect workers from overload with composable ASGI middleware and route decorators:
+
+```python
+from fastapi import FastAPI
+from starlette.requests import HTTPConnection
+
+from paceapi import ConcurrencyLimit, Deadline, LoadShedder
+from paceapi.integrations.starlette import (
+    CoalescingMiddleware,
+    ConcurrencyMiddleware,
+    DeadlineMiddleware,
+    LoadSheddingMiddleware,
+)
+
+shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, in_flight=200, lag=0.25)
+deadline = Deadline(30)
+concurrency = ConcurrencyLimit(50, wait=0.5)
+
+
+def priority(conn: HTTPConnection) -> str | None:
+    if conn.url.path == "/healthz":
+        return None
+    return conn.headers.get("x-plan", "anonymous")
+
+
+app = FastAPI()
+# Added inner-to-outer: requests pass through shedding -> deadline -> coalescing -> concurrency
+app.add_middleware(ConcurrencyMiddleware, limit=concurrency)
+app.add_middleware(CoalescingMiddleware)
+app.add_middleware(DeadlineMiddleware, deadline=deadline)
+app.add_middleware(LoadSheddingMiddleware, shedder=shedder, priority=priority)
+
+
+@app.get("/healthz")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/reports/{month}")
+async def report(month: str) -> dict[str, str]:
+    return {"month": month}
+```
+
+- **Concurrency limits:** cap in-flight requests per app, route (`@limit.held()`), or caller, with bounded queueing and `503 Retry-After`.
+- **Deadlines:** enforce timeouts per route (`@deadline.enforced()`) or app-wide (`DeadlineMiddleware`), cancelling slow work and returning `504`.
+- **Load shedding:** shed lower-priority traffic early based on in-flight requests and event-loop lag.
+- **Request coalescing:** deduplicate concurrent identical `GET` requests into a single downstream execution.
+- **Full guide:** [Traffic management](https://rushilsrivastava.github.io/paceapi/learn/traffic/concurrency/) · [Middleware ordering](https://rushilsrivastava.github.io/paceapi/learn/traffic/together/)
+
+## Migrating
+
+Switching from an existing rate-limiting or caching library? See the [Migration guides](https://rushilsrivastava.github.io/paceapi/migrating/) for API mappings, behavioral differences, and runnable examples covering [`slowapi`](https://rushilsrivastava.github.io/paceapi/migrating/slowapi/), [`fastapi-limiter`](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-limiter/), [`fastapi-cache2`](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-cache2/), [`cashews`](https://rushilsrivastava.github.io/paceapi/migrating/cashews/), and [`aiocache`](https://rushilsrivastava.github.io/paceapi/migrating/aiocache/).
 
 ## Requirements
 
-- Python 3.12 or newer.
-- Starlette 0.44 or newer, which is installed with paceapi.
-- For the Redis store, redis-py 8 or newer, through
-  `pip install "paceapi[redis]"`, and Redis 7 or newer or Valkey 8 or newer.
-- FastAPI 0.115.7 or newer for the limits shown above. paceapi does not
-  install FastAPI: it uses the one your app already has.
+- **Python:** 3.12+
+- **Starlette:** 0.44+ (installed automatically)
+- **FastAPI:** 0.115.7+ (optional, uses your app's installation)
+- **Redis / Valkey (optional):** `redis>=8.0.0` with Redis 7+ or Valkey 8+
 
-The test suite runs against the oldest and the newest of these on every change.
+CI tests both the minimum supported versions and the latest releases on every commit.
 
 ## Links
 
 - [Documentation](https://rushilsrivastava.github.io/paceapi/)
+- [Practical recipes](https://rushilsrivastava.github.io/paceapi/recipes/production-api/)
+- [API reference](https://rushilsrivastava.github.io/paceapi/reference/)
 - [Changelog](https://github.com/rushilsrivastava/paceapi/blob/main/CHANGELOG.md)
 - [Contributing](https://github.com/rushilsrivastava/paceapi/blob/main/CONTRIBUTING.md)
-- [Issue tracker](https://github.com/rushilsrivastava/paceapi/issues)
+- [Issues](https://github.com/rushilsrivastava/paceapi/issues)
 
 ## License
 

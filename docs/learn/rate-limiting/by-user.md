@@ -1,13 +1,10 @@
 # Limiting by user
 
-An address is a rough guide to who is calling. An office shares one, and a
-phone changes its own between two requests. When callers sign in, count them
-by account.
+IP addresses are shared across NATs and rotate on mobile networks. For authenticated endpoints, key rate limits on the authenticated user instead.
 
-## A key that uses your authentication
+## Dependency-based keys
 
-A key is resolved the way FastAPI resolves any dependency, so it can ask for
-the same things your endpoints ask for:
+FastAPI resolves key functions as regular dependencies, so they can depend on your existing authentication:
 
 ```python
 --8<-- "examples/per_user.py:auth"
@@ -17,22 +14,15 @@ the same things your endpoints ask for:
 --8<-- "examples/per_user.py:route"
 ```
 
-- **Authentication runs once.** The key and the endpoint both depend on
-  `current_user`, and FastAPI resolves a dependency once per request. There is
-  no second database lookup. FastAPI treats `Security(current_user, scopes=...)`
-  as a different dependency from `Depends(current_user)`, so if your endpoints
-  ask for the user that way, have the key ask the same way.
-- **A request that is not signed in counts for nothing.** `current_user`
-  answers 401 before the limiter is asked, so a stranger cannot use up anyone's
-  allowance or fill the store with keys.
-- **Give keys a prefix**, such as `user:`. It keeps a user's key from ever
-  matching a key of another kind.
+- **Auth runs once per request:** FastAPI caches dependency results per request, so `current_user` is not executed twice. Note that `Security(current_user, scopes=...)` is cached separately from `Depends(current_user)`—use the same wrapper in both the key and the endpoint.
+- **Unauthenticated requests are not counted:** `current_user` raises `401` before the rate limit runs, preventing anonymous traffic from consuming quotas or creating keys in the store.
+- **Namespace your keys:** Use a prefix like `user:` to avoid collisions with other key types.
 
-The whole app is in [`examples/per_user.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/per_user.py).
+Full example: [`examples/per_user.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/per_user.py).
 
-## Different rates for different plans
+## Dynamic rates per plan
 
-The rate can be a dependency too:
+Pass a FastAPI dependency as the sole rate argument to compute rates dynamically per caller:
 
 ```python
 --8<-- "examples/plan_tiers.py:sources"
@@ -42,17 +32,13 @@ The rate can be a dependency too:
 --8<-- "examples/plan_tiers.py:route"
 ```
 
-A rate dependency returns one rate, or a list of them when several apply. It is
-passed to `limit()` on its own, in place of the rates.
+A rate dependency returns a single rate (`str` or `Rate`) or a sequence of rates. Changing a caller's plan switches them to a separate bucket keyed by the new rate.
 
-A caller who moves to another plan starts a fresh count under the new rate.
+Full example: [`examples/plan_tiers.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/plan_tiers.py).
 
-The whole app is in [`examples/plan_tiers.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/plan_tiers.py).
+## Signed-in and anonymous callers
 
-## Signed-in callers and everyone else
-
-Some routes serve both. [`first_of`][paceapi.keys.first_of] tries several keys
-in order and uses the first that has an answer:
+Use [`first_of`][paceapi.keys.first_of] to try keys in order and use the first non-empty result:
 
 ```python
 --8<-- "examples/anonymous_or_user.py:keys"
@@ -62,21 +48,12 @@ in order and uses the first that has an answer:
 --8<-- "examples/anonymous_or_user.py:route"
 ```
 
-Every key in `first_of` is resolved on every request. Give it an authentication
-dependency that returns `None` for a caller who is not signed in, as
-`optional_user` does. One that answers 401 would turn anonymous callers away
-before the fallback is tried.
+All dependencies in `first_of` are resolved on every request. Pass an optional auth dependency that returns `None` when unauthenticated (not one that raises `401`), so anonymous callers fall through to `client_ip`.
 
-The whole app is in
-[`examples/anonymous_or_user.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/anonymous_or_user.py).
+Full example: [`examples/anonymous_or_user.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/anonymous_or_user.py).
 
-## Counting combinations
+## Composite keys
 
-[`combine`][paceapi.keys.combine] keeps a separate count for each combination
-of several keys. `combine(user_key, client_ip)` allows each user so much from
-each address.
+[`combine`][paceapi.keys.combine] scopes limits to a tuple of keys—for example, `combine(user_key, client_ip)` enforces a per-user, per-IP quota.
 
-A combined key is narrower than either of its parts, so it never replaces a
-limit on one of them. An address that tries a thousand accounts uses a thousand
-different combinations, and only a limit on the address alone would notice.
-Attach both.
+Because a composite key is narrower than its components, pair it with a standalone limit on the broader dimension when needed (e.g., an IP-only limit alongside `(user, ip)` to prevent one IP from cycling through many accounts).

@@ -1,90 +1,47 @@
 # Deploys and schema changes
 
-A cache outlives the code that filled it. A new release reads values the old
-one wrote, and while a deploy is rolling out the two run side by side, each
-reading what the other keeps. This page is about making that safe without
-clearing anything.
+During rolling deployments, old and new versions of your application share the same cache simultaneously. `paceapi` prevents cross-version deserialization errors and stale logic without flushing the cache on deploy.
 
-## A release keeps its own values
+## Release isolation
 
-Give the cache a name for the release it is part of:
+Pass a build identifier (Git SHA, image tag, or version) as `release=`:
 
 ```python
 --8<-- "examples/cache_redis.py:store"
 ```
 
-The name is whatever identifies the build: the commit it was made from, an
-image tag, a version. With one, a value is kept for the release that made it.
+- **Isolated reads during rollouts:** Each release reads only entries written by that release; old entries expire via TTL.
+- **No deploy flush step:** Nothing to delete or scan during deployment, and no risk of old workers repopulating flushed keys with stale formats.
+- **Shared invalidations:** `invalidate()`, `set()`, and `delete()` still apply across all releases.
 
-- **Neither release reads what the other cached**, for as long as both run.
-  The old one's values run out their time and are gone.
-- **Nothing is cleared when a release goes out.** There is no step in the
-  deploy to forget, and none to go wrong.
-- **An invalidation still reaches both.** So do a `set` and a `delete`. The
-  data changed for everyone, whichever release noticed.
+Trade-off: each release starts with a cold cache for non-persistent namespaces.
 
-The price is a cache that starts empty with every release. For most values that
-is the right price: they are cheap to make again and were made by code that is
-being replaced.
+## Persistent namespaces across deploys
 
-### Why not delete the keys on deploy
-
-It is what most apps do first, and it has three problems. The old release is
-still running while the keys are deleted, and fills them again with values the
-new release cannot trust. Finding the keys means scanning the store. And the
-moment after, every value is missing for everyone at once.
-
-A release name has none of them, because nothing is deleted and nothing is
-shared.
-
-## Values that every release reads the same
+Set `persistent=True` for data independent of application code (reference tables, exchange rates, external responses) so deploys avoid cold starts:
 
 ```python
 --8<-- "examples/cache_redis.py:namespaces"
 ```
 
-A namespace made with `persistent=True` is kept from one release to the next.
-Use it for values that do not depend on your code: a country's name, an
-exchange rate, a file from another service. They are worth more than a cold
-start, and the next section is what keeps them safe.
+## Automatic model schema fingerprinting
 
-## When a model changes
+Typed values include a fingerprint of their Pydantic JSON schema. Adding, removing, or changing a model field automatically changes the fingerprint, so old entries safely miss and recompute without manual cache clears. (Untyped JSON values have no schema fingerprint.)
 
-A value declared with a type is kept with a fingerprint of that type, taken
-from its JSON schema. A model that gains, loses or changes a field has another
-fingerprint, and what the old model kept is a miss. It is replaced as it is
-asked for.
+### Pydantic version upgrades
 
-So a changed model needs nothing from you, in a persistent namespace or any
-other. A plain JSON value with no declared type has no fingerprint to change.
+Because different Pydantic versions can emit slightly different JSON schemas for the same model, mixed-version fleets during a Pydantic upgrade will treat each other's entries as misses (safe, but temporarily lower hit rate).
 
-## When the meaning changes and the shape does not
+## Semantic changes (`schema=`)
+
+When the *meaning* of a cached value changes without altering its JSON shape (for example, switching prices from dollars to cents, or changing sort order) or when changing pickled classes under `PickleSerializer`, bump the namespace's `schema=` version:
 
 ```python
 --8<-- "examples/cache_schema.py:schema"
 ```
 
-A fingerprint sees shapes. It cannot see that a number used to be dollars and
-is now cents, or that a list used to be sorted. For those, raise the
-namespace's `schema` number. Values kept under another number are misses.
+Pass the same `schema=` everywhere you obtain that namespace handle (define the namespace in one module and import it).
 
-Every handle for the namespace has to be given the same number, so set it in
-the one place the namespace is made. Raise it too when a class changes and
-the namespace keeps pickles: pickle cannot tell.
+## When to use `invalidate()` vs. `purge()`
 
-## Upgrading Pydantic
-
-The fingerprint comes from the schema Pydantic generates, and two versions of
-Pydantic can generate different schemas for the same model. While a fleet runs
-both, each reads only what its own version kept.
-
-Nothing wrong is served: the values are misses across the two. The cost is a
-lower hit rate until the upgrade is done, and it is worth knowing before
-upgrading Pydantic on the busiest day of the year.
-
-## What invalidate and purge are for
-
-Neither belongs in a deploy. `invalidate()` is for an incident, when something
-wrong was cached and must not be served again. `purge()` is housekeeping, for
-when the room in the store is wanted back. [Invalidation](invalidation.md)
-covers both.
+Neither is needed for deploys: use `release=` and `schema=` for code/format changes, `invalidate()` for bad-data incidents, and `purge()` to reclaim memory early (see [Invalidation](invalidation.md)).

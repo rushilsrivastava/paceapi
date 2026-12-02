@@ -1,114 +1,61 @@
-# Without FastAPI
+# Starlette (without FastAPI)
 
-Everything so far attached a limit to a FastAPI route. paceapi itself depends
-only on Starlette, and has two ways to limit a Starlette app: middleware for
-the whole app, and a decorator for one endpoint. Both come from
-`paceapi.integrations.starlette`:
+`paceapi` depends only on Starlette. For plain Starlette apps—or for app-wide limits in FastAPI—import [`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] and [`limited`][paceapi.integrations.starlette.limited] from `paceapi.integrations.starlette`:
 
 ```python
 --8<-- "examples/starlette_app.py:imports"
 ```
 
-The middleware is for FastAPI apps as well. For a FastAPI route, keep using
-`Limiter.limit()`.
+For individual FastAPI routes, prefer `Depends(limiter.limit(...))`.
 
-## A limit for the whole app
+## App-wide middleware
 
-[`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] counts every
-HTTP request before the app chooses a route. Here `caller` is a key,
-`TokenAuth` is the app's own authentication and `search` and `login` are
-endpoints, all shown further down or in the example itself:
+[`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] enforces a shared HTTP limit before routing:
 
 ```python
 --8<-- "examples/starlette_app.py:app"
 ```
 
-Each caller gets one allowance across the whole app. A request over it is
-answered by the middleware with a 429, a JSON body, `Retry-After` and the rate
-limit headers, and never reaches your routes.
+Pass a list for multiple rates (`limit=["10/second", "1000/day"]`). If you mount multiple `PaceMiddleware` instances with the same rate and key, give each a distinct `scope` to avoid double-counting.
 
-To enforce several rates, pass a list: `limit=["10/second", "1000/day"]`. The
-`scope` names the bucket. If you add the middleware twice with the same rate
-and key, give each a `scope` of its own, or every request is counted twice
-against one allowance.
+Middleware behavior to account for:
 
-Things to know about where the middleware sits:
+- **Runs outside app exception handlers:** Middleware `429` responses and `MissingKeyError` do not pass through Starlette exception handlers. Keys used in middleware should return `None` rather than raising HTTP errors.
+- **Ordering:** In `Starlette(middleware=[...])`, the first item is outermost; with `app.add_middleware(...)`, the last call is outermost. Place `CORSMiddleware` outside `PaceMiddleware` so browsers can read `429` responses.
+- **Lazy initialization:** Starlette builds its middleware stack on first startup/request, so invalid rate strings fail at lifespan startup (`uvicorn --lifespan on` or `with TestClient(app):`) rather than import time.
 
-- **It is outside your exception handlers.** They never see its 429, nor a
-  [`MissingKeyError`][paceapi.errors.MissingKeyError] from its key. A key used
-  here should return `None` for a caller it cannot name, not raise an HTTP
-  error.
-- **Order matters.** In `middleware=[...]` the first one listed runs first.
-  With `app.add_middleware(...)` it is the other way round: the last one added
-  runs first.
-- **CORS.** Put `CORSMiddleware` outside `PaceMiddleware`, or a browser cannot
-  read the 429.
-- **Mistakes in its arguments surface late.** Starlette builds its middleware
-  when the server first calls the app, so a rate that cannot be read is raised
-  then. With `uvicorn --lifespan on`, or `with TestClient(app):` in a test,
-  that stops the app from starting. With most servers' defaults the app starts
-  and answers every request with a 500.
+## Endpoint decorator
 
-## A limit on one endpoint
-
-[`limited`][paceapi.integrations.starlette.limited] wraps one endpoint:
+[`limited`][paceapi.integrations.starlette.limited] wraps an individual Starlette endpoint function (sync or async) or `HTTPEndpoint` method:
 
 ```python
 --8<-- "examples/starlette_app.py:endpoint"
 ```
 
-It works on a function that takes the request, `async` or not, and on a method
-of an `HTTPEndpoint` class. Each endpoint keeps a bucket of its own, named
-after the function. Give several the same `scope` to share one bucket. Give
-endpoints that one function makes, which all have the same name, a `scope`
-each to keep them apart.
-
-A request over the limit raises
-[`RateLimitExceeded`][paceapi.ratelimit.exceeded.RateLimitExceeded]. Starlette
-sends it as a 429 with a plain-text body. To answer in your own way, register
-an exception handler for the class, as on
-[Headers and errors](headers-and-errors.md#the-429-response).
+Each endpoint gets a bucket named after the function. Pass `scope=` to share a bucket across endpoints or to disambiguate dynamically generated handlers with the same `__name__`. Exceeded requests raise [`RateLimitExceeded`][paceapi.ratelimit.exceeded.RateLimitExceeded]; register an exception handler to customize the response (see [Headers and errors](headers-and-errors.md#customizing-429-responses)).
 
 ## Counting only failures
 
-The decorator and the middleware both take `count="failures"`, which counts a
-request only if it ends in an error, and `failures` to name the statuses:
+Both `PaceMiddleware` and `@limited` support `count="failures"` and `failures={...}`:
 
 ```python
 --8<-- "examples/starlette_app.py:failures"
 ```
 
-They see the status of every response, so an error counts whether the endpoint
-returns it or raises it. [Counting what matters](counting.md#only-the-requests-that-failed)
-has the rest, including why a limit like this wants an ordinary one beside it.
+Unlike FastAPI route dependencies, both inspect the actual HTTP response status directly and count both returned and raised error responses. See [Meters, failure counting, and WebSockets](counting.md#counting-only-failures) for details.
 
 ## Keys
 
-Outside FastAPI there is nothing to inject, so a key is called with the request
-and nothing else. The keys that ship with paceapi work as they are, and so
-does a function of your own that takes the request:
+Outside FastAPI, key functions receive only the `HTTPConnection` / `Request`:
 
 ```python
 --8<-- "examples/starlette_app.py:key"
 ```
 
-[`authenticated_user`][paceapi.keys.authenticated_user] names the user that
-Starlette's `AuthenticationMiddleware` found, and returns `None` when nobody is
-signed in. It counts by the user's `identity`. A user class without one is
-counted by `display_name`, which is only sound if that is unique and the user
-cannot change it. The authentication middleware has to run before
-`PaceMiddleware`, or the limit runs before anyone has been identified.
+[`authenticated_user`][paceapi.keys.authenticated_user] reads the user set by Starlette's `AuthenticationMiddleware` (using `identity`, falling back to `display_name`). Place `AuthenticationMiddleware` outside `PaceMiddleware`. Keys that rely on FastAPI `Depends(...)` parameters are rejected when constructing `PaceMiddleware` or `@limited`.
 
-A key written for FastAPI to fill in, such as one that takes
-`user: User = Depends(current_user)`, is refused when the middleware or the
-decorator is made. Use it with `Limiter.limit()` on a FastAPI route instead.
+## Using `PaceMiddleware` with FastAPI
 
-## In a FastAPI app
+In FastAPI apps, `PaceMiddleware` provides both pre-routing app-wide limits and consistent rate limit headers on custom `Response` and error objects (see [Headers and errors](headers-and-errors.md#headers-on-custom-response-and-error-responses)).
 
-The middleware gives a FastAPI app one overall limit that runs before routing
-and before any dependency. And it puts the rate limit headers on every
-response the app sends, which a limit on a route cannot do by itself.
-[Headers and errors](headers-and-errors.md) has the details.
-
-The whole Starlette app is in
-[`examples/starlette_app.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/starlette_app.py).
+Full example: [`examples/starlette_app.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/starlette_app.py).

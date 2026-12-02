@@ -1,127 +1,61 @@
 # Load shedding
 
-When a process has more to do than it can, every request gets slower, and the
-ones that matter most wait behind the ones that matter least. Load shedding
-turns some away at once, with a 503 that costs nothing to make, so that the
-rest are still answered.
+Under overload, queueing degrades latency for every request equally. Load shedding proactively rejects lower-priority requests with a cheap `503 Service Unavailable` so critical traffic stays responsive.
 
-## Who is turned away first
+## Priority classes and thresholds
 
 ```python
 --8<-- "examples/load_shedding.py:shedder"
 ```
 
-A [`LoadShedder`][paceapi.traffic.shed.LoadShedder] names the classes of
-request that can be turned away, and for each the share of load at which it
-is. A class that is not named is never turned away by it, so the requests
-that matter most are the ones you do not mention.
+[`LoadShedder`][paceapi.traffic.shed.LoadShedder] maps sheddable priority classes to load thresholds in `(0, 1]`. Any class **not** listed (and `None`) is never shed.
 
-What class a request is comes from a key, called with the connection alone:
+Classify each request with a synchronous `priority` callable receiving `HTTPConnection`:
 
 ```python
 --8<-- "examples/load_shedding.py:priority"
 ```
 
-It is a function of your own that gives the name of a class, read from the
-request before the app is reached: a header, an API key looked up in memory,
-the user that authentication middleware put on the connection. It is called
-for every request, before anything is counted or turned away, so it should
-wait for nothing. It cannot be a
-FastAPI dependency, because by the time one of those has run, the work that
-shedding was to save has been done. And it is not one of the keys a rate limit
-takes: `client_ip` and `RequestHeader` tell one caller from another, and never
-give a name you gave a share to.
+- `priority` runs on every request before routing or FastAPI dependencies, so it must be fast and non-blocking (read headers, in-memory lookups, or `AuthenticationMiddleware` state).
+- Return `None` for health checks (`/healthz`) so load balancers do not remove busy instances from rotation.
+- Do not pass rate-limiter key helpers like `client_ip` or `RequestHeader`—they return per-caller identifiers rather than priority class names.
 
-A request the key gives `None` for, or a name that was not given a share, is
-never turned away. That is what a load balancer's health check should be, as
-above: told 503, the balancer would take the instance out just when the others
-need it most.
+Full example: [`examples/load_shedding.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/load_shedding.py).
 
-The whole app is in
-[`examples/load_shedding.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/load_shedding.py).
+## How load is measured
 
-## What load is
+Load is a normalized value where `1.0` represents full capacity, computed as the maximum of:
 
-Load is one number, and `1.0` is all the process can do. It is the greater of
-two measures:
+- **In-flight ratio (`in_flight=`):** active HTTP requests inside [`LoadSheddingMiddleware`][paceapi.integrations.starlette.LoadSheddingMiddleware] divided by `in_flight`.
+- **Event-loop lag (`lag=`):** timer delay (sampled every 100ms while traffic is active) divided by `lag`. Catches CPU-heavy or blocking requests even when concurrency is low.
 
-- **Requests in flight**, as a share of `in_flight=`. Everything
-  [`LoadSheddingMiddleware`][paceapi.integrations.starlette.LoadSheddingMiddleware]
-  has let in and that the app is not yet done with.
-- **How late the event loop is running**, as a share of `lag=`. A timer is
-  set a tenth of a second ahead, and how late it runs is how long something
-  held the loop. It catches what a count cannot: a few requests that are
-  each doing too much.
+Specify either or both. Inspect live metrics via `shedder.load` and `shedder.in_flight`.
 
-Give either or both. `shedder.load` reads the number, and `shedder.in_flight`
-the count.
+Note: `lag=` requires a continuously running event loop (standard ASGI servers). For environments that stop the loop between requests (or single-loop test harnesses), use `in_flight=` alone or `shedder.disabled()` in tests.
 
-The lag is measured only while requests are coming. An app that nobody calls
-has no timer running, and the first request after a quiet spell starts one.
+## Shedding response (503)
 
-It takes an event loop that runs without pause, as a server's does. Where
-the loop is stopped between requests, under an adapter that runs it one
-request at a time, the time between two requests reads as lag: give
-`in_flight` alone there. A test suite that keeps one loop for many tests
-is the same case, and is what `disabled()` is for.
-
-## A request that is turned away
-
-It is answered 503, with `Retry-After` and a JSON body, before the app has
-done anything for it:
+Shed requests receive HTTP 503 with `Retry-After` (configurable via `retry_after=`, default `1`s) directly from the middleware (bypassing app exception handlers):
 
 ```json
 {"detail": "The server is busy. Try again in 1 second."}
 ```
 
-`retry_after=` on the shedder is how long it is told to wait. The response is
-made by the middleware, so the app's own exception handlers do not see it.
+## Tuning thresholds
 
-## Choosing the numbers
+- Set `in_flight` to the maximum concurrency a single worker handles comfortably (e.g., `200`). A threshold of `0.5` starts shedding `"anonymous"` at 100 in-flight requests, reserving half of worker capacity for higher-priority traffic.
+- Healthy event-loop lag is a few milliseconds; `lag=0.25` (250ms) is a sensible starting ceiling. Avoid `lag` below 10ms (too noisy).
+- Lag reflects the latest sample unsmoothed, so a single long event-loop stall sheds all configured classes briefly (~100ms), whereas `in_flight` sheds progressively by tier.
 
-Start from what the process can do, not from what it usually does. If it
-stays healthy with 200 requests in flight, `in_flight=200` and a share of
-`0.5` turn the least important class away at 100: half of the room is kept
-for everyone else.
+## Placement and limitations
 
-A lag of a quarter of a second is a loop in trouble. On a healthy one it is a
-few milliseconds, so a `lag=` under a hundredth of a second is noise.
+Place `LoadSheddingMiddleware` outermost (inside only `CORSMiddleware` and any auth middleware that `priority` reads from)—see [Middleware order](together.md).
 
-One long hold of the loop turns every named class away for a moment, a tenth
-of a second or so, and not one class before the next: lag is what was last
-measured, with no smoothing. The count of requests in flight is what rises
-by degrees.
+- **Process-local:** Each worker tracks its own in-flight count and event-loop lag.
+- **App-wide only:** No route decorator—shedding must happen before routing/parsing work.
+- **Long-lived responses:** SSE/streaming responses count toward `in_flight` until the client disconnects.
+- **Observability:** Shed responses do not emit observer events or invoke app `Overloaded` exception handlers.
 
-## Where it goes
+## Testing
 
-Outermost. With `add_middleware`, that is last. A request that is turned
-away has then cost nothing and been counted by nothing. Inside a rate limit
-it has already been counted against its caller, and where only failures are
-counted, its 503 is one. Inside a concurrency limit it has waited for a
-place first.
-
-Two things belong outside it all the same: whatever `priority` reads from,
-which is authentication middleware if the class comes from the signed-in
-user, and CORS middleware, or a browser is not shown the 503.
-[Putting them together](together.md) has the whole order.
-
-## What it is not
-
-- **It is one process's own.** Each worker counts its own requests and
-  measures its own loop, which is right: load is a fact about one process.
-- **It is not a concurrency limit.** A
-  [concurrency limit](concurrency.md) protects one thing with only so much
-  room, and treats every request alike. This protects the process, and
-  chooses.
-- **It has no form for one route.** A request has to be turned away before
-  any work is done for it, and that is before a route is chosen.
-- **A response that never ends is in flight for as long as it lasts.** A
-  stream of events counts toward `in_flight` until its client goes.
-- **Nobody is told.** A request that is turned away is not passed to an
-  observer. The response is made outside the app, so an exception handler
-  for `Overloaded` is not called for it either.
-
-## In tests
-
-`with shedder.disabled():` switches it off for a block, and
-`LoadShedder(..., enabled=False)` makes one that is off from the start.
+Disable with `with shedder.disabled():` or `LoadShedder(..., enabled=False)`.

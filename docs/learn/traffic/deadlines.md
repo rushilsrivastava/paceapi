@@ -1,12 +1,8 @@
 # Deadlines
 
-A caller who has given up is still being worked for, unless something stops
-the work. A deadline gives a request only so long. When its time is up the
-work is cancelled and the caller is answered 504. Work that lets itself be
-stopped lets go of whatever it held: [what a deadline cannot do](#what-a-deadline-cannot-do)
-is below.
+Bound how long a request may run before its work is cancelled and the client receives HTTP `504 Gateway Timeout`.
 
-## A deadline for one route
+## Route-level deadlines
 
 ```python
 --8<-- "examples/deadline.py:deadlines"
@@ -16,79 +12,35 @@ is below.
 --8<-- "examples/deadline.py:endpoint"
 ```
 
-`enforced()` goes on the endpoint itself, under the route decorator. The time
-runs from when the endpoint is called to when it returns. An endpoint that has
-not returned by then is cancelled, and its caller is answered 504:
+Place `@deadline.enforced()` below the route decorator. The timer spans endpoint invocation through return. On timeout, the task is cancelled and [`DeadlineExceeded`][paceapi.traffic.exceeded.DeadlineExceeded] (HTTP 504) is raised:
 
 ```json
 {"detail": "The request took longer than its deadline of 5 seconds."}
 ```
 
-The error is a
-[`DeadlineExceeded`][paceapi.traffic.exceeded.DeadlineExceeded], an
-`HTTPException`. The whole app is in
-[`examples/deadline.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/deadline.py).
+Full example: [`examples/deadline.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/deadline.py).
 
-## A deadline for the whole app
+## App-wide deadline middleware
 
 ```python
 --8<-- "examples/deadline.py:app"
 ```
 
-[`DeadlineMiddleware`][paceapi.integrations.starlette.DeadlineMiddleware]
-times something else: how long until the response starts. That is everything
-the app does for the request, the dependencies of its route included. Once a
-response has started, its status has gone out and nothing can take it back, so
-the deadline is over, and a streamed body takes as long as it takes.
+[`DeadlineMiddleware`][paceapi.integrations.starlette.DeadlineMiddleware] bounds time-to-first-response-headers (including route dependencies and inner middleware). Once response headers are sent, the deadline ends—streaming bodies are not cut off mid-stream.
 
-The two go together. The one on the app is long, and is there so that nothing
-waits for ever. The one on a route is as short as that route should be.
+Pair a generous app-wide deadline (safety net) with tighter route-level deadlines on specific endpoints.
 
-## What a deadline cannot do
+## Limitations
 
-- **Stop work that will not be stopped.** An endpoint that catches the
-  cancellation and carries on is not stopped, and neither is one that holds
-  the event loop until its time is up and returns without waiting for
-  anything. Under `enforced()` it answers late, as itself: its work is done,
-  and a 504 would have its caller ask again. Under the middleware its caller
-  is answered 504 once it has let go, and what it sent is dropped. Work that
-  it shields goes on after the 504.
-- **Stop a thread.** An endpoint that is not `async` runs in one, and
-  `enforced()` refuses it when it is decorated. Work an async endpoint hands
-  to a thread itself runs on after the 504 in the same way.
-- **Cut a response short.** An endpoint that returns a streamed response in
-  time has met its deadline, however long the stream then takes.
-- **See a dependency's exit through, on Starlette before 1.0.** With
-  `DeadlineMiddleware` outside a `BaseHTTPMiddleware`, which every
-  `@app.middleware("http")` is, a dependency that yields has its exit
-  cancelled at its first `await` when a request is stopped, and what it was
-  to let go of may stay held. Put the deadline inside such middleware, or
-  keep what must finish out of a dependency's exit.
+- **Uncancellable work:** Code that suppresses `CancelledError`, shields tasks, or blocks the event loop without yielding cannot be interrupted immediately. Under `@enforced()`, a blocking endpoint that finishes returns its normal response rather than 504; under `DeadlineMiddleware`, once the loop unblocks, the response is discarded and 504 is sent (shielded tasks continue running).
+- **Thread-pool endpoints:** `@enforced()` rejects synchronous `def` endpoints at decoration time because worker threads cannot be cancelled cleanly. Work offloaded to threads from async endpoints likewise continues after 504.
+- **Already-started streams:** Returning a `StreamingResponse` before the deadline satisfies the deadline regardless of stream duration.
+- **Starlette `< 1.0` + `BaseHTTPMiddleware`:** Placing `DeadlineMiddleware` *outside* a `BaseHTTPMiddleware` (including `@app.middleware("http")`) cancels generator-dependency teardown at its first `await` on timeout. Place `DeadlineMiddleware` inside `BaseHTTPMiddleware` or avoid critical async cleanup in `yield` dependencies on Starlette `< 1.0`.
 
-## What it means for a limiter's store
+## Interaction with rate-limiter stores
 
-A rate limit asks its store before the endpoint runs, so `enforced()`, whose
-time starts when the endpoint is called, does not cover it. `DeadlineMiddleware`
-does, where it is outside the limit. If the store has hung, the request waits
-for it, and with such a deadline shorter than the limiter's `store_timeout`
-the deadline is what ends the wait. Such a stop counts
-against the store, as a timeout would: after a few of them the store is left
-alone for a moment, and the limiter's `on_store_error` decides what becomes of
-requests meanwhile. It is told to the limiter's observers and logged. See
-[Failure modes](../rate-limiting/failure-modes.md).
+When `DeadlineMiddleware` wraps a rate limit and cancels a request while it is waiting on a hung store (for example when the request deadline is shorter than `store_timeout`), that cancellation counts as a store timeout toward the limiter's circuit breaker and observers—**provided** the store received at least half of the request's deadline budget. Requests that spent most of their budget in earlier work or pool queueing do not falsely blame a healthy store (see [Failure modes](../rate-limiting/failure-modes.md)).
 
-It counts only where the store had at least half of the request's time. A
-request that spent its time on work of its own, or in line for the store
-behind a burst, and was stopped a moment into its call, says nothing about
-the store: held against it, a burst behind a store that is answering would
-look like an outage. Where it was the line that had the time, the log says
-that instead.
+## Testing and debugging
 
-A request that goes away for any other reason, a client that hung up for one,
-says nothing about the store either.
-
-## In tests
-
-`with quick.disabled():` switches a deadline off for a block, which is also
-what you want while stepping through an endpoint in a debugger.
-`Deadline(5, enabled=False)` makes one that is off from the start.
+Use `with deadline.disabled():` in tests or debugger sessions, or construct `Deadline(5, enabled=False)`.

@@ -47,29 +47,23 @@ def create_app(  # noqa: PLR0913 - one of each, to show them together
     app = FastAPI()
 
     # --8<-- [start:order]
-    # The middleware added last is the first a request meets, so read this from the
-    # bottom up to follow a request in.
+    # Starlette executes middleware added last on the outside (read bottom-to-top).
 
-    # Nearest the app: only so many requests at work at once. A request that is
-    # answered further out never takes a place.
+    # 5. Innermost: cap concurrent requests reaching the app.
     # --8<-- [start:concurrency]
     app.add_middleware(ConcurrencyMiddleware, limit=busy)
     # --8<-- [end:concurrency]
 
-    # Requests for the same thing at the same moment are answered by one of them. The
-    # others never get as far as taking a place.
+    # 4. Coalesce concurrent identical GETs so followers do not consume concurrency slots.
     app.add_middleware(CoalescingMiddleware)
 
-    # A limit that is to count every request goes outside whatever answers without
-    # the app.
+    # 3. Rate-limit outside coalescing so every inbound request is counted.
     app.add_middleware(PaceMiddleware, limiter=limiter, limit=rate)
 
-    # So long for a response to start: the wait for a place, and for another
-    # request's response, included.
+    # 2. Enforce deadline across store waits, coalescing waits, and concurrency queues.
     app.add_middleware(DeadlineMiddleware, deadline=deadline)
 
-    # First of all: when there is too much to do, turn away what matters least, before
-    # anything has been done for it or counted against it.
+    # 1. Outermost: shed low-priority traffic cheaply before counting or queueing.
     app.add_middleware(LoadSheddingMiddleware, shedder=shedder, priority=plan)
     # --8<-- [end:order]
 

@@ -1,25 +1,16 @@
 # Keys
 
-A limit counts requests for *someone*. The key decides who. It is a function
-that looks at a request and returns a string naming the caller, such as
-`"ip:203.0.113.7"` or `"user:42"`. Requests with the same key share one
-allowance.
+A key function maps a request to a caller identifier string (for example `"ip:203.0.113.7"` or `"user:42"`). Requests sharing a key share the same quota.
 
-## The caller's address
+## Client IP
 
-With no `key`, a limit uses [`client_ip`][paceapi.keys.client_ip]: the address
-that connected to your server. That is the real caller only when nothing sits
-between the two.
+By default, limits use [`client_ip`][paceapi.keys.client_ip], which reads the peer IP of the TCP connection. This is only accurate when clients connect directly to your server.
 
 ## Behind a proxy or load balancer
 
-Behind a proxy every connection comes from the proxy, so every caller would
-share one allowance. The proxy passes the caller's address on in the
-`X-Forwarded-For` header. Anyone can send that header, though, and a limiter
-that believed it would let a caller choose a new identity for every request.
+Behind a reverse proxy, every TCP connection comes from the proxy's IP. Trusting `X-Forwarded-For` blindly is unsafe because clients can forge it to bypass limits.
 
-So [`ClientIP`][paceapi.keys.ClientIP] ignores the header unless the connection
-comes from an address you have named as your own proxy:
+Use [`ClientIP`][paceapi.keys.ClientIP] with `trusted_proxies` to specify your proxy IPs or CIDRs:
 
 ```python
 --8<-- "examples/per_ip.py:key"
@@ -29,106 +20,52 @@ comes from an address you have named as your own proxy:
 --8<-- "examples/per_ip.py:route"
 ```
 
-The header is read from right to left, skipping your proxies. The first address
-that is not yours is the caller. Anything further left is only what the caller
-claimed.
+`ClientIP` parses `X-Forwarded-For` right-to-left, stripping trusted proxy addresses and returning the first untrusted IP. Any entries further left are ignored as client-supplied.
 
-So name your proxies and nothing else. A range that also holds an address a
-caller can use, the whole of a private network for one, makes that caller a
-proxy: its own address is skipped like any other proxy's, and the address
-before it in the header, which it wrote itself, is taken for the caller.
+Only list actual proxy addresses—never an entire private subnet that untrusted callers can originate from.
 
-!!! warning "If your server rewrites the address itself"
+!!! warning "Servers that rewrite client IPs"
 
-    Some servers replace the connection's address with the forwarded one before
-    your app sees it. uvicorn does this for the proxies listed in
-    `--forwarded-allow-ips`, which is `127.0.0.1` unless you change it. The
-    address is then already the caller's, and plain `client_ip` is enough.
+    If your ASGI server already rewrites the connection address (for example `uvicorn --forwarded-allow-ips`), plain `client_ip` is sufficient. List specific proxy IPs in `--forwarded-allow-ips`; avoid `*` unless the app is unreachable outside your proxy.
 
-    List your proxies' addresses there. Do not use `*` unless nothing can reach
-    the app except through the proxy: with `*`, uvicorn believes any connection
-    and takes the first address in the header, which is the one the caller
-    wrote.
+## Unix sockets
 
-## Over a Unix socket
+Connections over a Unix domain socket have no peer IP, so `client_ip` returns `None` and triggers `MissingKeyError`.
 
-When a proxy talks to your app through a socket file, the server has no address
-for the other end, and `client_ip` cannot name anyone. A limit keyed on it
-fails each request and says why.
+Set `key=ClientIP(trust_unix_socket=True)` to treat the local proxy on the socket as trusted and read the client IP from `X-Forwarded-For` (adding `trusted_proxies` for any upstream proxies in front of it).
 
-Tell `ClientIP` that the socket is your proxy, with
-`key=ClientIP(trust_unix_socket=True)`. The caller is then read from
-`X-Forwarded-For`, as it is behind any proxy you trust. If there are more
-proxies in front of that one, name them in `trusted_proxies` as well.
+Only enable `trust_unix_socket=True` when:
 
-Only a process on the same machine can connect to a socket file, and every
-process that can is believed. So this is safe to say when two things hold:
+- Socket file permissions restrict access exclusively to your proxy.
+- The proxy appends the real client IP to `X-Forwarded-For` (e.g., nginx `$proxy_add_x_forwarded_for`) rather than forwarding an untrusted header verbatim.
 
-- Nothing but your proxy can open the socket. Its file permissions decide
-  that. Anything else on the machine that can open it can say who it is
-  counted as.
-- The proxy adds the address it saw to `X-Forwarded-For`, as nginx does with
-  `$proxy_add_x_forwarded_for`. A proxy that passes the header on as the
-  caller wrote it lets the caller choose the address, and with it the
-  bucket.
+## IPv6 grouping
 
-## IPv6 callers
+Because IPv6 clients typically control an entire `/64` prefix, `client_ip` and `ClientIP` group IPv6 addresses by `/64` by default. Adjust with `ClientIP(ipv6_prefix=56)` or `ipv6_prefix=128` for exact addresses.
 
-An IPv6 subscriber usually controls a whole `/64`, which is more addresses than
-a limiter could ever count. Callers on IPv6 are therefore grouped by their
-`/64`. `ClientIP(ipv6_prefix=56)` groups more widely, and `ipv6_prefix=128`
-counts exact addresses.
+## Request headers
 
-## A request header
+[`RequestHeader("X-Tenant")`][paceapi.keys.RequestHeader] keys on a request header value. Values are hashed before storage or logging so sensitive headers are never stored in plain text.
 
-[`RequestHeader("X-Tenant")`][paceapi.keys.RequestHeader] names the caller by
-the value of a header. The store holds a digest of the value, never the value
-itself, so nothing sensitive ends up in the store or in logs.
+!!! warning "Only key on gateway-controlled headers"
 
-!!! warning "Only for values the caller cannot choose"
+    Never key on a header that unauthenticated callers can invent (including unverified API key headers), or attackers can bypass limits by rotating values. Use `RequestHeader` for headers injected by a trusted gateway; for credentials, key on the authenticated identity instead (see [Limiting by user](by-user.md)).
 
-    A key is only as good as the caller's inability to change it. If a header
-    can hold anything, every new value is a new caller with a fresh allowance.
-    That includes an API key header on a route that does not check the key
-    first: someone guessing keys would never be limited.
+## Custom key functions
 
-    Use `RequestHeader` for a header your own gateway sets, such as one that
-    carries the tenant. For credentials, key on what your authentication found,
-    as [Limiting by user](by-user.md) does.
+In FastAPI, any function (or dependency) returning `str | None` works as a key—see [Limiting by user](by-user.md).
 
-## A function of your own
+Prefer `async def` for lightweight keys: FastAPI runs plain `def` dependencies in a thread pool. Built-in keys are `async`, so call them with `await client_ip(request)`.
 
-A key can be any function that returns a string. In FastAPI it is resolved as a
-dependency, which means it can use the signed-in user.
-[Limiting by user](by-user.md) shows how.
+In plain Starlette, keys receive only the `HTTPConnection` / `Request`. [`authenticated_user`][paceapi.keys.authenticated_user] integrates with Starlette's `AuthenticationMiddleware` (see [Starlette](starlette.md#keys)).
 
-Write keys with `async def` unless they do blocking work. FastAPI runs a
-dependency written with a plain `def` on a worker thread, which costs more than
-a small function is worth. The built-in keys are `async` for the same reason,
-so a key of your own that uses one awaits it: `await client_ip(request)`.
+## Missing keys
 
-In a Starlette app without FastAPI, a key is called with the request and
-nothing else. [`authenticated_user`][paceapi.keys.authenticated_user] is a
-ready-made one for Starlette's own authentication.
-[Without FastAPI](starlette.md#keys) says more.
+A key may return `None` or `""` when it cannot identify the caller (e.g., a missing header or a Unix socket without `trust_unix_socket=True`).
 
-## When a key has no answer
+By default, `paceapi` raises [`MissingKeyError`][paceapi.errors.MissingKeyError] (HTTP 500) so misconfigured keys fail loudly instead of silently disabling limits or merging unrelated callers into one bucket.
 
-A key may return `None`, or an empty string, meaning it cannot tell who the
-caller is. `RequestHeader("X-Tenant")` does when the header is missing, and
-`client_ip` does over a Unix socket.
+To handle missing keys explicitly:
 
-By default the request then fails with
-[`MissingKeyError`][paceapi.errors.MissingKeyError], which reaches the caller as
-a 500 and names the route in your logs. This is loud on purpose. A key that
-quietly named nobody would switch the limit off, or put every such caller in
-one shared bucket, and you would find out during an incident.
-
-There are two ways to say what you want instead:
-
-- **Fall back to another key.** `first_of(user_key, client_ip)` counts a
-  signed-in caller by account and anyone else by address.
-  [Limiting by user](by-user.md#signed-in-callers-and-everyone-else) shows it.
-- **Say the limit does not apply.**
-  `limiter.limit("5/minute", key=..., on_missing_key="skip")` lets such
-  requests through without counting them.
+- **Fallback key:** `first_of(user_key, client_ip)` uses the first key that returns a value (see [Limiting by user](by-user.md#signed-in-and-anonymous-callers)).
+- **Skip the limit:** `limiter.limit("5/minute", key=..., on_missing_key="skip")` bypasses the limit when the key returns `None` or `""`.

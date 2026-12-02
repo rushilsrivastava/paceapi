@@ -24,7 +24,7 @@ def create_app(cache: Cache, warehouse: Warehouse) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         yield
-        # Let the values that are being made behind requests finish before the app stops.
+        # Wait for in-flight background refreshes before shutdown.
         await cache.drain()
 
     app = FastAPI(lifespan=lifespan)
@@ -33,15 +33,12 @@ def create_app(cache: Cache, warehouse: Warehouse) -> FastAPI:
     # --8<-- [start:stale]
     shop = cache.namespace("shop")
 
-    # Kept for a minute. For five minutes more, whoever asks is answered at once with the
-    # count that has run out, and the warehouse is asked again behind that request: nobody
-    # waits for it, and one caller asks it however many arrive in the meantime.
+    # Fresh for 60s; for 300s after expiry, serve stale immediately and refresh in background.
     @shop.cached("stock", ttl=60, stale=300)
     async def stock() -> dict[str, int]:
         return await warehouse.stock()
 
-    # Kept for an hour, and made again behind a request once it is ten minutes old. A
-    # value in steady use is then never more than about ten minutes old, and never runs out.
+    # Fresh for 1h; once 10 minutes old, trigger a proactive background refresh on access.
     @shop.cached("prices", ttl=3600, refresh_after=600)
     async def prices() -> dict[str, int]:
         return {"tea": 4 + (await warehouse.stock())["counted"]}

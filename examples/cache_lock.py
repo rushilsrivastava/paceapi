@@ -21,10 +21,8 @@ def create_app(cache: Cache) -> FastAPI:
     # --8<-- [start:lock]
     reports = cache.namespace("report", ttl=3600)
 
-    # Every process that serves this app shares the cache's store. When a report is
-    # not there, one of them builds it, and the others wait for it to appear rather
-    # than build it as well. Whoever waits longer than the cache's `lock_wait`
-    # builds it after all, so a process that died with the lock holds nobody up.
+    # Best-effort cross-process lock: one worker computes on a miss while peers wait
+    # up to `lock_wait` before falling back to computing it themselves.
     @reports.cached("monthly", lock=True)
     async def monthly(month: str) -> dict[str, int]:
         return await build_report(month)

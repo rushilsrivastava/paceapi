@@ -1,79 +1,44 @@
 # Caching functions
 
-Most of what an app caches is what some function returns: a query, a call to
-another service, something worked out. `@ns.cached` keeps it, by the function's
-arguments.
+Decorate async functions with `@ns.cached` to memoize results by arguments with automatic single-flight deduplication and typed deserialization.
 
 ```python
 --8<-- "examples/cache_functions.py:functions"
 ```
 
-The whole app is in
-[`examples/cache_functions.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_functions.py).
+Full example: [`examples/cache_functions.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_functions.py).
 
-The decorated function takes the same arguments and returns the same type, to
-your editor and your type checker as well as when it runs. A call with
-arguments it has seen returns what was kept. Callers that ask for the same
-missing value at the same moment share one call.
+`@ns.cached` preserves the function's exact type signature for editors, pyright, and mypy. Concurrent calls for the same uncached key within a process execute the function once.
 
-## What the key is made of
+## Cache keys
 
-Every argument counts, by name and with defaults filled in, so
-`load_orders(db, 1)` and `load_orders(db, user_id=1, page=1)` are one call.
+Arguments are normalized by parameter name with defaults applied, so `load_orders(db, 1)` and `load_orders(db, user_id=1, page=1)` produce the same key.
 
-That stops being right as soon as an argument is not part of the question. A
-database session is a new object on every request, and a key made from it
-would never be found again. Worse, a key made from how an object happens to
-print can be the same for two different questions. So paceapi never guesses: an
-argument that cannot be part of a key is an error when the function is first
-called, and `key=` says which arguments do count:
+Non-serializable arguments (such as database sessions or HTTP clients) cannot be hashed reliably and raise an error on first call rather than silently producing broken keys. Specify which arguments form the key with `key=`:
 
-- **Names**, as in `key=("user_id", "page")`.
-- **A function** of the arguments it names, for a key that has to be worked
-  out. Its parameters are matched to the function's by name.
+- **Parameter names:** `key=("user_id", "page")`
+- **Key function:** a callable whose parameters match the decorated function's parameter names by name
 
-Nothing that is not named reaches the key. That is the whole rule, and it is
-why a cached function can take a session, a client or a request without harm.
+Any parameter omitted from `key=` is excluded from the cache key.
 
-## Whose value it is
+## Entity scoping
 
-`scope=` says which entity a call's value belongs to: the name of an argument,
-or a function of some. It is what lets `users.scope(42).invalidate()` reach
-every value kept for user 42, whichever function made it.
+Pass `scope=` (a parameter name or a callable over the function's parameters) to associate entries with an entity so `users.scope(42).invalidate()` invalidates all cached functions for that entity.
 
-A scope that comes out as `None` means the call is about nobody. Nothing is
-read or kept for it, and the function simply runs: a value kept under a
-placeholder would be handed to the next caller who is nobody too.
+If `scope=` evaluates to `None`, the cache is bypassed (neither read nor written) so unscoped calls never collide under a placeholder entity. Omit `scope=` entirely for global values that belong to no entity.
 
-Leave `scope=` out for values that belong to no entity, such as a list of
-countries.
+## Return types and strictness
 
-## What comes back
+`@ns.cached` infers the cache type from the function's return annotation (e.g., `-> list[Order]`). Pass `type=` to override it, or omit annotations for plain JSON.
 
-The value is kept and comes back as the type the function says it returns, so
-`-> list[Order]` gives a list of orders on a hit as well as on a miss. Pass
-`type=` when the annotation is not what should be kept. A function that does
-not say what it returns keeps plain JSON.
+Values must match the declared type strictly and round-trip equal to themselves—subclasses, raw dicts where a Pydantic model is declared, or models containing `SecretStr` raise `TypeError` rather than silently corrupting cached values.
 
-A value has to be exactly the declared type, and to read back equal to itself.
-An instance of a subclass, a dictionary where a model is declared and a model
-with a `SecretStr` are each refused with a `TypeError` for the caller: kept,
-they would come back as something else.
+Decorated functions must be `async def`; decorating a synchronous function raises an error immediately to avoid blocking the event loop.
 
-A function decorated with `cached` has to be `async`. One that is not is
-refused when it is decorated, with a message that says so: called from a
-request it would block every other request while it ran.
+## Automatic invalidation
 
-## Dropping what is cached
+Pair `@ns.cached` with [`@ns.invalidates`](invalidation.md#declarative-invalidation) on write functions. If the write function raises, nothing is invalidated.
 
-`@ns.invalidates` is the other half. Put it on the function that changes the
-data, and whatever was cached under that name is out of date once the function
-has returned. If it raises, nothing is invalidated. Both are in the example
-above, and [Invalidation](invalidation.md) covers every level.
+## Stampede and background refresh options
 
-## Options
-
-`cached` also takes `ttl=`, for this function's values alone, and three options
-for values that are costly to make or must never be waited for: `lock=`,
-`stale=` and `refresh_after=`. They are on
-[Stampedes and stale values](stampedes.md).
+`@ns.cached` supports `ttl=`, `lock=`, `stale=`, and `refresh_after=`—see [Stampedes and stale values](stampedes.md).
