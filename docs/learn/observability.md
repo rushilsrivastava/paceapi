@@ -133,8 +133,9 @@ Things to know:
 - **The errors counter counts what the events do**, as above: each time a
   store did not count, asked or not. Where `asked` is true it is the calls to
   the store that failed. It is not a count of requests.
-- **How long the store takes is not measured.** An event carries no timing.
-  Your Redis client's own instrumentation measures its calls.
+- **How long the store takes is the call alone.** Not the wait in line for
+  it, and not what your Redis client does beneath it, which that client's own
+  instrumentation measures.
 
 ## Watching a cache
 
