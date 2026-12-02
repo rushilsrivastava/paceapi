@@ -53,6 +53,20 @@ def check_options(
                 raise TypeError(msg)
 
 
+def check_kinds(algorithm: object, headers: object) -> None:
+    """Refuse an algorithm, or a header style, that is not one.
+
+    A name where an algorithm goes, or `False` where a header style does,
+    is taken by Python and fails every request that reaches a limit.
+    """
+    if algorithm is not None and not callable(getattr(algorithm, "step", None)):
+        msg = f"algorithm must be an algorithm, as TokenBucket() is; got {algorithm!r}."
+        raise TypeError(msg)
+    if headers is not None and not callable(getattr(headers, "headers", None)):
+        msg = f"headers must be a header style, or None for no headers; got {headers!r}."
+        raise TypeError(msg)
+
+
 def seconds(name: str, value: object) -> float | None:
     """Check a length of time given as an option: a positive number, or `None` for none.
 

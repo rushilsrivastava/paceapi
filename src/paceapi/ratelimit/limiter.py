@@ -10,7 +10,13 @@ from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
 from paceapi.ratelimit._behind import Behind
 from paceapi.ratelimit._buckets import combine, part
 from paceapi.ratelimit._guard import Guard, open_decision
-from paceapi.ratelimit._options import check_options, check_text, whole_cost, yes_or_no
+from paceapi.ratelimit._options import (
+    check_kinds,
+    check_options,
+    check_text,
+    whole_cost,
+    yes_or_no,
+)
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit._timing import can_time
 from paceapi.ratelimit.algorithms import SlidingWindow
@@ -95,8 +101,10 @@ class Limiter:
 
     Raises:
         TypeError: If `store`, `fallback` or `algorithm` is a class instead
-            of an instance, an observer's methods are async, a timeout is
-            not a number, or `enabled` is not `True` or `False`.
+            of an instance or is not one of its kind at all, `headers` is
+            neither a header style nor `None`, an observer's methods are
+            async, a timeout is not a number, or `enabled` is not `True`
+            or `False`.
         ValueError: If `on_store_error` is not one of the three policies,
             or a timeout is not more than zero.
 
@@ -120,6 +128,7 @@ class Limiter:
         fallback: LimiterStore | None = None,
     ) -> None:
         check_options(store, fallback, algorithm, on_store_error, observers)
+        check_kinds(algorithm, headers)
         self._on = yes_or_no(enabled)
         self._blocks = 0
         self.headers: Final[HeaderStyle | None] = headers
