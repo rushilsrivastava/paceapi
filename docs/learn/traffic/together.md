@@ -98,6 +98,18 @@ coalescing answers never reaches them. That is the point of it, and it is
 also why a route whose every request must be seen, one that is paid for by
 the call, should not be coalesced.
 
+Where one endpoint has both decorators, the one written above is the one
+outside, as with any two decorators. `@deadline.enforced()` above
+`@limit.held()` counts the wait for a place as part of the request's time: a
+request still in line when its time is up is answered 504. The other way
+round, a request waits for its place for as long as `wait=` allows, and its
+deadline begins only once it has one. The first is nearly always what is
+meant, and `@ns.response` goes above both, so that what is answered from the
+cache takes no place and no time.
+
+All of them go under the route decorator. Written above it they do nothing,
+and nothing says so: FastAPI has already taken the endpoint as it was.
+
 ## One process
 
 Everything on this page is one process's own: its places, its count of what

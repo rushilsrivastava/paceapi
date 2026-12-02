@@ -48,6 +48,13 @@ the deadline is over, and a streamed body takes as long as it takes.
 The two go together. The one on the app is long, and is there so that nothing
 waits for ever. The one on a route is as short as that route should be.
 
+Two things follow from where the middleware sits. Its 504 is made outside
+the app, so an exception handler of your own is not called for it, as it is
+for the decorator's. And its clock starts when the request arrives, so the
+time a client takes to send its body is part of what the request has: a slow
+upload, or a request that is meant to wait, a long poll say, is answered 504
+when the time is up.
+
 ## What a deadline cannot do
 
 - **Stop work that will not be stopped.** An endpoint that catches the

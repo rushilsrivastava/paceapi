@@ -106,6 +106,10 @@ with the request, after the last byte of its response. Its `key=` is a key as
 a rate limit's is, called with the connection alone: `client_ip`, or a
 `RequestHeader`. WebSockets pass straight through.
 
+The 503 the middleware answers with is made by the middleware, outside the
+app: an exception handler of your own is not called for it, as it is for the
+decorator's.
+
 ## What it is not
 
 - **It is one process's own.** With four worker processes, a limit of ten
