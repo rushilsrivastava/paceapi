@@ -11,7 +11,7 @@ import pytest
 from paceapi.errors import InvalidRateError
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
-from paceapi.ratelimit.headers import X_RATE_LIMIT
+from paceapi.ratelimit.headers import X_RATE_LIMIT, XRateLimitHeaders
 from paceapi.ratelimit.limiter import Limiter
 from paceapi.ratelimit.meter import Meter
 from paceapi.rates import MINUTE, Rate
@@ -462,6 +462,8 @@ def test_an_async_observer_fails_at_once() -> None:
         ({"algorithm": "token-bucket"}, r"algorithm must be an algorithm, as TokenBucket\(\) is"),
         ({"headers": False}, r"headers must be a header style, or None for no headers"),
         ({"headers": True}, r"headers must be a header style, or None for no headers"),
+        # The parentheses forgotten: a class has a `headers` to call, and no decision to give it.
+        ({"headers": XRateLimitHeaders}, r"headers must be an instance, not a class"),
     ],
 )
 def test_an_option_of_the_wrong_kind_is_refused_when_the_limiter_is_made(

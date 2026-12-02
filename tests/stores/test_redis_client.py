@@ -14,7 +14,10 @@ NOWHERE = "redis://127.0.0.1:1"
     "given",
     [
         NOWHERE,  # what slowapi's `storage_uri=` takes
+        NOWHERE.encode(),
         redis.Redis.from_url(NOWHERE),  # pyright: ignore[reportUnknownMemberType] - not async
+        # Made without connecting: a cluster client asks its nodes who they are when it is made.
+        object.__new__(redis.RedisCluster),
         None,
     ],
 )
@@ -29,3 +32,11 @@ def test_an_asyncio_client_is_taken_whichever_kind_it_is() -> None:
     one = Redis.from_url(NOWHERE)  # pyright: ignore[reportUnknownMemberType]
     for client in (one, RedisCluster.from_url(NOWHERE)):
         assert isinstance(RedisStore(client), RedisStore)
+
+
+def test_a_url_that_is_refused_is_not_repeated_with_its_password() -> None:
+    # The refusal ends up in a traceback when the app starts, and in whatever keeps logs.
+    with pytest.raises(TypeError) as refused:
+        RedisStore("redis://:hunter2@cache.internal:6379/0")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    assert "hunter2" not in str(refused.value)
+    assert "got a URL" in str(refused.value)

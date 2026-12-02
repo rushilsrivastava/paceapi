@@ -407,9 +407,11 @@ def _a_client(client: object) -> None:
     or stands in for one in a test, is still taken.
     """
     if client is None or isinstance(client, (str, bytes, redis.Redis, redis.RedisCluster)):
+        # A URL is not repeated: it may carry a password, and this ends up in logs.
+        given = "a URL" if isinstance(client, (str, bytes)) else repr(client)
         msg = (
             "RedisStore takes an asyncio client, such as redis.asyncio.Redis.from_url(...) "
-            f"gives; got {client!r}. A URL is not a client, and one from `redis` itself, "
+            f"gives; got {given}. A URL is not a client, and one from `redis` itself, "
             "which is not async, would hold up every request while it waits."
         )
         raise TypeError(msg)

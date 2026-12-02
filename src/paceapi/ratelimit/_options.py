@@ -62,6 +62,9 @@ def check_kinds(algorithm: object, headers: object) -> None:
     if algorithm is not None and not callable(getattr(algorithm, "step", None)):
         msg = f"algorithm must be an algorithm, as TokenBucket() is; got {algorithm!r}."
         raise TypeError(msg)
+    if isinstance(headers, type):
+        msg = f"headers must be an instance, not a class; write {headers.__name__}()."
+        raise TypeError(msg)
     if headers is not None and not callable(getattr(headers, "headers", None)):
         msg = f"headers must be a header style, or None for no headers; got {headers!r}."
         raise TypeError(msg)
