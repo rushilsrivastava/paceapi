@@ -1,4 +1,4 @@
-"""The errors a web integration raises: no place for a request, and one that took too long."""
+"""The errors a web integration raises when a request is turned away or stopped."""
 
 import math
 from collections.abc import Mapping
@@ -7,6 +7,7 @@ from starlette.exceptions import HTTPException
 
 from paceapi.errors import PaceError
 from paceapi.traffic.concurrency import ConcurrencyLimit
+from paceapi.traffic.shed import LoadShedder
 from paceapi.traffic.timeout import Deadline
 
 
@@ -66,3 +67,28 @@ class DeadlineExceeded(HTTPException, PaceError):  # noqa: N818 - as RateLimitEx
             headers=dict(headers) if headers else None,
         )
         self.deadline = deadline
+
+
+class Overloaded(HTTPException, PaceError):  # noqa: N818 - as RateLimitExceeded is
+    """A request was turned away because the process has more to do than it can.
+
+    It is an HTTP 503 that Starlette and FastAPI already know how to send,
+    with a `Retry-After` header saying how many seconds to wait.
+
+    Args:
+        shedder: What turned the request away.
+        headers: Extra headers for the response.
+
+    Attributes:
+        shedder: What turned the request away.
+    """
+
+    def __init__(self, shedder: LoadShedder, *, headers: Mapping[str, str] | None = None) -> None:
+        wait = max(1, math.ceil(shedder.retry_after))
+        unit = "second" if wait == 1 else "seconds"
+        super().__init__(
+            status_code=503,
+            detail=f"The server is busy. Try again in {wait} {unit}.",
+            headers={**(headers or {}), "Retry-After": str(wait)},
+        )
+        self.shedder = shedder
