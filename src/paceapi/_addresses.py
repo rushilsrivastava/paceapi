@@ -1,6 +1,8 @@
 """Reading network addresses as they turn up in configuration and in headers."""
 
 import ipaddress
+from functools import lru_cache
+from typing import Final
 
 type Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -22,8 +24,18 @@ def read_network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
     return ipaddress.ip_network((mapped, network.prefixlen - 96), strict=False)
 
 
+_LONGEST: Final = 64
+"""No address is written longer than this, with its brackets and its port."""
+
+
 def read_address(text: str) -> Address | None:
     """Read an address, with or without a port or brackets. `None` if it is not one."""
+    # Remembered, because the same few peers send most of an app's requests. What is
+    # too long to be an address is read afresh, so that nothing long is kept.
+    return _read(text) if len(text) > _LONGEST else _remembered(text)
+
+
+def _read(text: str) -> Address | None:
     candidate = text.strip()
     if candidate.startswith("["):
         candidate = candidate[1:].partition("]")[0]
@@ -36,3 +48,6 @@ def read_address(text: str) -> Address | None:
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         return address.ipv4_mapped
     return address
+
+
+_remembered: Final = lru_cache(maxsize=1024)(_read)

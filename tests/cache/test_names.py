@@ -1,10 +1,13 @@
 """Where a cached value and its tokens live, and the slot they share on a cluster."""
 
+import hashlib
+from urllib.parse import quote
+
 from hypothesis import given
 from hypothesis import strategies as st
 
 from paceapi.cache._names import keys_under, lock_name, place
-from paceapi.stores._names import part
+from paceapi.stores._names import LONGEST_PART, part
 
 
 def tag(name: str) -> str | None:
@@ -106,3 +109,28 @@ def test_a_lock_is_not_among_the_values_a_purge_removes() -> None:
     for under in (keys_under("pace"), keys_under("pace", "user"), keys_under("pace", "user", "1")):
         assert where.key.startswith(under)
         assert not lock.startswith(under)
+
+
+def as_first_written(text: str) -> str:
+    """One part of a name as it was first worked out, before anything was remembered."""
+    encoded = quote(text, safe="", errors="surrogatepass")
+    if len(encoded) > LONGEST_PART:
+        return "#" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    return encoded
+
+
+@given(st.text(max_size=200))
+def test_a_part_is_what_it_always_was_however_it_is_worked_out(text: str) -> None:
+    assert part(text) == as_first_written(text)
+    assert part(text) == as_first_written(text)  # and the same when it is asked for again
+
+
+def test_a_part_is_kept_whole_up_to_the_longest_and_is_a_digest_beyond_it() -> None:
+    assert part("a" * LONGEST_PART) == "a" * LONGEST_PART
+    assert part("a" * (LONGEST_PART + 1)) == as_first_written("a" * (LONGEST_PART + 1))
+    assert part("a" * (LONGEST_PART + 1)).startswith("#")
+    # Short as it is written, and long once it is encoded: three characters for each.
+    colons = ":" * (LONGEST_PART // 3 + 1)
+    assert part(colons).startswith("#")
+    assert part(":" * (LONGEST_PART // 3)) == "%3A" * (LONGEST_PART // 3)
+    assert part("\ud800") == as_first_written("\ud800")  # half of a pair, which is no text
