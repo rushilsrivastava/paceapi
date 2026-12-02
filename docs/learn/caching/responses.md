@@ -166,9 +166,13 @@ request can ask are the same. What differs follows from where it sits:
   that is not an event stream is held to its end and kept, if it is no longer
   than `max_body`. One with a background task is kept as well, and the task
   is not run again when the response is sent from here.
-- **A response is told by the host and the path that were asked for**, the
-  query, and the headers in `vary=`. Only `GET` is kept, and a `HEAD` always
-  reaches the app.
+- **A response is told by the scheme, the host and the path that were asked
+  for**, the query, and the headers in `vary=`. Only `GET` is kept, and a
+  `HEAD` always reaches the app.
+- **Every response says in `Vary` which headers tell callers apart**: those
+  in `vary=` and those in `credentials=`. A browser two people share, or a
+  cache further on, then keeps what it is sent for one of them apart from
+  what it is sent for the other.
 - **A response that may be kept is held until its last byte**, so that it can
   be kept whole, and is then sent on at once. One that will not be kept is not
   held at all: an event stream, one whose status or headers rule it out, one
