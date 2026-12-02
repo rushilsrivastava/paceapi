@@ -4,13 +4,17 @@ The names are meant to be read by a person looking at the store, and to stay
 the same from one version to the next: another process, or an older one, may
 be reading what this one wrote.
 
-    <prefix>:c:<namespace>:-:<resource>              a value with no entity
-    <prefix>:c:<namespace>:e=<entity>:<resource>     a value of one entity
+    <prefix>:c:{<namespace>:-}:<resource>            a value with no entity
+    <prefix>:c:{<namespace>:e=<entity>}:<resource>   a value of one entity
     <...>:<resource>:<function>:<arguments>          a cached function's, for some arguments
+
     <prefix>:t                                       the cache's token
     <prefix>:t:<namespace>                           a namespace's
-    <prefix>:t:<namespace>:e=<entity>                an entity's
-    <prefix>:t:<namespace>:<slot>:<resource>         a resource's
+    <prefix>:t:{<namespace>:e=<entity>}              an entity's
+    <prefix>:t:{<namespace>:<slot>}:<resource>       a resource's
+
+The braces are a hash tag: on Redis Cluster a value, its entity's token and
+its resource's token land in one slot, and can be read in one step.
 
 Every part is escaped, so no part holds a ":" or an "=" of its own.
 """
@@ -59,12 +63,12 @@ def namespace_token(prefix: str, namespace: str) -> str:
 
 def entity_token(prefix: str, namespace: str, entity: str) -> str:
     """The token that everything of one entity is written under."""
-    return f"{prefix}:t:{part(namespace)}:{_slot(entity)}"
+    return f"{prefix}:t:{_home(namespace, entity)}"
 
 
 def resource_token(prefix: str, namespace: str, entity: str | None, resource: str) -> str:
     """The token that one resource, of one entity or of none, is written under."""
-    return f"{prefix}:t:{part(namespace)}:{_slot(entity)}:{part(resource)}"
+    return f"{prefix}:t:{_home(namespace, entity)}:{part(resource)}"
 
 
 def place(
@@ -82,7 +86,7 @@ def place(
     if entity is not None:
         tokens.append(entity_token(prefix, namespace, entity))
     tokens.append(resource_token(prefix, namespace, entity, resource))
-    key = f"{prefix}:c:{part(namespace)}:{_slot(entity)}:{part(resource)}"
+    key = f"{prefix}:c:{_home(namespace, entity)}:{part(resource)}"
     for further in within:
         key = f"{key}:{part(further)}"
     return Place(namespace, entity, resource, key, tuple(tokens))
@@ -97,8 +101,19 @@ def keys_under(prefix: str, namespace: str | None = None, entity: str | None = N
     if namespace is None:
         return f"{prefix}:c:"
     if entity is None:
-        return f"{prefix}:c:{part(namespace)}:"
-    return f"{prefix}:c:{part(namespace)}:{_slot(entity)}:"
+        return f"{prefix}:c:{{{part(namespace)}:"
+    return f"{prefix}:c:{_home(namespace, entity)}:"
+
+
+def _home(namespace: str, entity: str | None) -> str:
+    """A namespace and an entity, or none, as one hash tag.
+
+    Redis Cluster puts keys with one tag in one slot, and a script can only
+    touch keys of one slot. So a value, its entity's token and its
+    resource's token carry the same tag, and are read and written in one
+    step. No part can hold a brace of its own: escaping turns it into "%7B".
+    """
+    return f"{{{part(namespace)}:{_slot(entity)}}}"
 
 
 def _slot(entity: str | None) -> str:

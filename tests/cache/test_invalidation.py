@@ -222,7 +222,7 @@ async def test_a_token_the_store_has_dropped_makes_a_miss_and_never_a_stale_hit(
     for number in range(199):  # three tokens of its own for each: more than there is room for
         await cache.namespace(f"other-{number}").scope(number).set("anything", number)
     # Her value is still in the store, and the tokens it was written under are not.
-    entry, _ = await store.read("pace:c:user:e=1:profile", [], now=0.0)
+    entry, _ = await store.read("pace:c:{user:e=1}:profile", [], now=0.0)
     assert entry is not None
     assert await ada.get("profile", default="nothing") == "nothing"
 
