@@ -117,7 +117,8 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
         return await rates()
 
     # --8<-- [start:coder]
-    # Was: @cache(coder=PickleCoder)
+    # Was: @cache(coder=PickleCoder). Unpickling runs code, there as here: keep pickles
+    # only in a store that nothing you do not trust can write to.
     blobs = cache.namespace("blob", ttl=600, serializer=PickleSerializer())
     # --8<-- [end:coder]
 

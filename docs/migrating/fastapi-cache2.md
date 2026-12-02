@@ -21,7 +21,7 @@ fastapi-cache2's is right about fastapi-cache2.
 | `namespace="articles"` | A namespace you make once, `cache.namespace("page")`, and the name each decorator is given |
 | `key_builder=` | Usually nothing. `scope=` says whose a response is, `vary=` names the request headers it depends on, and `key=` names anything else. See below |
 | `coder=JsonCoder` | Nothing. Values are kept as JSON, and a declared type comes back as that type |
-| `coder=PickleCoder` | `serializer=PickleSerializer()` on the cache or on a namespace |
+| `coder=PickleCoder` | `serializer=PickleSerializer()` on the cache or on a namespace. Unpickling runs code, with either library: only with a store that nothing you do not trust can write to |
 | A `Coder` of your own | A [`Serializer`][paceapi.cache.serializers.Serializer]: an object with a `name` and three methods, where a coder is a class with two |
 | `await FastAPICache.clear(namespace="articles")` | `await pages.invalidate("articles")`, or `@pages.invalidates("articles")` on the route that writes. See [Invalidation](../learn/caching/invalidation.md) |
 | `await FastAPICache.clear(key=...)` | `await pages.delete("name")`, for a value you `set` yourself |
