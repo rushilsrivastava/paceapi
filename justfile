@@ -18,6 +18,10 @@ lint:
     uv run typos
     uv run zizmor .github
 
+# Write the listing of the public API again, after a change to it that was meant.
+api-surface:
+    uv run python -m tests.test_api_surface
+
 # Lint the GitHub workflows. Needs actionlint installed separately.
 workflows:
     actionlint

@@ -55,6 +55,17 @@ or `pre-commit install`.
 - **The README's examples run.** `tests/test_docs.py` executes each one, and
   the quickstart is `examples/quickstart.py` copied exactly.
 
+## Changing the public API
+
+What is public, and what a release may change, is set out in
+[What you can rely on](https://rushilsrivastava.github.io/paceapi/concepts/stability/).
+
+`tests/api_surface.txt` lists every public name and the shape of its
+signature, and a test compares it with the code. If you mean to change the
+public API, run `just api-surface`, read what changed in that file, and commit
+it with the change. A new or changed signature also needs a case in
+`tests/typing/`.
+
 ## Commits and releases
 
 Commit messages and pull request titles follow

@@ -101,5 +101,6 @@ nav:
   - Concepts:
       - Algorithms: concepts/algorithms.md
       - What a limit costs: concepts/performance.md
+      - What you can rely on: concepts/stability.md
   - API reference: reference.md
   - Contributing: contributing.md
