@@ -16,6 +16,10 @@ class RateLimitExceeded(HTTPException, PaceError):  # noqa: N818 - the name peop
     with a `Retry-After` header saying how many seconds to wait. To change
     the response, register your own exception handler for this class.
 
+    One request is turned away without `Retry-After`: one whose cost, worked
+    out from the request by a dependency, is more than a rate allows in
+    all. No wait would let it in, and its `detail` says so.
+
     Args:
         decision: The decision that denied the request.
         headers: Extra headers for the response, such as the rate limit headers.

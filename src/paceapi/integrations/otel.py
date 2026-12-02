@@ -75,7 +75,7 @@ class OTelObserver:
         self._errors = meter.create_counter(
             "paceapi.rate_limit.store.errors",
             unit="{error}",
-            description="Calls to a rate limiter's store that failed.",
+            description="Requests a rate limiter's store could not count.",
         )
 
     def on_decision(self, event: DecisionEvent) -> None:

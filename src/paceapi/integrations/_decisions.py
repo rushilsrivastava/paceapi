@@ -1,10 +1,11 @@
 """What every integration does with a request: who is nobody, and which decision to show."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from starlette.requests import HTTPConnection
 from starlette.types import Message
 
+from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.rates import Rate
 from paceapi.stores.limiting import Decision
 
@@ -42,6 +43,27 @@ def tightest_decision(connection: HTTPConnection) -> Decision | None:
     """The decision that leaves the least, of all the limits that counted this request."""
     found: object = getattr(connection.state, "paceapi_decision", None)
     return found if isinstance(found, Decision) else None
+
+
+def turned_away(
+    decision: Decision, headers: Mapping[str, str], *, cost: int, rates: Sequence[Rate]
+) -> RateLimitExceeded:
+    """The 429 for a request that is over a limit.
+
+    One that costs more than a rate allows in all is not told to try
+    again in so many seconds, which would not be true however long its
+    caller waited. It is told that, and is sent no `Retry-After`.
+    """
+    refused = RateLimitExceeded(decision, headers=headers)
+    too_small = [rate.limit for rate in rates if cost > rate.limit]
+    if too_small:
+        # The cost is not said back: it is the caller's own, and can be any length.
+        refused.detail = (
+            "Rate limit exceeded. This request costs more than the limit of "
+            f"{min(too_small)} allows in all, so waiting will not help."
+        )
+        refused.headers = dict(headers)
+    return refused
 
 
 def not_limited(rate: Rate) -> Decision:
