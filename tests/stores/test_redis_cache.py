@@ -13,7 +13,14 @@ from paceapi.stores.caching import CacheStore, LockingStore
 from paceapi.stores.redis import RedisStore
 from tests.stores.cache_conformance import CacheStoreContract
 from tests.stores.lock_conformance import LockingStoreContract
-from tests.stores.servers import SERVERS, Counting, PrefixedCache, PrefixedLocks, address
+from tests.stores.servers import (
+    CLUSTER,
+    SERVERS,
+    Counting,
+    PrefixedCache,
+    PrefixedLocks,
+    address,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -142,6 +149,37 @@ async def test_a_client_that_decodes_replies_can_keep_text(prefix: str) -> None:
         await client.aclose()
 
 
+@pytest.mark.parametrize("where", ["redis8", "cluster"])
+async def test_a_client_that_decodes_replies_is_not_given_what_it_could_never_hand_back(
+    where: str, prefix: str
+) -> None:
+    # Bytes that are not text, as a pickle is or a compressed body. Such a client reads
+    # everything as text, so the value would be written, take up room, and fail every read.
+    if where == "cluster":
+        client: Redis | RedisCluster = RedisCluster.from_url(
+            address("cluster", CLUSTER), decode_responses=True
+        )
+    else:
+        client = Redis.from_url(address(where, SERVERS[where]), decode_responses=True)  # pyright: ignore[reportUnknownMemberType]
+    try:
+        store = RedisStore(client)
+        key, token = f"{{{prefix}}}:c:a", f"{{{prefix}}}:t"
+        with pytest.raises(ValueError, match="decode_responses=True") as refused:
+            await store.write(
+                key, b"\x80\x04 not text", tokens=[token], seen=None, ttl=60.0, now=None
+            )
+        assert "PickleSerializer" not in str(refused.value)  # it does not guess at the cause
+        entry, _ = await store.read(key, [token], now=None)
+        assert entry is None  # nothing was written
+        # Text is kept as it always was.
+        await store.write(key, "é".encode(), tokens=[token], seen=None, ttl=60.0, now=None)
+        entry, _ = await store.read(key, [token], now=None)
+        assert entry is not None
+        assert entry.value == "é".encode()
+    finally:
+        await client.aclose()
+
+
 @pytest.mark.parametrize("token_ttl", [0, -1, float("inf"), float("nan")])
 def test_a_tokens_life_is_more_than_nothing_and_not_for_ever(
     redis_client: Redis, token_ttl: float
@@ -160,6 +198,7 @@ class Odd:
     """A server that answers the cache's script with something the script never gives."""
 
     cluster = False
+    decodes = False
 
     async def script(self, name: str, keys: Sequence[str], args: Sequence[str | bytes]) -> object:
         return "OK"

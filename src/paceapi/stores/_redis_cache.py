@@ -19,6 +19,13 @@ _BATCH: Final = 500
 _SPARE: Final = 60_000
 """How many milliseconds longer than a value its tokens are made to live."""
 
+_NOT_TEXT: Final = (
+    "This Redis client was made with decode_responses=True, so it reads every reply as text, "
+    "and this value is bytes that are not text: it would be written and could never be read "
+    "back. Give the cache's store a client made without decode_responses, or keep values a "
+    "serializer writes as text."
+)
+
 
 class Server(Protocol):
     """What the cache's side needs of a Redis client."""
@@ -26,6 +33,11 @@ class Server(Protocol):
     @property
     def cluster(self) -> bool:
         """Whether keys are spread over slots, so that one script reaches one slot only."""
+        ...
+
+    @property
+    def decodes(self) -> bool:
+        """Whether the client reads every reply as text, and so cannot hand back other bytes."""
         ...
 
     async def script(self, name: str, keys: Sequence[str], args: Sequence[str | bytes]) -> object:
@@ -91,6 +103,8 @@ class RedisCache:
     ) -> bool:
         if renew is not None and seen is not None:
             raise ValueError(RENEW_WITH_SEEN)
+        if self._server.decodes and not _is_text(value):
+            raise ValueError(_NOT_TEXT)
         near = self._near(key, tokens)
         if renew is not None and not near[tokens.index(renew)]:
             await self.replace(renew)  # a token in another slot is renewed by itself, first
@@ -189,6 +203,24 @@ def _sequence(reply: object) -> Sequence[object]:
         msg = f"The server's reply was not what the cache's script gives: {type(reply).__name__}."
         raise TypeError(msg)
     return reply  # pyright: ignore[reportUnknownVariableType] - whatever the server sent
+
+
+def decodes(client: object) -> bool:
+    """Whether a redis-py client reads every reply as text: `decode_responses=True`.
+
+    Asked of the client as redis-py's own code asks. Something that
+    stands in for a client and cannot say is taken not to.
+    """
+    encoder: object = getattr(client, "get_encoder", lambda: None)()
+    return bool(getattr(encoder, "decode_responses", False))
+
+
+def _is_text(value: bytes) -> bool:
+    try:
+        value.decode()
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def _bytes(value: object) -> bytes:
