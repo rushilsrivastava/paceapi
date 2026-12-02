@@ -7,6 +7,10 @@ Every case runs in one event loop, one call after another, so the numbers are
 the cost of a single call with nothing else going on: no request waits for a
 place, none is turned away, and none shares another's response. They say
 nothing about throughput under load, which is what these are for.
+
+The loop is given a turn after each request, as a server gives it one. A load
+shedder measures how late the loop is running, and a loop that is never given
+a turn is as late as it has been busy.
 """
 
 import argparse
@@ -68,15 +72,19 @@ async def main(*, quick: bool) -> None:
     calls, rounds = (100, 2) if quick else (2_000, 7)
     nothing = "a FastAPI route, no middleware"
     cases: list[tuple[str, Case, int]] = [
-        (nothing, requests(route()), calls),
-        ("the same route, a concurrency limit", requests(route(concurrency)), calls),
-        ("the same route, a deadline", requests(route(deadline)), calls),
-        ("the same route, load shedding", requests(route(shedding)), calls),
-        ("the same route, coalescing", requests(route(coalescing)), calls),
+        (nothing, requests(route(), breathing=True), calls),
+        (
+            "the same route, a concurrency limit",
+            requests(route(concurrency), breathing=True),
+            calls,
+        ),
+        ("the same route, a deadline", requests(route(deadline), breathing=True), calls),
+        ("the same route, load shedding", requests(route(shedding), breathing=True), calls),
+        ("the same route, coalescing", requests(route(coalescing), breathing=True), calls),
         (
             "the same route, all four",
             # In the order the docs give: shedding outermost, a concurrency limit innermost.
-            requests(route(concurrency, coalescing, deadline, shedding)),
+            requests(route(concurrency, coalescing, deadline, shedding), breathing=True),
             calls,
         ),
     ]

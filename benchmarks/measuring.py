@@ -5,8 +5,10 @@ the cost of a single call with nothing else going on. They say nothing about
 throughput under load.
 """
 
+import asyncio
 import platform
 import statistics
+import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from importlib.metadata import version
@@ -17,15 +19,32 @@ from starlette.types import ASGIApp
 type Case = Callable[[int], Awaitable[None]]
 """Something to run a number of times in a row."""
 
+ANSWERED = 200
+"""The status of a request that the app answered, and did not turn away."""
 
-def requests(app: ASGIApp, path: str = "/") -> Case:
-    """Ask an app for one path, over and over, with no server and no network between."""
+
+def requests(app: ASGIApp, path: str = "/", *, breathing: bool = False) -> Case:
+    """Ask an app for one path, over and over, with no server and no network between.
+
+    Args:
+        app: The app to ask.
+        path: What to ask it for.
+        breathing: Give the event loop a turn after each request, as a
+            server does between two. Without it nothing here ever waits,
+            so the loop never runs a timer: to whatever measures how late
+            the loop is running, that is one long hold of it.
+    """
 
     async def run(count: int) -> None:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://benchmark") as client:
             for _ in range(count):
-                await client.get(path)
+                answer = await client.get(path)
+                if answer.status_code != ANSWERED:
+                    # Measured all the same, it would be the price of being turned away.
+                    sys.exit(f"{path} was answered {answer.status_code}, not 200: {answer.text}")
+                if breathing:
+                    await asyncio.sleep(0)
 
     return run
 
