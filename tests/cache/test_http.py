@@ -136,5 +136,7 @@ def test_how_a_response_was_come_by_is_said_as_rfc_9211_says_it() -> None:
     assert cache_status("request", stored=True) == "paceapi; fwd=request; stored"
     assert cache_status("request") == "paceapi; fwd=request"
     assert cache_status("bypass") == "paceapi; fwd=bypass"
-    # The cache nearest the origin comes first.
-    assert cache_status("bypass", after="ExampleCDN; hit") == "paceapi; fwd=bypass, ExampleCDN; hit"
+    # Each cache adds itself after those the response has passed already (RFC 9211, 2).
+    assert (
+        cache_status("bypass", before="ExampleCDN; hit") == "ExampleCDN; hit, paceapi; fwd=bypass"
+    )

@@ -122,7 +122,7 @@ def vary(existing: str | None, declared: Sequence[str]) -> str | None:
 
 
 def cache_status(
-    come: Come, *, stored: bool = False, ttl: float = 0.0, after: str | None = None
+    come: Come, *, stored: bool = False, ttl: float = 0.0, before: str | None = None
 ) -> str:
     """Write `Cache-Status`: how this cache came by a response.
 
@@ -130,14 +130,14 @@ def cache_status(
         come: How.
         stored: Whether a response that was made has been kept.
         ttl: For a kept response, how many seconds it has left.
-        after: The `Cache-Status` the response has already. This cache is
-            nearer the origin than whatever wrote that, and goes first.
+        before: The `Cache-Status` the response has already, from the
+            caches it passed on its way here. This one is added after them.
     """
     if come == "hit":
         said = f"{_NAME}; hit; ttl={max(0, int(ttl))}"
     else:
         said = f"{_NAME}; fwd={come}" + ("; stored" if stored else "")
-    return said if after is None else f"{said}, {after}"
+    return said if before is None else f"{before}, {said}"
 
 
 def directives(lines: Sequence[str]) -> dict[str, str | None]:

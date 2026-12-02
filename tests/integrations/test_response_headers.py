@@ -155,7 +155,7 @@ def test_a_response_that_is_passed_on_still_says_what_the_route_says_of_it() -> 
             assert passed_on.headers["vary"] == "Accept"
 
 
-def test_a_cache_status_that_is_there_already_comes_after_this_caches_own() -> None:
+def test_this_cache_says_how_it_came_by_a_response_after_those_that_said_so_before() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/through")
@@ -166,9 +166,9 @@ def test_a_cache_status_that_is_there_already_comes_after_this_caches_own() -> N
 
     with TestClient(app) as client:
         assert (
-            client.get("/through?status=404").headers["cache-status"] == f"{MADE}, ExampleCDN; hit"
+            client.get("/through?status=404").headers["cache-status"] == f"ExampleCDN; hit, {MADE}"
         )
-        assert client.get("/through").headers["cache-status"] == f"{STORED}, ExampleCDN; hit"
+        assert client.get("/through").headers["cache-status"] == f"ExampleCDN; hit, {STORED}"
         # What is kept does not carry what was said of the sending it was made from.
         assert client.get("/through").headers["cache-status"] == "paceapi; hit; ttl=60"
 

@@ -306,5 +306,5 @@ class KeptRoute:
         if tag is not None:
             response.headers["etag"] = tag
         theirs = all_of(have, "cache-status")
-        response.headers["cache-status"] = ", ".join([status, *theirs])
+        response.headers["cache-status"] = ", ".join([*theirs, status])
         return response
