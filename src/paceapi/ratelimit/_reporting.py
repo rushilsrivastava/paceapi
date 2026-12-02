@@ -24,6 +24,7 @@ class Reporter:
         # When each store's outage was last logged: the first, then the fallback.
         self._outage_logged = [-math.inf, -math.inf]
         self._observer_logged = -math.inf
+        self._line_logged = -math.inf
         self._last_failure: float | None = None
 
     def store_failed(self, error: Exception, *, doing: str, fallback: bool = False) -> None:
@@ -51,6 +52,27 @@ class Reporter:
                 doing,
                 INTERVAL,
                 exc_info=error,
+            )
+
+    def waited_in_line(self, waited: float, allowed: float) -> None:
+        """Record a long wait in line for a store, logging it unless one was logged lately.
+
+        Args:
+            waited: How many seconds a request waited for its turn at the store.
+            allowed: How many seconds a call to the store may take.
+        """
+        now = monotonic()
+        if now - self._line_logged >= INTERVAL:
+            self._line_logged = now
+            _logger.warning(
+                "A request waited %.2f seconds in line for the rate-limit store, longer than "
+                "a call to it may take (store_timeout=%g). The store is answering, and more "
+                "slowly than requests come. Each waits for its turn and is counted when it "
+                "comes, so that no burst gets past a limit by being large: give requests a "
+                "deadline to bound the wait. This is logged at most once every %d seconds.",
+                waited,
+                allowed,
+                INTERVAL,
             )
 
     def store_worked(self) -> None:

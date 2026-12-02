@@ -47,7 +47,7 @@ class Watched:
     back is found out about quickly.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - one private constructor carrying a store's settings
         self,
         store: LimiterStore,
         *,
@@ -55,9 +55,11 @@ class Watched:
         cooldown: float | None,
         clock: Clock | None,
         late: Callable[[Exception], None],
+        in_line: Callable[[float, float], None],
     ) -> None:
         self._store = store
         self._late = late
+        self._in_line = in_line
         self._turn = store.turn if isinstance(store, QueueingStore) else None
         # A memory store answers without waiting for anything, so there is
         # nothing to time, and no need for asyncio at all.
@@ -87,10 +89,16 @@ class Watched:
         if self._turn is None:
             return await self._count(self._store, buckets, cost=cost, force=force, now=now)
         self._claim(only_look=True)  # no point in joining the line for a store left alone
-        # Waiting in line is not the store taking long. It is not cut short and
-        # not held against the store, and what is known about the store may
-        # have changed by the time the wait is over.
+        # Waiting in line is not the store taking long. It is not cut short and not
+        # held against the store: let through uncounted, a burst would only have to be
+        # large to get past a limit. A long wait is said, and a request's own deadline
+        # is what bounds it. What is known about the store may have changed by the
+        # time the wait is over.
+        asked = time.monotonic()
         async with self._turn(buckets) as ready:
+            waited = time.monotonic() - asked
+            if self._timeout is not None and waited > self._timeout:
+                self._in_line(waited, self._timeout)
             return await self._count(ready, buckets, cost=cost, force=force, now=now)
 
     async def _count(
