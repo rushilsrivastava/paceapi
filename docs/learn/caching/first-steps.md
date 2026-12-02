@@ -61,6 +61,8 @@ dictionaries of those. Anything richer is declared with a type:
 
 A value declared with a type is written and read back through Pydantic, so a
 model comes back as the model, a `Decimal` as a `Decimal` and a date as a date.
+That needs Pydantic 2.7 or newer, which an app on a recent FastAPI has
+already. `pip install "paceapi[pydantic]"` brings it otherwise.
 Get it with the same type it was set with: a value kept as one type is not
 found when it is asked for as another.
 
@@ -76,8 +78,8 @@ Two more things can be kept:
   cache or on one namespace. Unpickling runs code, so use it only with a store
   that nothing you do not trust can write to.
 - **Any format of your own**, with a
-  [`Serializer`][paceapi.cache.serializers.Serializer]: four small methods
-  that turn a value into bytes and back.
+  [`Serializer`][paceapi.cache.serializers.Serializer]: a name and three
+  small methods that turn a value into bytes and back.
 
 ## Where values are kept
 
@@ -104,9 +106,10 @@ pip install "paceapi[redis]"
 - **The client is yours.** The store uses the client you give it and never
   closes it. It can be the one your limiter uses, and the one the rest of your
   app uses.
-- **One round trip for each call.** A value is read, or written, by one script
-  inside Redis. On Redis Cluster two of a value's tokens live in slots of
-  their own and are read by a command each, just before.
+- **One round trip for each call**, on one server: a value is read, or
+  written, by one script inside Redis. On Redis Cluster a call takes a few
+  more. Two of a value's tokens live in slots of their own, and each is read,
+  and on a write kept alive, by a command of its own.
 - **Nothing left behind.** Values run out on the server when their time is up.
 - **Two caches on one server need a prefix each**, given as `prefix=` on the
   cache. The store itself can be shared, by caches and by a limiter.
@@ -159,6 +162,10 @@ value is then worked out each time, and the store is never touched:
 ```
 
 `Cache(enabled=False)` does the same for a whole app, from a setting.
+
+A change asked for while the cache is off, a `set` or an invalidation, is not
+forgotten. When the cache is on again, everything it kept before is out of
+date, so that nothing the change would have touched is served.
 
 A test that is about caching should not wait for time to pass. Give the cache a
 clock and move it:

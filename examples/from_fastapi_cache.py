@@ -121,7 +121,7 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
 
 
 # --8<-- [start:setup]
-# Was: FastAPICache.init(RedisBackend(redis), prefix="fastapi-cache") when the app started.
+# Was: FastAPICache.init(RedisBackend(redis), prefix="myapp") when the app started.
 # A cache is an object like any other. With no store it keeps its values in memory; give
 # it RedisStore(redis) to share them, and enabled=False to switch it off from a setting.
 cache = Cache(prefix="myapp")

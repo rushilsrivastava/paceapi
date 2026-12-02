@@ -71,8 +71,8 @@ And for caching:
   cache. See [Invalidation](learn/caching/invalidation.md).
 - **Deploys that clear nothing**, and models that can change. See
   [Deploys and schema changes](learn/caching/deploys.md).
-- **A value made once**, however many ask for it together, and one served
-  while the next is made. See
+- **A function's value made once**, however many ask for it together, and
+  one served while the next is made. See
   [Stampedes and stale values](learn/caching/stampedes.md).
 
 ## Coming from another library

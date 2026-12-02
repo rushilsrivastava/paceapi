@@ -132,8 +132,10 @@ resource, and what the outcome was. The outcomes are listed with
 [`CacheOutcome`][paceapi.observe.CacheOutcome], and the events are
 [`CacheEvent`][paceapi.observe.CacheEvent] and
 [`CacheErrorEvent`][paceapi.observe.CacheErrorEvent]. A hit rate is the hits
-over the hits and misses, counted by namespace. Count by entity only if you
-have few: a counter for every user is a series for every user.
+over everything that was looked for, counted by namespace: the hits, the
+misses, and `stale`, which is a value served past its time while the next is
+made. Count by entity only if you have few: a counter for every user is a
+series for every user.
 
 The OpenTelemetry observer above watches a limiter. It does not count a
 cache's events yet.

@@ -85,15 +85,18 @@ When the app shuts down, wait for the calls that are still running:
 Values made together run out together. `Cache(jitter=0.1)` keeps each value
 that had to be made for a little less than its time to live, at random: between
 540 and 600 seconds for one made for 600. A namespace can have a jitter of its
-own. A value that is `set` is kept for exactly what was said.
+own. A value that is `set` is kept for exactly what was said. With
+`refresh_after=` a value is kept for its whole time, and the jitter is on the
+age at which it is made again instead.
 
 ## Behind a tiered store
 
 A [`TieredStore`](first-steps.md#memory-in-front-of-redis) answers from a copy
-of its own, and that changes one thing here. With `refresh_after=` and
-`lock=True`, a value is made again once by each process that has a copy of it,
-and not once among them all: after taking the lock, a process looks at its own
-copy, which is still due. A value that is missing is still made once.
+of its own, and that changes one thing here. With `stale=` or
+`refresh_after=`, and `lock=True`, a value is made again once by each process
+that has a copy of it, and not once among them all: after taking the lock, a
+process looks at its own copy, which is still due. A value that is missing is
+still made once.
 
 ## Responses
 

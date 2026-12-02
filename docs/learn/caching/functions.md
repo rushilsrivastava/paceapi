@@ -55,6 +55,11 @@ The value is kept and comes back as the type the function says it returns, so
 `type=` when the annotation is not what should be kept. A function that does
 not say what it returns keeps plain JSON.
 
+A value has to be exactly the declared type, and to read back equal to itself.
+An instance of a subclass, a dictionary where a model is declared and a model
+with a `SecretStr` are each refused with a `TypeError` for the caller: kept,
+they would come back as something else.
+
 A function decorated with `cached` has to be `async`. One that is not is
 refused when it is decorated, with a message that says so: called from a
 request it would block every other request while it ran.

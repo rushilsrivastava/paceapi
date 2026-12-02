@@ -3,6 +3,7 @@
 One test for each thing on the list, written as the migration guide says to write it.
 """
 
+import asyncio
 import json
 import zlib
 from collections.abc import Sequence
@@ -222,8 +223,19 @@ def test_one_switch_turns_all_of_it_off() -> None:
             assert [client.get("/page").json() for _ in range(2)] == [2, 3]
         cache.enabled = False
         assert client.get("/page").json() == 4
-    off = Cache(ttl=60, enabled=False)
-    assert not off.enabled
+
+
+def test_a_cache_can_be_made_switched_off_from_a_setting() -> None:
+    made, app = Made(), FastAPI()
+    pages = Cache(ttl=60, enabled=False).namespace("page")
+
+    @app.get("/page")
+    @pages.response("page")
+    async def page() -> int:
+        return made.again()
+
+    with TestClient(app) as client:
+        assert [client.get("/page").json() for _ in range(3)] == [1, 2, 3]
 
 
 class Counting:
@@ -327,4 +339,19 @@ async def test_all_of_it_holds_on_a_redis_cluster(
     assert (await item(4, "tea")) == first[8]  # and nobody else's
     await users.invalidate()
     assert (await item(4, "tea")).made == 18
+
+    # Values set and got by name, and one made once under the store's lock.
+    await users.scope(5).set("item", first[0], type=Item)
+    assert await users.scope(5).get("item", type=Item) == first[0]
+    await users.scope(5).delete("item")
+    assert await users.scope(5).get("item", type=Item) is None
+
+    @users.cached("slow", scope="user", lock=True)
+    async def slow(user: int) -> int:
+        await asyncio.sleep(0.05)
+        return made.again()
+
+    one, same, other = await asyncio.gather(slow(6), slow(6), slow(7))
+    assert one == same
+    assert {one, other} == {19, 20}  # made twice in all, in whichever order
     assert await cache.purge() > 0

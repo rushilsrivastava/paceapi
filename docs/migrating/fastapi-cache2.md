@@ -16,13 +16,13 @@ fastapi-cache2's is right about fastapi-cache2.
 | `FastAPICache.init(RedisBackend(redis), prefix="myapp")` when the app starts | `cache = Cache(RedisStore(redis), prefix="myapp")`, an object made where your app is. Nothing is global, and nothing has to run at startup |
 | `InMemoryBackend()` | `Cache()`, with no store |
 | `@cache(expire=60)` under the route decorator | `@pages.response("articles", ttl=60)` under the route decorator. See [Caching responses](../learn/caching/responses.md) |
-| `@cache(expire=60)` on a function that is not an endpoint | `@pages.cached("rates", ttl=60)`. See [Caching functions](../learn/caching/functions.md) |
+| `@cache(expire=60)` on a function that is not an endpoint | `@pages.cached("rates", ttl=60)`, on an `async` function. One that is not is refused, where fastapi-cache2 runs it in a thread. See [Caching functions](../learn/caching/functions.md) |
 | `expire=` on `init` | `ttl=` on the cache, or on a namespace |
 | `namespace="articles"` | A namespace you make once, `cache.namespace("page")`, and the name each decorator is given |
 | `key_builder=` | Usually nothing. `scope=` says whose a response is, `vary=` names the request headers it depends on, and `key=` names anything else. See below |
 | `coder=JsonCoder` | Nothing. Values are kept as JSON, and a declared type comes back as that type |
 | `coder=PickleCoder` | `serializer=PickleSerializer()` on the cache or on a namespace |
-| A `Coder` of your own | A [`Serializer`][paceapi.cache.serializers.Serializer]: an object with four methods, where a coder is a class with two |
+| A `Coder` of your own | A [`Serializer`][paceapi.cache.serializers.Serializer]: an object with a `name` and three methods, where a coder is a class with two |
 | `await FastAPICache.clear(namespace="articles")` | `await pages.invalidate("articles")`, or `@pages.invalidates("articles")` on the route that writes. See [Invalidation](../learn/caching/invalidation.md) |
 | `await FastAPICache.clear(key=...)` | `await pages.delete("name")`, for a value you `set` yourself |
 | `cache_status_header="X-FastAPI-Cache"` | Nothing. Every response says what happened in `Cache-Status` |
@@ -105,7 +105,13 @@ And a coder becomes a serializer, on the namespace that needs it:
   answered with the route's default status and none of its headers. paceapi
   keeps the status, the headers and the bytes.
 - **Some responses are not kept at all**: one that did not succeed, sets a
-  cookie, is streamed, has a background task, or says `no-store` itself.
+  cookie, is a `Response` that is streamed or was built with a background
+  task, or says `no-store` itself.
+- **A value is kept as the type its endpoint declares, or not at all.**
+  fastapi-cache2 encodes whatever is returned. paceapi keeps a value only if
+  it is exactly the declared type and reads back equal to itself: a
+  dictionary returned where a model is declared is sent and not kept, and
+  that is logged. Declare what you return, or pass `type=`.
 - **Clearing is one small write.** fastapi-cache2's Redis backend clears a
   namespace with `KEYS` and a `DEL` for each key, inside one script, which
   holds the server up for as long as that takes. paceapi replaces one token,
