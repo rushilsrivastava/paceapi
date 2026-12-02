@@ -7,13 +7,13 @@ from typing import final
 
 @final
 class _Load[T]:
-    """A load in flight, and how many are waiting for it."""
+    """A load in flight, and who is waiting for it."""
 
     __slots__ = ("task", "waiting")
 
     def __init__(self, task: asyncio.Future[T]) -> None:
         self.task = task
-        self.waiting = 0
+        self.waiting: set[asyncio.Future[T]] = set()
 
 
 @final
@@ -59,17 +59,31 @@ class Flight[K, T]:
             flying = _Load(asyncio.ensure_future(load()))
             self._loads[key] = flying
             flying.task.add_done_callback(lambda _: self._landed(key, flying))
-        flying.waiting += 1
+        # Each caller waits on something of its own, which the load fills in when it is
+        # over. Cancelling a caller then cancels only that caller's waiting.
+        waiter: asyncio.Future[T] = asyncio.get_running_loop().create_future()
+        flying.waiting.add(waiter)
         try:
-            return await asyncio.shield(flying.task), began
+            return await waiter, began
         finally:
-            flying.waiting -= 1
+            flying.waiting.discard(waiter)
+            if waiter.done() and not waiter.cancelled():
+                # Looked at here in case this caller was cancelled with the load's error
+                # already on its way: it would otherwise be reported as never retrieved.
+                waiter.exception()
             if not flying.waiting:
                 flying.task.cancel()  # which does nothing to a load that is over
 
     def _landed(self, key: K, flown: _Load[T]) -> None:
         del self._loads[key]
-        if not flown.task.cancelled():
-            # Looked at here so that an error nobody was left to wait for is not
-            # reported by the event loop as one that was never retrieved.
-            flown.task.exception()
+        task = flown.task
+        error = None if task.cancelled() else task.exception()
+        for waiter in flown.waiting:
+            if waiter.done():
+                continue  # a caller that has been cancelled, and has not yet gone
+            if task.cancelled():
+                waiter.cancel()
+            elif error is not None:
+                waiter.set_exception(error)
+            else:
+                waiter.set_result(task.result())

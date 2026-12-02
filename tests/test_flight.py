@@ -148,6 +148,81 @@ async def test_a_load_nobody_waited_for_to_fail_leaves_nothing_unretrieved(
     assert caplog.records == []
 
 
+async def test_a_caller_cancelled_just_as_the_load_fails_leaves_nothing_unretrieved(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The load has failed and its error is on its way to the caller, who is cancelled
+    # before it arrives. The error then reaches nobody, and must not be reported as lost.
+    flight: Flight[str, object] = Flight()
+    failing = asyncio.Event()
+
+    async def load() -> object:
+        await asyncio.sleep(0)
+        failing.set()
+        msg = "no such row"
+        raise LookupError(msg)
+
+    asking = asyncio.create_task(flight.run("k", load))
+    await failing.wait()
+    await asyncio.sleep(0)  # the load is over, and its caller has not yet been told
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    assert len(flight) == 0
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        del asking
+        gc.collect()
+    assert caplog.records == []
+
+
+async def test_a_caller_cancelled_the_moment_the_load_is_over_takes_nothing_from_it() -> None:
+    flight: Flight[str, object] = Flight()
+    over = asyncio.Event()
+
+    async def load() -> object:
+        over.set()
+        return "loaded"
+
+    cancelled = asyncio.create_task(flight.run("k", load))
+    other = asyncio.create_task(flight.run("k", load))
+    await over.wait()  # the load has returned, and neither caller has been told yet
+    cancelled.cancel()
+    assert await other == ("loaded", False)
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    assert len(flight) == 0
+
+
+async def test_a_load_that_ends_cancelled_cancels_whoever_was_waiting_for_it() -> None:
+    # Nobody cancelled the callers: the load gave up of its own accord, as one does
+    # when something it was waiting on is cancelled. There is no result to hand out.
+    flight: Flight[str, object] = Flight()
+
+    async def load() -> object:
+        await asyncio.sleep(0)
+        raise asyncio.CancelledError
+
+    asking = [asyncio.create_task(flight.run("k", load)) for _ in range(2)]
+    done, _ = await asyncio.wait(asking)
+    assert [task.cancelled() for task in done] == [True, True]
+    assert len(flight) == 0
+
+
+async def test_someone_who_asks_just_after_a_load_is_over_is_given_its_result() -> None:
+    flight: Flight[str, object] = Flight()
+    over = asyncio.Event()
+
+    async def load() -> object:
+        over.set()
+        return "loaded"
+
+    first = asyncio.create_task(flight.run("k", load))
+    await over.wait()  # the load has returned, and nothing has been tidied away yet
+    assert await flight.run("k", load) == ("loaded", False)
+    assert await first == ("loaded", True)
+    assert len(flight) == 0
+
+
 async def test_a_load_that_fails_before_it_can_be_awaited_is_raised_to_its_caller() -> None:
     flight: Flight[str, object] = Flight()
 
