@@ -146,7 +146,8 @@ async def test_a_redis_that_goes_quiet_under_traffic_turns_nobody_away(
     assert took < 2
     # Two calls wait out the timeout, then two more, and Redis is in doubt. After that one
     # request at a time finds out, with a rest in between.
-    assert 5 <= len(seen.errors) <= 9
+    assert 5 <= len(seen.failed) <= 9
+    assert len(seen.errors) == 60  # and everyone else says Redis was not asked for them
     if fallback is None:
         assert set(seen.outcomes) == {"allow"}
         assert seen.decisions == []
