@@ -7,7 +7,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from paceapi.cache._http import Come, cache_status
+from paceapi.cache._http import Come, cache_status, vary
 from paceapi.cache.namespace import Namespace
 from paceapi.integrations._held import Held, saying
 from paceapi.integrations._kept_responses import all_of, may_be_kept
@@ -35,8 +35,10 @@ class ResponseCacheMiddleware:
     included: a limit that is to count every request goes outside this.
 
     **It knows a caller only by those two headers.** If your app tells
-    callers apart by anything else, an `X-API-Key` header for one, name it
-    in `credentials`, or what is kept for one caller is sent to the next.
+    callers apart by anything else, an `X-API-Key` header for one, give
+    `credentials` the whole list, that header and the two: what you give
+    takes the place of the default. Otherwise what is kept for one caller
+    is sent to the next.
     A caller told apart by address, or by a client certificate, cannot be
     seen from here at all: keep such routes on the endpoint instead, with
     [`Namespace.response`][paceapi.cache.namespace.Namespace.response],
@@ -51,11 +53,15 @@ class ResponseCacheMiddleware:
     Whoever sends what the key reads is sent what is kept under it. So
     read something only that caller can send, a token or a session
     cookie, and never a name anyone can claim, such as a user id in a
-    header. And a kept response is sent without your app's own checks: a
-    token that has been revoked since is still answered until what is
-    kept for it runs out. Keep `ttl` short, or keep such routes on the
-    endpoint, where a response is looked for after the route's
-    dependencies have run.
+    header. A key of your own gives a digest of a secret, as
+    `RequestHeader` does, and never the secret: what a key gives is
+    written into the names of keys in the store.
+
+    A kept response is sent without your app's own checks. A token that
+    has been revoked since is still answered until what is kept for it
+    runs out. Keep `ttl` short, or keep such routes on the endpoint,
+    where a response is looked for after the route's dependencies have
+    run.
 
     Each caller's responses are filed under that caller, so
     `namespace.invalidate(resource)` does not reach them. Invalidate one
@@ -101,9 +107,12 @@ class ResponseCacheMiddleware:
         client_ttl: How many seconds whoever receives a response may keep
             it, sent as `Cache-Control: max-age`.
         vary: Request headers the responses depend on.
-        credentials: The request headers that say who a request is from.
-            Without `scope`, a request that carries one is passed on, and
-            they are sent as `Vary`.
+        credentials: The request headers that say who a request is from,
+            all of them: the list takes the place of the default.
+            Without `scope`, a request that carries one is passed on. With
+            or without, they are sent as `Vary` on every response, so that
+            a browser or a cache further on does not hand one caller what
+            it kept for another.
         max_body: The longest body, in bytes, that is held and kept.
 
     Raises:
@@ -130,8 +139,11 @@ class ResponseCacheMiddleware:
         self._key = _a_key(scope)
         self._most = _whole_bytes(max_body)
         self._credentials = _header_names(credentials)
-        # Whoever keeps a response further on is told what it was answered by.
+        # What tells kept responses apart: with a key, the key and not those headers.
         self._varying = (*vary, *(() if scope is not None else self._credentials))
+        # Whatever keeps a response further on, a browser two callers share for one, is
+        # told by `Vary` which headers a response was answered by: on every response.
+        self._told = (*vary, *self._credentials)
         kept = _a_namespace(namespace).response(
             resource,
             scope=None if scope is None else "whose",
@@ -160,7 +172,7 @@ class ResponseCacheMiddleware:
             return
         kept, asking = await self._route.look(request, None, {"request": request, "whose": whose})
         if asking is None:
-            await cast("Response", kept)(scope, receive, send)
+            await self._telling(kept)(scope, receive, send)
             return
         if asking.target is None or asking.seen is None:
             # Nothing is kept for this request, or the store could not be read and nothing
@@ -170,7 +182,7 @@ class ResponseCacheMiddleware:
 
         async def whole(response: Response) -> None:
             answer = await self._route.keep(asking, response, request, None, ())
-            await cast("Response", answer)(scope, receive, send)
+            await self._telling(answer)(scope, receive, send)
 
         passed = self._passed(asking.come)
         held = Held(send, self._most, passed, self._worth_holding(whose), whole)
@@ -186,9 +198,18 @@ class ResponseCacheMiddleware:
         """
 
         def marked(start: Message) -> Message:
-            return saying(start, cache_status(come), private=self._key is not None)
+            status, private = cache_status(come), self._key is not None
+            return saying(start, status, private=private, varying=self._told)
 
         return marked
+
+    def _telling(self, answer: object) -> Response:
+        """A response that answers from here, saying which headers tell callers apart."""
+        response = cast("Response", answer)
+        told = vary(response.headers.get("vary"), self._told)
+        if told is not None:
+            response.headers["vary"] = told
+        return response
 
     def _worth_holding(
         self, whose: str | None

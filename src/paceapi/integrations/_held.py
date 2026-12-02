@@ -6,7 +6,7 @@ from typing import final
 from starlette.responses import Response
 from starlette.types import Message, Send
 
-from paceapi.cache._http import is_private
+from paceapi.cache._http import is_private, vary
 
 type Headers = list[tuple[bytes, bytes]]
 """A response's headers, as an app sends them."""
@@ -113,16 +113,26 @@ class Held:
         self._body.clear()
 
 
-def saying(start: Message, said: str, *, private: bool = False) -> Message:
+def saying(
+    start: Message, said: str, *, private: bool = False, varying: Sequence[str] = ()
+) -> Message:
     """The message that starts a response, with how this cache came by it added to it.
 
     With `private` it is said to be for one caller as well, as a kept one
     is: added to what the response says of keeping it, unless that says
-    so already of the whole response.
+    so already of the whole response. The headers in `varying` are added
+    to its `Vary`, so that whatever keeps it further on tells callers
+    apart by them.
     """
-    headers = _with(list(start.get("headers", [])), b"cache-status", said)
-    if private and not is_private(_values(headers, b"cache-control")):
-        headers = _with(headers, b"cache-control", "private")
+    headers = list(start.get("headers", []))
+    status = ", ".join([*_values(headers, b"cache-status"), said])
+    headers = _put(headers, b"cache-status", status)
+    controls = _values(headers, b"cache-control")
+    if private and not is_private(controls):
+        headers = _put(headers, b"cache-control", ", ".join([*controls, "private"]))
+    told = vary(", ".join(_values(headers, b"vary")) or None, varying) if varying else None
+    if told is not None:
+        headers = _put(headers, b"vary", told)
     return {**start, "headers": headers}
 
 
@@ -130,7 +140,7 @@ def _values(headers: Headers, name: bytes) -> list[str]:
     return [value.decode("latin-1") for each, value in headers if each.lower() == name]
 
 
-def _with(headers: Headers, name: bytes, more: str) -> Headers:
-    """Headers with one more member in a list header, written as one line after the others."""
+def _put(headers: Headers, name: bytes, value: str) -> Headers:
+    """Headers with one of them written as one line, after the others."""
     rest = [pair for pair in headers if pair[0].lower() != name]
-    return [*rest, (name, ", ".join([*_values(headers, name), more]).encode("latin-1"))]
+    return [*rest, (name, value.encode("latin-1"))]

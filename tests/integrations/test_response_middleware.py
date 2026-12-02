@@ -792,3 +792,57 @@ def test_with_a_store_that_cannot_be_read_a_response_is_not_held() -> None:
     assert (b"cache-status", MADE.encode()) in sent[0]["headers"]
     assert (b"cache-status", b"paceapi; fwd=request") in sent[3]["headers"]
     assert {told.operation for told in watching.errors} == {"get"}
+
+
+def test_whatever_is_sent_says_which_headers_tell_callers_apart() -> None:
+    # A cache further on, and a browser two people share, keep by the address and by
+    # `Vary`. A response for a request that said who it was from, and one that is not
+    # kept here at all, are told apart there by the same headers as one that is.
+    kept = Kept()
+    ada = {"Authorization": "Bearer ada"}
+    with TestClient(site(kept, credentials=["Authorization", "Cookie", "X-API-Key"])) as client:
+        told = "Authorization, Cookie, X-API-Key"
+        assert client.get("/hello/ada").headers["vary"] == told  # kept
+        assert client.get("/hello/ada", headers=ada).headers["vary"] == told  # passed on
+        assert client.get("/hello/ada", headers={"X-API-Key": "k"}).headers["vary"] == told
+        assert client.get("/missing").headers["vary"] == told  # not kept
+        assert client.get("/varies").headers["vary"] == f"Accept-Language, {told}"  # with its own
+        assert "vary" not in client.post("/hello/ada").headers  # no part of this
+
+
+def test_with_a_key_whatever_is_sent_says_which_headers_tell_callers_apart() -> None:
+    # Kept apart here by the key. A browser that two callers share keeps by `Vary`, and
+    # would hand the second what it kept for the first.
+    kept = Kept()
+    ada = {"Authorization": "Bearer ada"}
+    options = {"scope": RequestHeader("Authorization"), "client_ttl": 30, "max_body": 2000}
+    with TestClient(site(kept, **options)) as client:
+        made = client.get("/hello/ada", headers=ada)
+        assert made.headers["vary"] == "Authorization, Cookie"
+        hit = client.get("/hello/ada", headers=ada)
+        assert hit.headers["cache-status"].startswith("paceapi; hit")
+        assert hit.headers["vary"] == "Authorization, Cookie"
+        known = client.get("/hello/ada", headers={**ada, "If-None-Match": hit.headers["etag"]})
+        assert (known.status_code, known.headers["vary"]) == (304, "Authorization, Cookie")
+        assert client.get("/big", headers=ada).headers["vary"] == "Authorization, Cookie"
+        assert client.get("/hello/ada").headers["vary"] == "Authorization, Cookie"  # nobody
+    # What tells responses apart here is the key, not those headers: with other cookies
+    # the same caller is still answered from what is kept.
+    with TestClient(site(kept, **options)) as client:
+        client.cookies.set("seen", "1")
+        again = client.get("/hello/ada", headers=ada)
+        assert again.headers["cache-status"].startswith("paceapi; hit")
+
+
+def test_with_no_header_named_none_is_said_to_tell_callers_apart() -> None:
+    # An app behind something that has already let its callers in, and answers all alike.
+    kept = Kept()
+    ada = {"Authorization": "Bearer ada"}
+    with TestClient(site(kept, credentials=[])) as client:
+        made = client.get("/hello/ada", headers=ada)  # kept: nothing here says who it is from
+        assert (made.text, made.headers["cache-status"]) == ("hello ada 1", STORED)
+        hit = client.get("/hello/ada")
+        assert hit.text == "hello ada 1"
+        assert "vary" not in made.headers
+        assert "vary" not in hit.headers
+        assert "vary" not in client.get("/missing").headers
