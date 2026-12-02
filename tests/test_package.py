@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 import paceapi
+from paceapi.integrations import starlette
 
 
 def test_version_matches_installed_metadata() -> None:
@@ -120,3 +121,16 @@ def test_the_built_wheel_is_type_checked_with_every_extra_installed() -> None:
     extras = sorted(project["project"]["optional-dependencies"])
     workflow = (root / ".github" / "workflows" / "ci.yml").read_text()
     assert f'uv pip install "paceapi[{",".join(extras)}] @ file://' in workflow
+
+
+def test_the_starlette_integration_exports_exactly_what_it_declares() -> None:
+    assert sorted(starlette.__all__) == [
+        "CoalescingMiddleware",
+        "ConcurrencyMiddleware",
+        "DeadlineMiddleware",
+        "LoadSheddingMiddleware",
+        "PaceMiddleware",
+        "ResponseCacheMiddleware",
+        "limited",
+    ]
+    assert all(hasattr(starlette, name) for name in starlette.__all__)

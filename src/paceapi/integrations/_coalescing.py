@@ -45,7 +45,8 @@ class CoalescingMiddleware:
     for it, and is sent the same response: its status, headers and
     bytes. A hundred requests for one slow page cost the app one.
     Nothing is kept: once the response is out, the next request reaches
-    the app again.
+    the app again. Whatever the app puts on a response for one request
+    alone, a request id for one, is the first request's on them all.
 
     Two requests are for the same thing when they ask for the same
     scheme, host, path and query, and carry the same values in the
@@ -123,6 +124,9 @@ class CoalescingMiddleware:
             await self._app(scope, receive, send)
             return
         what = (
+            # What one event loop is waiting on cannot be waited on from another, as a
+            # second thread's test client has: each loop's requests are among themselves.
+            asyncio.get_running_loop(),
             scope.get("scheme", "http"),
             headers.get("host", "").lower(),
             scope.get("root_path", ""),

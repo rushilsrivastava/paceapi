@@ -1,7 +1,9 @@
 """What `CoalescingMiddleware` does not share, and what it does when the first request fails."""
 
 import asyncio
+import threading
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -112,6 +114,16 @@ async def test_a_response_longer_than_is_held_is_not_shared() -> None:
     assert door.inside == 2
 
 
+@pytest.mark.parametrize(("length", "reached"), [(1_048_576, 1), (1_048_577, 2)])
+async def test_a_megabyte_is_the_most_that_is_held_unless_told_otherwise(
+    length: int, reached: int
+) -> None:
+    door = Door()
+    app = answering(door, lambda: PlainTextResponse("x" * length))
+    assert [len(answer.content) for answer in await two_at_once(app, door)] == [length, length]
+    assert door.inside == reached
+
+
 async def test_a_response_as_long_as_is_held_is_shared() -> None:
     door = Door()
     app = answering(door, lambda: PlainTextResponse("x" * 10), max_body=10)
@@ -121,7 +133,7 @@ async def test_a_response_as_long_as_is_held_is_shared() -> None:
 
 async def test_a_response_that_depends_on_a_header_goes_to_whoever_sent_the_same() -> None:
     door = Door()
-    app = answering(door, with_headers(Vary="Accept-Language, Accept"))
+    app = answering(door, with_headers(Vary="Accept, Accept-Language"))
     french = {"Accept-Language": "fr"}
     first = asyncio.create_task(asking(app, "/", **french))
     await until(lambda: door.inside == 1)
@@ -237,7 +249,7 @@ async def test_a_request_that_stops_waiting_takes_nothing_from_the_others() -> N
         await gives_up
 
 
-def request_for(path: str = "/", *headers: tuple[bytes, bytes]) -> Scope:
+def request_for(path: str = "/", *headers: tuple[bytes, bytes], **more: object) -> Scope:
     return {
         "type": "http",
         "method": "GET",
@@ -246,6 +258,7 @@ def request_for(path: str = "/", *headers: tuple[bytes, bytes]) -> Scope:
         "query_string": b"",
         "root_path": "",
         "headers": [(b"host", b"test"), *headers],
+        **more,
     }
 
 
@@ -260,11 +273,14 @@ class Slow:
         self.headers = list(start) or [(b"content-length", b"4")]
         self.more = more
         self.calls = 0
+        self.begin = asyncio.Event()
+        self.begin.set()
         self.finish = asyncio.Event()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         self.calls += 1
         await asyncio.sleep(0)
+        await self.begin.wait()
         start = {"type": "http.response.start", "status": 200, "headers": self.headers}
         await send({**start, **self.more})
         await self.finish.wait()
@@ -383,3 +399,128 @@ def test_options_that_make_no_sense_are_refused(
 ) -> None:
     with pytest.raises(error, match=message):
         CoalescingMiddleware(Slow(), **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - wrong on purpose
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        (request_for(scheme="http"), request_for(scheme="https")),
+        (request_for(root_path="/v1"), request_for(root_path="/v2")),
+        (request_for(query_string=b"page=1"), request_for(query_string=b"page=2")),
+    ],
+    ids=["scheme", "where the app is mounted", "query"],
+)
+async def test_what_else_tells_requests_apart(one: Scope, other: Scope) -> None:
+    inner = Slow()
+    app = CoalescingMiddleware(inner)
+    both = [
+        asyncio.create_task(app(one, nothing_more, Recorded().take)),
+        asyncio.create_task(app(other, nothing_more, Recorded().take)),
+    ]
+    await until(lambda: inner.calls == 2)
+    inner.finish.set()
+    await asyncio.gather(*both)
+
+
+async def test_every_value_of_a_header_counts() -> None:
+    inner = Slow()
+    app = CoalescingMiddleware(inner, vary=["Accept-Language"])
+    french = (b"accept-language", b"fr")
+    one = request_for("/", french, (b"accept-language", b"en"))
+    other = request_for("/", french, (b"accept-language", b"de"))
+    both = [
+        asyncio.create_task(app(one, nothing_more, Recorded().take)),
+        asyncio.create_task(app(other, nothing_more, Recorded().take)),
+    ]
+    await until(lambda: inner.calls == 2)
+    inner.finish.set()
+    await asyncio.gather(*both)
+
+
+async def test_a_response_whose_waiters_have_all_gone_is_passed_on_as_it_comes() -> None:
+    inner, first = Slow(), Recorded()
+    inner.begin.clear()
+    app = CoalescingMiddleware(inner)
+    one = asyncio.create_task(app(request_for(), nothing_more, first.take))
+    gives_up = asyncio.create_task(app(request_for(), nothing_more, Recorded().take))
+    await asyncio.sleep(0.01)
+    assert inner.calls == 1
+    gives_up.cancel()
+    await asyncio.sleep(0.01)
+    inner.begin.set()
+    await until(lambda: len(first.messages) == 1)  # not held: nobody is waiting any more
+    inner.finish.set()
+    await one
+    with pytest.raises(asyncio.CancelledError):
+        await gives_up
+
+
+async def test_a_response_that_says_it_is_too_long_is_not_held() -> None:
+    inner, first, second = Slow((b"content-length", b"11")), Recorded(), Recorded()
+    app = CoalescingMiddleware(inner, max_body=10)
+    one = asyncio.create_task(app(request_for(), nothing_more, first.take))
+    other = asyncio.create_task(app(request_for(), nothing_more, second.take))
+    await until(lambda: len(first.messages) == 1)  # passed on at once, though one waits
+    await until(lambda: inner.calls == 2)
+    inner.finish.set()
+    await asyncio.gather(one, other)
+
+
+class Halts:
+    """An app that starts a response, and is done without having finished it."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.begin = asyncio.Event()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        self.calls += 1
+        await self.begin.wait()
+        headers = [(b"content-length", b"4")]
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+
+
+async def test_what_was_held_of_a_response_that_never_ended_is_passed_on() -> None:
+    inner, first, second = Halts(), Recorded(), Recorded()
+    app = CoalescingMiddleware(inner)
+    one = asyncio.create_task(app(request_for(), nothing_more, first.take))
+    other = asyncio.create_task(app(request_for(), nothing_more, second.take))
+    await asyncio.sleep(0.01)
+    assert inner.calls == 1
+    inner.begin.set()
+    await asyncio.gather(one, other)
+    assert inner.calls == 2  # nothing whole to share: the one that waited asked for itself
+    for sent in (first, second):
+        assert [message["type"] for message in sent.messages] == ["http.response.start"]
+
+
+def test_a_request_on_another_event_loop_does_not_wait_on_this_ones() -> None:
+    # Two loops in one process, as two test clients in two threads have. What one is
+    # waiting on cannot be waited on from the other.
+    calls, inside, let_go = 0, threading.Event(), threading.Event()
+
+    async def inner(scope: Scope, receive: Receive, send: Send) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            inside.set()
+            await asyncio.to_thread(let_go.wait)
+        headers = [(b"content-length", b"4")]
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send({"type": "http.response.body", "body": b"made"})
+
+    app = CoalescingMiddleware(inner)
+
+    async def ask() -> list[Message]:
+        sent = Recorded()
+        await app(request_for(), nothing_more, sent.take)
+        return sent.messages
+
+    with ThreadPoolExecutor(1) as elsewhere:
+        first = elsewhere.submit(asyncio.run, ask())
+        assert inside.wait(5)
+        second = asyncio.run(ask())  # on a loop of its own, while the first is in the app
+        let_go.set()
+        assert first.result(5)[-1]["body"] == b"made"
+    assert second[-1]["body"] == b"made"
+    assert calls == 2
