@@ -1,13 +1,10 @@
 # Contributing
 
-Thanks for helping. This page covers the setup, the checks every change has to
-pass, and how changes are reviewed and released.
+Thanks for contributing to `paceapi`. This guide covers local setup, required checks, and engineering standards.
 
 ## Setup
 
-You need [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/), and
-Docker for the tests of the Redis store, which run against real Redis and
-Valkey servers.
+Install [uv](https://docs.astral.sh/uv/), [just](https://just.systems/), and Docker (required for Redis/Valkey integration tests):
 
 ```bash
 git clone https://github.com/rushilsrivastava/paceapi
@@ -15,55 +12,47 @@ cd paceapi
 just install
 ```
 
-To run the checks on every commit, install the git hooks with `prek install`
-or `pre-commit install`.
+Install git hooks with `prek install` or `pre-commit install` to run checks before each commit.
 
-## Checks
+## Commands
 
-| Command | What it does |
+| Command | Description |
 |---|---|
-| `just fmt` | Formats the code and applies safe lint fixes |
-| `just lint` | Lints without changing files |
-| `just types` | Type-checks with pyright and mypy, both in strict mode |
-| `just services` | Starts the Redis and Valkey servers the tests use |
-| `just test` | Runs the tests; extra arguments go to pytest |
-| `just cov` | Runs the tests under the 100% branch coverage gate |
-| `just docs` | Builds the documentation in strict mode |
-| `just build` | Builds the sdist and wheel and checks them |
-| `just check` | Runs everything CI gates on |
+| `just fmt` | Format code and apply safe lint fixes |
+| `just lint` | Run ruff format/lint checks, typos, and zizmor |
+| `just types` | Type-check with pyright and mypy (strict mode, Python 3.12 and 3.15) |
+| `just services` | Start local Redis and Valkey containers |
+| `just test` | Run pytest (extra args forwarded) |
+| `just test-uvloop` | Run pytest on uvloop, as one CI job does |
+| `just bench` | Run the microbenchmarks behind [Performance](https://rushilsrivastava.github.io/paceapi/concepts/performance/) |
+| `just cov` | Run tests with 100% branch coverage gate (starts Docker services) |
+| `just docs` | Build documentation in strict mode |
+| `just build` | Build sdist/wheel, run twine + pyright `--verifytypes`, and verify the built package (`py.typed`, sdist contents, wheel import) |
+| `just check` | Run all CI gates on your local Python version |
 
 ## Standards
 
-- **Tests come first.** Write the failing test, watch it fail, then make it pass.
-- **Coverage stays at 100%**, counting branches.
-- **Types are part of the API.** A change to a public signature needs a case in
-  `tests/typing/`.
-- **Public names have docstrings** in Google style; they become the API reference.
-- **No new runtime dependencies** without an issue agreeing to it first.
-  Starlette is the only required one. Anything else is an optional extra,
-  imported only by the module that needs it.
-- **No fakes for Redis.** The Redis store is tested against the servers that
-  `just services` starts. Tests use their own key prefix and never flush a
-  database.
-- **No global state.** Configuration lives on instances you create and pass in.
-- **asyncio, not anyio.** Timeouts, locks and tasks come from the standard
-  library.
-- **The docs only show code that a test runs.** A Python block on a docs page
-  holds nothing but an include from `examples/` or `tests/`. To show something
-  new, add it to an example, mark the section, and test it in
-  `tests/examples/`.
-- **The README's examples run.** `tests/test_docs.py` executes each one, and
-  the quickstart is `examples/quickstart.py` copied exactly.
+- **TDD first:** Write a failing test before implementing the change.
+- **100% branch coverage:** Keep branch coverage at 100%.
+- **Strict typing:** Both pyright and mypy run in strict mode. Avoid `Any` in public signatures, and include an error code and reason on any ignore comment. Add cases in `tests/typing/` for public signature changes.
+- **Google-style docstrings:** All public symbols need Google-style docstrings (rendered in the API reference).
+- **Minimal dependencies:** Starlette is the only required runtime dependency. Optional extras must be imported only by the module that uses them.
+- **Real Redis/Valkey tests:** Never fake Redis; tests run against real servers started by `just services` using isolated prefixes (never `FLUSHDB`).
+- **No global mutable state:** Keep configuration on instances passed into your app.
+- **`asyncio`, not `anyio`:** Use standard-library `asyncio` primitives for locks, timeouts, and tasks.
+- **Tested documentation:** Python blocks in `docs/` may contain only snippet includes (`--8<--`) from `examples/` or `tests/`. Add new examples under `examples/` with tests in `tests/examples/`.
+- **Tested README:** `tests/test_docs.py` executes every Python block in `README.md`, and the quickstart must match `examples/quickstart.py` verbatim.
+
+## Public API changes
+
+See [Stability and versioning](https://rushilsrivastava.github.io/paceapi/concepts/stability/) for what is considered public.
+
+`tests/api_surface.txt` tracks every public symbol and signature. After an intentional public API change, run `just api-surface`, review the diff, update `tests/typing/`, and commit both.
 
 ## Commits and releases
 
-Commit messages and pull request titles follow
-[Conventional Commits](https://www.conventionalcommits.org/), for example
-`feat: add token bucket algorithm` or `fix: honour retry-after on fallback`.
-Releases and the changelog are generated from them, so there is no changelog
-file to edit by hand.
+Follow [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and PR titles (e.g., `feat: add token bucket algorithm`, `fix: honor retry-after on fallback`). Releases and changelogs are automated from commit history.
 
 ## Security
 
-Please do not open a public issue for a vulnerability. See the
-[security policy](https://github.com/rushilsrivastava/paceapi/blob/main/SECURITY.md).
+Do not open public issues for security vulnerabilities. Follow the [security policy](https://github.com/rushilsrivastava/paceapi/blob/main/SECURITY.md).

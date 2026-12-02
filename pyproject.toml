@@ -87,6 +87,9 @@ test = [
     "pydantic>=2.14.0; python_version >= '3.15'",
     "pytest>=9.2.0",
     "redis>=8.0.0",
+    # For the job that runs the suite on it: its timers are rounded to the
+    # millisecond, which asyncio's own are not.
+    "uvloop>=0.23.0; sys_platform != 'win32'",
 ]
 types = [
     "mypy>=2.4.1",

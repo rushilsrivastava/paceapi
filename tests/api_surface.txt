@@ -1,0 +1,361 @@
+paceapi
+  Cache
+  ClientIP
+  ConcurrencyLimit
+  ConcurrencyLimitExceeded
+  DAY
+  Deadline
+  DeadlineExceeded
+  Decision
+  FixedWindow
+  HOUR
+  InvalidRateError
+  Limiter
+  LoadShedder
+  MINUTE
+  MemoryStore
+  Meter
+  MissingKeyError
+  Overloaded
+  PaceError
+  Rate
+  RateLimitExceeded
+  RequestHeader
+  SECOND
+  SlidingWindow
+  StoreUnavailableError
+  TieredStore
+  TokenBucket
+  __version__
+  authenticated_user
+  client_ip
+  combine
+  first_of
+
+paceapi.ratelimit.limiter
+  CostSource: a type
+  CountPolicy: a type
+  class Limiter
+    __init__(self, store=…, *, algorithm=…, clock=…, prefix=…, enabled=…, on_store_error=…, observers=…, headers=…, store_timeout=…, store_cooldown=…, fallback=…)
+    disabled(self)
+    enabled: a property, settable
+    hit(self, key, *rates, cost=…, scope=…, force=…)
+    limit(self, *rates, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
+    meter(self, *rates, key=…, scope=…, on_missing_key=…)
+  MeterDependency: a type
+  MissingKeyPolicy: a type
+  RateLimitDependency: a type
+  RateSource: a type
+
+paceapi.ratelimit.meter
+  class Meter
+    __init__(self, limiter, key, rates, *, scope=…)
+    charge(self, cost)
+    take(self, cost=…)
+
+paceapi.cache.cache
+  class Cache
+    __init__(self, store=…, *, ttl=…, clock=…, prefix=…, serializer=…, jitter=…, release=…, store_timeout=…, lock_ttl=…, lock_wait=…, enabled=…, observers=…)
+    disabled(self)
+    drain(self)
+    enabled: a property, settable
+    invalidate(self)
+    namespace(self, name, *, ttl=…, serializer=…, schema=…, jitter=…, persistent=…)
+    purge(self)
+
+paceapi.cache.namespace
+  class Namespace
+    __init__(self, handle)
+    cached(self, resource, *, scope=…, key=…, ttl=…, type=…, stale=…, refresh_after=…, lock=…)
+    delete(self, resource)
+    get(self, resource, default=…, *, type=…)
+    get_or_set(self, resource, make, *, ttl=…, type=…, lock=…)
+    invalidate(self, resource=…)
+    invalidates(self, resource=…, *, scope=…)
+    purge(self)
+    response(self, resource, *, scope=…, key=…, ttl=…, type=…, client_ttl=…, private=…, shared=…, vary=…, methods=…)
+    scope(self, entity)
+    set(self, resource, value, *, ttl=…, type=…)
+
+paceapi.cache.serializers
+  class JSONSerializer
+    __init__(self)
+    dumps(self, value, kind)
+    fingerprint(self, kind)
+    loads(self, data, kind)
+    name: a property
+  class PickleSerializer
+    dumps(self, value, kind)
+    fingerprint(self, kind)
+    loads(self, data, kind)
+    name: a property
+  class Serializer
+    dumps(self, value, kind)
+    fingerprint(self, kind)
+    loads(self, data, kind)
+    name: a property
+
+paceapi.traffic.concurrency
+  class ConcurrencyLimit
+    __init__(self, limit, *, wait=…, retry_after=…, enabled=…)
+    disabled(self)
+    enabled: a property, settable
+    held(self, *, key=…, on_missing_key=…)
+    in_flight: a property
+    take(self, key=…)
+  class HeldEndpoint
+    __call__(*args, **kwds)
+  Key: a type
+  MissingKeyPolicy: a type
+  class Place
+    __init__(self, let_go)
+    release(self)
+
+paceapi.traffic.timeout
+  class Deadline
+    __init__(self, seconds, *, enabled=…)
+    disabled(self)
+    enabled: a property, settable
+    enforced(self)
+
+paceapi.traffic.shed
+  class LoadShedder
+    __init__(self, classes, *, in_flight=…, lag=…, retry_after=…, enabled=…)
+    admit(self, priority=…)
+    disabled(self)
+    enabled: a property, settable
+    in_flight: a property
+    load: a property
+
+paceapi.traffic.exceeded
+  class ConcurrencyLimitExceeded
+    __init__(self, limit, *, headers=…)
+  class DeadlineExceeded
+    __init__(self, deadline, *, headers=…)
+  class Overloaded
+    __init__(self, shedder, *, headers=…)
+
+paceapi.integrations.fastapi
+  keys_signature(keys)
+  meter(limiter, rates, *, key, scope, on_missing_key)
+  rate_limit(limiter, rates, *, key, cost, scope, on_missing_key, count=…, failures=…)
+  too_many_requests(*limiters)
+
+paceapi.integrations.starlette
+  class CoalescingMiddleware
+    __call__(self, scope, receive, send)
+    __init__(self, app, *, vary=…, credentials=…, max_body=…)
+  class ConcurrencyMiddleware
+    __call__(self, scope, receive, send)
+    __init__(self, app, *, limit, key=…, on_missing_key=…)
+  class DeadlineMiddleware
+    __call__(self, scope, receive, send)
+    __init__(self, app, *, deadline)
+  class LoadSheddingMiddleware
+    __call__(self, scope, receive, send)
+    __init__(self, app, *, shedder, priority)
+  class PaceMiddleware
+    __call__(self, scope, receive, send)
+    __init__(self, app, *, limiter, limit=…, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
+  class ResponseCacheMiddleware
+    __call__(self, scope, receive, send)
+    __init__(self, app, *, namespace, resource, ttl=…, scope=…, client_ttl=…, vary=…, credentials=…, max_body=…)
+  limited(limiter, *rates, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
+
+paceapi.keys
+  class ClientIP
+    __call__(self, connection)
+    __init__(self, *, trusted_proxies=…, ipv6_prefix=…, trust_unix_socket=…)
+  ConnectionKey: a type
+  Key: a type
+  class RequestHeader
+    __call__(self, connection)
+    __init__(self, name)
+    name: a field
+  address_alone(key)
+  authenticated_user(connection)
+  client_ip: ClientIP
+  combine(*keys)
+  first_of(*keys)
+  resolve(key, connection)
+  takes_connection(key)
+
+paceapi.ratelimit.headers
+  class HeaderStyle
+    headers(self, decision)
+  class IETFRateLimitHeaders
+    __init__(self)
+    headers(self, decision)
+  IETF_RATE_LIMIT: IETFRateLimitHeaders
+  class XRateLimitHeaders
+    __init__(self)
+    headers(self, decision)
+  X_RATE_LIMIT: XRateLimitHeaders
+
+paceapi.ratelimit.exceeded
+  class RateLimitExceeded
+    __init__(self, decision, *, headers=…)
+
+paceapi.rates
+  DAY: float
+  HOUR: float
+  MINUTE: float
+  class Rate
+    __init__(self, limit, period)
+    limit: a field
+    parse(text)
+    period: a field
+  RateLike: a type
+  SECOND: float
+  as_rate(value)
+
+paceapi.ratelimit.algorithms
+  class FixedWindow
+    __init__(self)
+    name: a property
+    step(self, state, rate, now, cost, *, force)
+  class SlidingWindow
+    __init__(self)
+    name: a property
+    step(self, state, rate, now, cost, *, force)
+  class TokenBucket
+    __init__(self)
+    name: a property
+    step(self, state, rate, now, cost, *, force)
+
+paceapi.stores.limiting
+  class Algorithm
+    name: a property
+    step(self, state, rate, now, cost, *, force)
+  class Bucket
+    __init__(self, key, algorithm, rate)
+    algorithm: a field
+    key: a field
+    rate: a field
+  class Decision
+    __init__(self, allowed, rate, remaining, reset_after, retry_after)
+    allowed: a field
+    limit: a property
+    rate: a field
+    remaining: a field
+    reset_after: a field
+    retry_after: a field
+  class LimiterStore
+    apply(self, buckets, *, cost, force, now)
+  class QueueingStore
+    apply(self, buckets, *, cost, force, now)
+    turn(self, buckets)
+  State: a type
+  evaluate(buckets, states, *, cost, force, now)
+
+paceapi.stores.caching
+  class CacheStore
+    read(self, key, tokens, *, now)
+    remove(self, key, *, renew=…)
+    replace(self, token)
+    sweep(self, prefix)
+    write(self, key, value, *, tokens, seen, ttl, now, renew=…)
+  class Entry
+    __init__(self, value, tokens, expires_in)
+    expires_in: a field
+    tokens: a field
+    value: a field
+  class LockingStore
+    acquire(self, name, *, ttl)
+    release(self, name, held)
+  RENEW_WITH_SEEN: str
+
+paceapi.stores.memory
+  class MemoryStore
+    __init__(self, *, max_entries=…, max_cached=…)
+    acquire(self, name, *, ttl)
+    apply(self, buckets, *, cost, force, now=…)
+    read(self, key, tokens, *, now=…)
+    release(self, name, held)
+    remove(self, key, *, renew=…)
+    replace(self, token)
+    sweep(self, prefix)
+    write(self, key, value, *, tokens, seen=…, ttl, now=…, renew=…)
+
+paceapi.stores.redis
+  class RedisStore
+    __init__(self, client, *, token_ttl=…)
+    acquire(self, name, *, ttl)
+    apply(self, buckets, *, cost, force, now=…)
+    read(self, key, tokens, *, now=…)
+    release(self, name, held)
+    remove(self, key, *, renew=…)
+    replace(self, token)
+    sweep(self, prefix)
+    turn(self, buckets)
+    write(self, key, value, *, tokens, seen=…, ttl, now=…, renew=…)
+
+paceapi.stores.tiered
+  class TieredStore
+    __init__(self, store, *, local_ttl=…, max_entries=…)
+    read(self, key, tokens, *, now)
+    remove(self, key, *, renew=…)
+    replace(self, token)
+    sweep(self, prefix)
+    write(self, key, value, *, tokens, seen, ttl, now, renew=…)
+
+paceapi.observe
+  class CacheErrorEvent
+    __init__(self, namespace, entity, resource, operation, error)
+    entity: a field
+    error: a field
+    namespace: a field
+    operation: a field
+    resource: a field
+  class CacheEvent
+    __init__(self, namespace, entity, resource, outcome)
+    entity: a field
+    namespace: a field
+    outcome: a field
+    resource: a field
+  class CacheObserver
+    on_cache(self, event)
+    on_cache_error(self, event)
+  CacheOperation: a type
+  CacheOutcome: a type
+  class DecisionEvent
+    __init__(self, key, scope, cost, decision, forced=…, store_seconds=…)
+    cost: a field
+    decision: a field
+    forced: a field
+    key: a field
+    scope: a field
+    store_seconds: a field
+  class Observer
+    on_decision(self, event)
+    on_store_error(self, event)
+  class StoreErrorEvent
+    __init__(self, error, outcome, asked=…, store_seconds=…)
+    asked: a field
+    error: a field
+    outcome: a field
+    store_seconds: a field
+  StoreErrorOutcome: a type
+  StoreErrorPolicy: a type
+
+paceapi.integrations.otel
+  class OTelObserver
+    __init__(self, meter_provider=…, *, rate=…)
+    on_decision(self, event)
+    on_store_error(self, event)
+
+paceapi.clock
+  class Clock
+    now(self)
+
+paceapi.testing
+  class FrozenClock
+    __init__(self, start=…)
+    advance(self, seconds)
+    now(self)
+
+paceapi.errors
+  class InvalidRateError
+  class MissingKeyError
+  class PaceError
+  class StoreUnavailableError

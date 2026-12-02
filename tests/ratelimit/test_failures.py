@@ -90,7 +90,7 @@ async def test_a_store_that_is_still_down_is_left_alone_longer_each_time() -> No
         clock.advance(0.02)
         await hit(limiter, 3)
         assert store.calls == tried + 1  # one found out that it is still down
-    assert len(seen.errors) == store.calls  # and only real failures were reported
+    assert len(seen.failed) == store.calls  # each call that failed is told of as one
 
 
 async def test_requests_that_skip_the_store_follow_the_policy_too() -> None:
@@ -110,7 +110,8 @@ async def test_with_raise_a_skipped_request_gets_an_error_of_its_own() -> None:
         with pytest.raises(StoreUnavailableError, match="left alone") as caught:
             await raising.hit("user:1", "5/minute")
         skipped.append(caught.value)
-    assert (store.calls, len(seen.errors)) == (4, 4)
+    assert (store.calls, len(seen.failed)) == (4, 4)
+    assert len(seen.errors) == 54  # and each request that went past the store told that it did
     assert len({id(error) for error in skipped}) == 50
     assert isinstance(skipped[0], PaceError)
     cause = skipped[-1].__cause__

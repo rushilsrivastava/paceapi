@@ -13,12 +13,11 @@ from starlette.responses import Response
 
 from paceapi.errors import MissingKeyError
 from paceapi.integrations._checks import failed_with, is_failure
-from paceapi.integrations._decisions import is_tightest_so_far, nobody, not_limited
+from paceapi.integrations._decisions import is_tightest_so_far, nobody, not_limited, turned_away
 from paceapi.integrations._routes import route_scope
 from paceapi.keys import ClientIP, Key
 from paceapi.ratelimit._options import whole_cost
 from paceapi.ratelimit._peek import look
-from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import CostSource, Limiter, RateSource
 from paceapi.ratelimit.meter import Meter
 from paceapi.rates import Rate, RateLike, as_rate
@@ -35,6 +34,9 @@ except ModuleNotFoundError as _error:
         "FastAPI installed."
     )
     raise ImportError(_needs_fastapi) from None
+
+# After the above, since it needs FastAPI as well: one without it is told so once, there.
+from paceapi.integrations._request_keys import asked
 
 _UNREADABLE: Final = 422
 """The status FastAPI answers a request with when it cannot read its parameters or body."""
@@ -64,7 +66,7 @@ class Resolved:
         self._parameters = [
             _injected("connection", HTTPConnection),
             _injected("response", Response),
-            _injected("identity", Annotated[str | None, Depends(key)]),
+            *asked("identity", key),
         ]
         # A rate that is a dependency becomes one more thing for FastAPI to
         # resolve; fixed ones are simply kept.
@@ -103,8 +105,22 @@ class Resolved:
             raise MissingKeyError(nobody(scope, by_address=self._by_address))
         return cast("str", identity), rates, scope
 
-    def _answer(self, resolved: dict[str, object], decision: Decision) -> None:
-        """Turn a caller who is over the limit away, or put the headers on the response."""
+    def _answer(
+        self,
+        resolved: dict[str, object],
+        decision: Decision,
+        *,
+        cost: int = 0,
+        rates: Sequence[Rate] = (),
+    ) -> None:
+        """Turn a caller who is over the limit away, or put the headers on the response.
+
+        Args:
+            resolved: What FastAPI resolved for the request.
+            decision: What the limiter decided.
+            cost: What the request cost, where it was counted on its way in.
+            rates: The rates it was counted against.
+        """
         connection = cast("HTTPConnection", resolved["connection"])
         response = cast("Response | None", resolved["response"])
         style = self._limiter.headers
@@ -114,7 +130,7 @@ class Resolved:
             # way of its own that leaves the headers off.
             if headers:
                 is_tightest_so_far(connection, decision)
-            raise RateLimitExceeded(decision, headers=headers)
+            raise turned_away(decision, headers, cost=cost, rates=rates)
         # A WebSocket has no response to put headers on.
         if response is not None and headers and is_tightest_so_far(connection, decision):
             response.headers.update(headers)
@@ -158,7 +174,7 @@ class RateLimit(Counted):
             return not_limited(rates[0])
         cost = self._cost_of(resolved)
         decision = await self._limiter.hit(caller, *rates, cost=cost, scope=scope)
-        self._answer(resolved, decision)
+        self._answer(resolved, decision, cost=cost, rates=rates)
         return decision
 
 
@@ -220,6 +236,6 @@ def _injected(name: str, annotation: object) -> inspect.Parameter:
     return inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation)
 
 
-def key_parameter(index: int, key: Key) -> inspect.Parameter:
-    """One of several keys, as a parameter for FastAPI to resolve and pass by name."""
-    return _injected(f"key{index}", Annotated[str | None, Depends(key)])
+def key_parameters(index: int, key: Key) -> list[inspect.Parameter]:
+    """One of several keys, as parameters for FastAPI to resolve and pass by name."""
+    return asked(f"key{index}", key)

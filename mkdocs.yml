@@ -1,5 +1,5 @@
 site_name: paceapi
-site_description: Rate limiting, caching and traffic management for Starlette and FastAPI.
+site_description: Rate limiting, caching, and traffic management for Starlette and FastAPI.
 site_url: https://rushilsrivastava.github.io/paceapi/
 repo_url: https://github.com/rushilsrivastava/paceapi
 repo_name: rushilsrivastava/paceapi
@@ -66,18 +66,18 @@ nav:
   - Home: index.md
   - Learn:
       - Rate limiting:
-          - First steps: learn/rate-limiting/first-steps.md
+          - Quickstart: learn/rate-limiting/first-steps.md
           - Keys: learn/rate-limiting/keys.md
           - Limiting by user: learn/rate-limiting/by-user.md
-          - Several limits: learn/rate-limiting/several-limits.md
-          - Counting what matters: learn/rate-limiting/counting.md
-          - Headers and errors: learn/rate-limiting/headers-and-errors.md
-          - Without FastAPI: learn/rate-limiting/starlette.md
+          - Multiple limits, scopes, and costs: learn/rate-limiting/several-limits.md
+          - Meters, failures, and WebSockets: learn/rate-limiting/counting.md
+          - Headers, errors, and OpenAPI: learn/rate-limiting/headers-and-errors.md
+          - Starlette: learn/rate-limiting/starlette.md
           - Stores: learn/rate-limiting/stores.md
           - Failure modes: learn/rate-limiting/failure-modes.md
-          - Testing your app: learn/rate-limiting/testing.md
+          - Testing: learn/rate-limiting/testing.md
       - Caching:
-          - First steps: learn/caching/first-steps.md
+          - Quickstart: learn/caching/first-steps.md
           - Caching functions: learn/caching/functions.md
           - Caching responses: learn/caching/responses.md
           - Invalidation: learn/caching/invalidation.md
@@ -87,19 +87,32 @@ nav:
           - Concurrency limits: learn/traffic/concurrency.md
           - Deadlines: learn/traffic/deadlines.md
           - Load shedding: learn/traffic/load-shedding.md
-          - Coalescing: learn/traffic/coalescing.md
-          - Putting them together: learn/traffic/together.md
+          - Request coalescing: learn/traffic/coalescing.md
+          - Middleware order: learn/traffic/together.md
       - Observability: learn/observability.md
   - Recipes:
-      - A login throttle: recipes/login.md
-      - A token budget for an LLM endpoint: recipes/token-budget.md
-      - Limits on a WebSocket: recipes/websockets.md
-      - Limits with fastapi-users: recipes/fastapi-users.md
+      - Production API stack: recipes/production-api.md
+      - Multi-tenant SaaS caching: recipes/multi-tenant-cache.md
+      - Login throttling: recipes/login.md
+      - LLM token budget: recipes/token-budget.md
+      - WebSocket limits: recipes/websockets.md
+      - Rate limiting with fastapi-users: recipes/fastapi-users.md
   - Migrating:
+      - migrating/index.md
       - From slowapi: migrating/slowapi.md
+      - From fastapi-limiter: migrating/fastapi-limiter.md
       - From fastapi-cache2: migrating/fastapi-cache2.md
+      - From cashews: migrating/cashews.md
+      - From aiocache: migrating/aiocache.md
+  - Extending:
+      - Extension points: extending/index.md
+      - Custom stores: extending/store.md
+      - Custom algorithms: extending/algorithm.md
+      - Custom serializers: extending/serializer.md
+      - Custom header styles: extending/headers.md
   - Concepts:
       - Algorithms: concepts/algorithms.md
-      - What a limit costs: concepts/performance.md
+      - Consistency guarantees: concepts/consistency.md
+      - Performance: concepts/performance.md
   - API reference: reference.md
   - Contributing: contributing.md

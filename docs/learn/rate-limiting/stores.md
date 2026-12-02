@@ -1,123 +1,61 @@
 # Stores
 
-A store is where the counts are kept. paceapi comes with two, and the choice
-between them is whether your app runs as one process or several.
+Rate limit counters live in a store. `paceapi` ships with an in-memory store for single-process setups and a Redis/Valkey store for multi-worker deployments.
 
-## In memory
+## In-memory store (default)
 
-With no store given, a limiter keeps its counts in the memory of the process.
-There is nothing to set up, which makes it right for development, for tests and
-for an app that runs as a single process.
+`Limiter()` defaults to [`MemoryStore`][paceapi.stores.memory.MemoryStore]: zero configuration, suitable for development, tests, and single-process apps.
 
-It cannot be shared. With four workers each keeps its own counts, so a caller
-can get up to four times the limit, and the counts are gone when a process
-restarts. It is bounded: the store holds up to 100,000 buckets and drops the
-ones written longest ago beyond that, so a flood of made-up keys cannot use up
-your memory.
+- **Process-local:** Counters are not shared across workers (4 workers = up to 4x effective limit) and reset on restart.
+- **Bounded memory:** Holds up to 100,000 buckets by default, evicting the least recently updated buckets to prevent unbounded growth from arbitrary keys.
 
-## Redis
+## Redis and Valkey
 
-Give the limiter a [`RedisStore`][paceapi.stores.redis.RedisStore] and every
-process shares one count:
-
-```python
---8<-- "examples/redis_store.py:store"
-```
-
-It needs redis-py 8 or newer, which comes with the `redis` extra:
+Install the `redis` extra (`redis>=8.0.0`):
 
 ```bash
 pip install "paceapi[redis]"
 ```
 
-The whole app is in
-[`examples/redis_store.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/redis_store.py).
-Nothing else about your limits changes.
+Pass a [`RedisStore`][paceapi.stores.redis.RedisStore] wrapping your async `redis.asyncio` client:
 
-- **The client is yours.** The store uses the client you give it and never
-  closes it. It can be the same one the rest of your app uses.
-- **One round trip for each limit.** A limit is checked and counted by one
-  script inside Redis, however many rates it has. That also makes it exact:
-  two requests arriving at the same moment can never both take the last place.
-- **One clock.** The time comes from the Redis server, so your processes agree
-  even when their own clocks do not.
-- **Nothing left behind.** A bucket's key expires when its count no longer
-  matters, so callers who stop calling cost nothing.
-- **A burst waits its turn.** redis-py's connection pool raises when it runs
-  out of connections, and a limiter that treated that as a failure would let
-  the burst through. The store never has more than half of the client's pool
-  in use at once, and the rest of a burst waits in line. A limiter does not
-  count that wait against its timeout. Each store takes half of its client's
-  pool, so limiters that share a client should share the store as well.
-- **Valkey works too.** The store is tested against Redis 7, Redis 8 and
-  Valkey 8.
+```python
+--8<-- "examples/redis_store.py:store"
+```
 
-### Sharing a server
+Full example: [`examples/redis_store.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/redis_store.py).
 
-Every key starts with `pace`. If two apps share a server and must not share
-counts, give each limiter its own prefix: `Limiter(store, prefix="billing")`.
+Key properties (shared by both `Limiter` and `Cache` unless noted):
 
-### Clusters
+- **Caller-owned client:** `RedisStore` never closes your client; share one client across limiters, caches, and app code.
+- **Atomic single round trip:** All three built-in algorithms execute via a single Lua script per limit check, even for multi-rate limits.
+- **Server-side clock:** Uses Redis `TIME` so workers stay consistent regardless of host clock skew.
+- **Automatic TTL expiration:** Keys expire once their window passes.
+- **Pool backpressure:** Caps in-flight Redis calls at half of the client's `max_connections` and queues excess burst callers (queue time is excluded from `store_timeout`). Share one `RedisStore` instance across limiters sharing the same client.
+- **Tested servers:** Tested in CI against Redis 7, Redis 8, Valkey 8, and Redis Cluster.
 
-Pass a `redis.asyncio.RedisCluster` client and the store works the same way. A
-cluster only runs a script whose keys all hash to one slot, so the keys of one
-limit are written to land in the same one. You do not need to do anything.
+### Key prefixes and clusters
 
-### Sharing a client
+- **Shared Redis instance:** Default prefix is `pace`. Give separate apps distinct prefixes: `Limiter(store, prefix="billing")`.
+- **Redis Cluster:** Pass `redis.asyncio.RedisCluster`. Keys for a single limit use hash tags so they land on the same slot automatically. CI runs against a single-node cluster that owns every slot, which validates key layout and scripts but not redis-py's behavior during slot migration.
+- **Sentinel and replicas:** Untested. A limiter writes on every check, so always point it at the primary: replica reads lag, and replica writes fail.
+- **Async clients only:** `RedisStore` raises `TypeError` at construction for a URL string or a synchronous `redis.Redis` client.
+- **Shared connection pools:** Because `RedisStore` uses up to half of `max_connections`, either use a dedicated client or `redis.asyncio.BlockingConnectionPool` if your app can saturate the other half.
+- **Minimum Redis ACL commands:** A limiter needs `EVAL`, `EVALSHA`, `GET`, `MGET`, `SET`, `DEL`, and `TIME`. A cache on the same store also needs `HSET`, `HMGET`, `PEXPIRE`, and `PTTL`, plus `SCAN` and `UNLINK` for `purge()`. A `redis.asyncio.RedisCluster` client also needs `CLUSTER` and `COMMAND` to initialize.
 
-The store leaves half of the client's connection pool to the rest of your app.
-If the app can use more than that half at the same moment, give the limiter a
-client of its own, or give the shared client a pool that waits when it is
-empty (`redis.asyncio.BlockingConnectionPool`).
+### Memory limits (`maxmemory-policy`)
 
-With access control lists, the user the limiter connects as needs `EVAL`,
-`EVALSHA`, `GET`, `MGET`, `SET`, `DEL` and `TIME`.
+Counters expire automatically, so active memory tracks distinct callers per window. If Redis reaches `maxmemory`:
 
-### When Redis is short of memory
+- With an eviction policy, Redis may evict active counters early (temporarily loosening limits).
+- With `noeviction` (Redis default), writes fail and trigger the limiter's [failure mode](failure-modes.md).
 
-A key is small and expires on its own, so what Redis holds at any moment is
-roughly the callers of the last period. The store sets no limit of its own
-beyond that, as the memory store does, so a flood of made-up keys takes memory
-until those keys expire. When the server is full, what happens depends on its
-`maxmemory-policy`:
+### Custom algorithms with `RedisStore`
 
-- With an eviction policy, Redis may drop a counter early. That caller's count
-  starts again, so the limit is briefly more generous than you set it.
-- With `noeviction`, which is Redis's default, writes fail. The limiter treats
-  that as it treats any other [failure of the store](failure-modes.md).
+Built-in algorithms run inside Redis Lua scripts (1 round trip). Custom `Algorithm` implementations run their step in Python between a Lua read script and a compare-and-swap write script (2 round trips per check), and need the same `EVAL` and `EVALSHA` permissions. Under high cross-process contention on the same key, exhausted retries fail closed (deny) and log a rate-limited warning; forced charges keep retrying while the caller waits.
 
-For limits that must hold, give Redis room to spare or an instance of its own.
+## Custom stores
 
-### When Redis cannot be reached
+Implement [`LimiterStore`][paceapi.stores.limiting.LimiterStore] (`apply()`), reusing [`evaluate`][paceapi.stores.limiting.evaluate] for shared evaluation logic.
 
-A slow or unreachable Redis does not hold up every request, and limits can
-carry on from memory in the meantime. [Failure modes](failure-modes.md)
-explains how.
-
-### An algorithm of your own
-
-The three built-in algorithms run inside Redis. One you write yourself works
-too, without any Lua: its `step` runs in your process, between a read and a
-write that only goes through if nothing changed in the meantime.
-
-That costs two round trips for each limit. Requests for one caller that arrive
-in the same process take turns. Across processes a write can lose to another
-and has to be tried again; one that keeps losing is in the end answered as over
-the limit, never let through uncounted, and a warning is logged at most once a
-minute. A forced cost keeps being tried for as long as its caller waits. For a
-limit that is busy across many processes, the built-in algorithms are the
-better choice.
-
-## A store of your own
-
-A store is anything with the `apply` method of
-[`LimiterStore`][paceapi.stores.limiting.LimiterStore]. The rules it has to
-keep are written there, and [`evaluate`][paceapi.stores.limiting.evaluate] does
-the part that is the same for every store.
-
-If your store makes calls wait in line, as one with a connection pool does,
-give it the `turn` method of
-[`QueueingStore`][paceapi.stores.limiting.QueueingStore] as well. A limiter
-then waits there before it starts its timeout, so that a long line is not
-taken for a slow server. A store that wraps another has to pass `turn` on to
-it for the same reason.
+If your store queues callers (e.g., around a connection pool), also implement [`QueueingStore`][paceapi.stores.limiting.QueueingStore] (`turn()`). `Limiter` acquires `turn()` before starting `store_timeout` so pool queueing is not misclassified as a server timeout. Wrapper stores should forward `turn()` to their inner store.

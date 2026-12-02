@@ -1,141 +1,84 @@
 # Observability
 
-A limiter tells its observers two things: every decision it makes, and every
-failure of its store. That is the one place where logs, metrics and traces
-attach, so paceapi itself stays free of them.
+`Limiter` and `Cache` emit structured events to user-supplied observers, keeping `paceapi` decoupled from specific logging, metrics, or tracing backends.
 
-## An observer of your own
+## Custom limiter observers
 
-An observer is any object with an `on_decision` and an `on_store_error` method.
-This one logs the requests that were turned away:
+Implement `on_decision` and `on_store_error`:
 
 ```python
 --8<-- "examples/logging_observer.py:observer"
 ```
 
-Give it to the limiter when you make it:
+Attach the observer when creating the limiter:
 
 ```python
 --8<-- "examples/logging_observer.py:limiter"
 ```
 
-Three rules:
+Observer contract:
 
-- **Be quick.** Observers are called on the request's own path, before it is
-  answered. Hand slow work to something else.
-- **Do not raise.** If an observer does, the request carries on without it and
-  the error is logged on the `paceapi` logger, at most once a minute.
-- **No `async`.** The methods are plain functions. A limiter refuses an
-  observer whose methods are `async` when it is made.
+- **Fast and non-blocking:** Runs synchronously on the request path. Offload slow I/O.
+- **Never raise:** Exceptions are caught, rate-limited logged on `paceapi` (at most once per minute), and do not affect requests.
+- **Synchronous methods only:** `Limiter` rejects `async def` observer methods at construction time.
 
-## What an event says
+## Event model
 
-A [`DecisionEvent`][paceapi.observe.DecisionEvent] carries the `scope` that was
-counted, the `cost`, the [`Decision`][paceapi.stores.limiting.Decision], the
-`key` that names the caller, and whether the count was `forced`.
+### `DecisionEvent`
 
-Not every event is a request. The cost and `forced` tell three kinds apart:
+[`DecisionEvent`][paceapi.observe.DecisionEvent] exposes `scope`, `cost`, `decision` ([`Decision`][paceapi.stores.limiting.Decision]), `key`, and `forced`.
 
-| `cost` | `forced` | What happened |
-|---|---|---|
-| above zero | no | A request was counted on its way in. `decision.allowed` says whether it was let in |
-| zero | either | A look: nothing was counted. A [meter](rate-limiting/counting.md) and a limit that counts only failures look before they let a caller in |
-| above zero | yes | A charge: the cost was counted whether or not it fitted, as `Meter.charge` and a failure counted afterwards do. `decision.allowed` says whether the caller stayed within the limit |
+`cost` and `forced` distinguish three operation kinds:
 
-To count the requests a limit turned away, count the events of the first kind
-whose decision was not allowed. Each such request tells exactly one of them,
-whichever kind of limit turned it away. Three things to know about that count:
+| `cost` | `forced` | Kind | Meaning |
+|---|---|---|---|
+| `> 0` | `False` | `count` | Standard admission check (`decision.allowed` indicates pass/deny) |
+| `0` | any | `look` | Zero-cost peek (used on entry by `Meter` and `count="failures"`) |
+| `> 0` | `True` | `charge` | Unconditional post-execution charge (`Meter.charge`, failure recording) |
 
-- A [`Meter.take`][paceapi.ratelimit.meter.Meter.take] that was refused, such as
-  a WebSocket message over its limit, is in it too.
-- A limit with a cost of zero counts nothing, and turns a caller in debt away
-  on a look. Those are not in it.
-- A limiter that is switched off, and a request whose key named nobody and was
-  skipped, tell no event at all.
+To count rejected requests, count `count` events (`cost > 0 and not forced`) where `not decision.allowed`. Notes:
 
-A [`StoreErrorEvent`][paceapi.observe.StoreErrorEvent] is told for each call
-to the store that fails. It carries the error as the store raised it, and the
-`outcome`: what became of the request that made the call. With the outcome
-`"fallback"` the fallback store counted the request, and its decision follows
-as an event of its own. Otherwise there is no decision to tell.
+- Denied [`Meter.take`][paceapi.ratelimit.meter.Meter.take] calls (e.g., WebSocket messages) are included.
+- Zero-cost limits that deny a caller in debt emit `look`, not `count`.
+- Disabled limiters and requests skipped via `on_missing_key="skip"` emit no events.
 
-**These events count failed calls, not the requests an outage touched.** After
-a few failures in a row a store is left alone for a moment, and requests are
-answered by the limiter's policy without asking it. Those requests tell no
-event at all, so during an outage most requests show up nowhere. See
-[Failure modes](rate-limiting/failure-modes.md).
+### `StoreErrorEvent`
+
+[`StoreErrorEvent`][paceapi.observe.StoreErrorEvent] fires whenever a store fails to evaluate a limit, carrying `error`, `outcome` (`"allow"`, `"deny"`, `"raise"`, or `"fallback"`), and `asked`:
+
+- `asked=True`: an actual store call failed (log or alert on these to avoid log floods).
+- `asked=False`: the circuit breaker was open and bypassed the store; `error` carries the last store error (see [Failure modes](rate-limiting/failure-modes.md)).
+- Events are per store operation, not per HTTP request: a failing primary + failing fallback emits two events, and meters/failure limits call the store on both entry and exit. When `outcome="fallback"`, a separate `DecisionEvent` follows from the fallback store.
 
 ## OpenTelemetry
 
-[`OTelObserver`][paceapi.integrations.otel.OTelObserver] counts both kinds of
-event as OpenTelemetry metrics:
+[`OTelObserver`][paceapi.integrations.otel.OTelObserver] exports rate limit decisions and store errors as OpenTelemetry metrics and span attributes:
 
 ```python
 --8<-- "examples/otel_metrics.py:limiter"
 ```
 
-It needs OpenTelemetry's API and nothing more. A recent FastAPI installs that
-already. Otherwise:
+Requires `opentelemetry-api>=1.20.0` (bundled with recent FastAPI, or install `pip install "paceapi[otel]"`). Configure your OpenTelemetry SDK and exporter normally; until configured, the API is a near-zero-cost no-op. A single `OTelObserver` instance can be shared across limiters.
 
-```bash
-pip install "paceapi[otel]"
-```
-
-The SDK and the exporter are your app's, set up as
-[OpenTelemetry's own guide](https://opentelemetry.io/docs/languages/python/)
-describes, before or after the observer is made. Until they are, the observer
-counts nothing and costs next to nothing. One observer can be given to every
-limiter you have.
-
-| Counter | Attributes |
+| Instrument | Attributes |
 |---|---|
-| `paceapi.rate_limit.decisions` | `paceapi.rate_limit.scope`, `paceapi.rate_limit.rate` (such as `100/60s`), `paceapi.rate_limit.result` (`allowed` or `denied`), and `paceapi.rate_limit.kind`: `count`, `look` or `charge`, the three kinds above |
-| `paceapi.rate_limit.store.errors` | `paceapi.rate_limit.store.outcome` (`allow`, `deny`, `raise` or `fallback`) and `error.type`, the exception's class, with its module unless it is built in |
+| `paceapi.rate_limit.decisions` | `paceapi.rate_limit.scope`, `paceapi.rate_limit.rate` (e.g. `100/60s`), `paceapi.rate_limit.result` (`allowed` \| `denied`), `paceapi.rate_limit.kind` (`count` \| `look` \| `charge`) |
+| `paceapi.rate_limit.store.errors` | `paceapi.rate_limit.store.outcome` (`allow` \| `deny` \| `raise` \| `fallback`), `paceapi.rate_limit.store.asked`, `error.type` |
+| `paceapi.rate_limit.store.duration` (histogram, seconds) | `error.type` on failed calls only |
 
-Requests turned away are the decisions with a kind of `count` and a result of
-`denied`.
+Denied requests also attach `paceapi.rate_limit.result`, `paceapi.rate_limit.scope`, and `paceapi.rate_limit.rate` to the active span when tracing is enabled.
 
-A request that is turned away also marks the span it happened in, if your app
-traces its requests, with `paceapi.rate_limit.result`, `paceapi.rate_limit.scope`
-and `paceapi.rate_limit.rate`.
+Cardinality and instrumentation notes:
 
-Things to know:
+- **Caller `key` is never a metric attribute** (prevents unbounded cardinality; log `event.key` in a custom observer if needed).
+- **Keep `scope` low-cardinality:** Default route scopes use route templates (`GET /items/{item_id}`), not concrete paths; avoid putting IDs in custom `scope=` strings.
+- **Dynamic rates:** Pass `OTelObserver(rate=False)` if per-customer rates would create high cardinality. For multi-rate limits, `rate` reports the tightest rate.
+- **Store latency:** `paceapi.rate_limit.store.duration` records each store call end to end (connection checkout, send, and reply), excluding time queued for a pool slot. It is sourced from `store_seconds` on both event types, which is `None` for in-memory stores. Buckets span 0.5 ms to 5 s; on `opentelemetry-api<1.30` the instrument cannot advise its own buckets, so configure them with an SDK view. Instrument your Redis client directly for a per-command breakdown.
 
-- **Who the caller was is never an attribute.** A metric with a series for
-  each caller grows without end. If you need to know who is being limited, log
-  `event.key` from an observer of your own.
-- **The scope is an attribute**, so keep scopes few. A route's own scope is its
-  method and its path as declared, such as `GET /items/{item_id}`, never the
-  path that was requested. A `scope` you pass yourself should not hold an id.
-- **The rate is an attribute too.** A rate that comes from a dependency should
-  be one of a few plans. If every customer has a rate of their own, the metric
-  has a series for each and the rate says who they are: drop the attribute with
-  a view in your SDK. With several rates on one limit, a decision is counted
-  under the rate the caller is closest to using up.
-- **The errors counter counts failed calls to the store**, as above. It tells
-  you that a store is failing and what is being done about it, not how many
-  requests went uncounted.
-- **How long the store takes is not measured.** An event carries no timing.
-  Your Redis client's own instrumentation measures its calls.
+## Observing caches
 
-## Watching a cache
+`Cache(observers=[...])` accepts [`CacheObserver`][paceapi.observe.CacheObserver] instances implementing synchronous `on_cache` and `on_cache_error` (distinct method names so one observer class can monitor both a limiter and a cache).
 
-A cache tells its observers what it does as well: every hit, miss, value kept,
-invalidation and purge, and every failure of its store or of a serializer.
+Events ([`CacheEvent`][paceapi.observe.CacheEvent], [`CacheErrorEvent`][paceapi.observe.CacheErrorEvent]) report `namespace`, `entity`, `resource`, and [`CacheOutcome`][paceapi.observe.CacheOutcome]. Compute hit rate per namespace using `hit / (hit + miss + stale)`; avoid indexing metrics by high-cardinality `entity` IDs.
 
-An observer of a cache is any object with an `on_cache` and an
-`on_cache_error` method, given as `Cache(observers=[...])`. The names differ
-from a limiter's, so one object can watch both. The same three rules apply.
-
-An event says where it happened, as the namespace, the entity and the
-resource, and what the outcome was. The outcomes are listed with
-[`CacheOutcome`][paceapi.observe.CacheOutcome], and the events are
-[`CacheEvent`][paceapi.observe.CacheEvent] and
-[`CacheErrorEvent`][paceapi.observe.CacheErrorEvent]. A hit rate is the hits
-over everything that was looked for, counted by namespace: the hits, the
-misses, and `stale`, which is a value served past its time while the next is
-made. Count by entity only if you have few: a counter for every user is a
-series for every user.
-
-The OpenTelemetry observer above watches a limiter. It does not count a
-cache's events yet.
+Note: `OTelObserver` currently instruments `Limiter` only, not `Cache`.

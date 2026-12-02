@@ -7,15 +7,16 @@ functions and the one for endpoints.
 
 import inspect
 import typing
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
-from paceapi._signatures import evaluated
+from paceapi._signatures import evaluated, unread
 from paceapi.cache._handle import Handle
 from paceapi.cache._keys import encoded
 from paceapi.cache._values import Codec
 
-type Scope = str | Callable[..., str | int | None]
+type Scope = str | Callable[..., str | int | uuid.UUID | None]
 """Which entity a call is about: the name of an argument, or a function of some."""
 
 type Key = str | Sequence[str] | Callable[..., object]
@@ -52,6 +53,13 @@ def one_scope(handle: Handle, scope: object) -> None:
 
 def async_function(what: str, function: object) -> str:
     """Refuse what is not an async function, and give the function's name for messages."""
+    if isinstance(function, (staticmethod, classmethod)):
+        kind = type(cast("object", function)).__name__
+        msg = (
+            f"{what}() goes under @{kind}, on the function itself. Written above it, what "
+            f"it is given is the {kind}, which is not a function to call."
+        )
+        raise TypeError(msg)
     owner = getattr(function, "__qualname__", type(function).__name__).rpartition(".")[2]
     if not inspect.iscoroutinefunction(function):
         msg = f"{what}() is for async functions, and {owner} is not one."
@@ -68,17 +76,56 @@ def chosen(what: str, given: object, signature: inspect.Signature, owner: str) -
     if isinstance(given, str):
         an_argument(what, "names", given, signature, owner)
         return lambda arguments: arguments[given]
-    if callable(given):
-        wanted = tuple(inspect.signature(given).parameters)
-        for name in wanted:
-            an_argument(what, "takes", name, signature, owner)
-        return lambda arguments: given(**{name: arguments[name] for name in wanted})
     expected = {
         "scope": "the name of an argument or a function of arguments",
         "key": "names of arguments or a function of arguments",
     }
+    if callable(given):
+        return _calling(what, given, signature, owner, expected[what])
     msg = f"{what} must be {expected[what]} of {owner}(); got a {type(given).__name__}."
     raise TypeError(msg)
+
+
+def _calling(
+    what: str,
+    given: Callable[..., object],
+    signature: inspect.Signature,
+    owner: str,
+    expected: str,
+) -> Chosen:
+    """Make what calls a function of a call's arguments, having checked that it can.
+
+    Each of these was taken when decorating and failed on the first call
+    instead, which is a 500 for whoever made it. A class is a function of
+    arguments like any other: a dataclass makes a key of its fields.
+    """
+    name: str = getattr(given, "__name__", type(given).__name__)
+    call: object = getattr(given, "__call__", None)  # noqa: B004 - the method itself is wanted
+    if inspect.iscoroutinefunction(given) or inspect.iscoroutinefunction(call):
+        msg = (
+            f"{what} cannot be an async function: {name}() would have to be waited for while "
+            "a key is being worked out. Give one that is not async."
+        )
+        raise TypeError(msg)
+    try:
+        parameters = unread(given).parameters
+    except ValueError:
+        # A class that is not written in Python, `str` for one, has no signature to read.
+        msg = (
+            f"{what} must be {expected} of {owner}(); {name} does not say which arguments "
+            "it takes. Give a function that takes the arguments it needs by name."
+        )
+        raise TypeError(msg) from None
+    for parameter in parameters.values():
+        if parameter.kind is inspect.Parameter.POSITIONAL_ONLY:
+            msg = (
+                f"{what} is called with arguments by name, and {name}() takes "
+                f"{parameter.name!r} by position only."
+            )
+            raise TypeError(msg)
+        an_argument(what, "takes", parameter.name, signature, owner)
+    wanted = tuple(parameters)
+    return lambda arguments: given(**{each: arguments[each] for each in wanted})
 
 
 def an_argument(what: str, how: str, name: str, signature: inspect.Signature, owner: str) -> None:

@@ -1,11 +1,12 @@
 # Concurrency limits
 
-A rate limit says how often. A concurrency limit says how many at the same
-moment, which is what protects something with only so much room: a pool of
-database connections, a slow service behind your app, the memory of the
-process. Ten reports a minute is a rate. Ten reports at once is this.
+While rate limits bound *frequency* (requests per period), concurrency limits bound *in-flight parallelism*—protecting finite resources like database connection pools, slow upstreams, or worker memory.
 
-## A limit, and a route that holds a place
+## Route-level concurrency limits
+
+```python
+--8<-- "examples/concurrency_limit.py:imports"
+```
 
 ```python
 --8<-- "examples/concurrency_limit.py:limits"
@@ -15,99 +16,57 @@ process. Ten reports a minute is a rate. Ten reports at once is this.
 --8<-- "examples/concurrency_limit.py:held"
 ```
 
-`held()` goes on the endpoint itself, under the route decorator. A place is
-taken before the endpoint is called, and let go when the work is over. The
-whole app is in
-[`examples/concurrency_limit.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/concurrency_limit.py).
+Place `@limit.held()` below the route decorator. A slot is acquired before the endpoint runs and released when it completes. Placed above the route decorator it has no effect and raises no error, because FastAPI has already registered the undecorated endpoint.
 
-## A request there is no place for
+**Slots are acquired after route dependencies resolve.** A request that fails authentication never takes a slot, but anything a `Depends(...)` opens (such as a database session) is not bounded by the limit: 30 concurrent requests against `ConcurrencyLimit(10)` still open 30 sessions. Open the protected resource inside the endpoint, or use [`ConcurrencyMiddleware`](#app-wide-middleware), which acquires before the app runs.
 
-It is answered 503, with a `Retry-After` header and a JSON body:
+Full example: [`examples/concurrency_limit.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/concurrency_limit.py).
+
+## Rejection response (503)
+
+When no slot is available, `paceapi` raises [`ConcurrencyLimitExceeded`][paceapi.traffic.exceeded.ConcurrencyLimitExceeded] (an `HTTPException`, customizable via exception handler), returning HTTP 503 with `Retry-After` (default `1`s, configurable via `retry_after=`):
 
 ```json
 {"detail": "Too many requests in flight. Try again in 1 second."}
 ```
 
-`retry_after=` on the limit is how long the caller is told to wait, one second
-unless you say. The error is a
-[`ConcurrencyLimitExceeded`][paceapi.traffic.exceeded.ConcurrencyLimitExceeded],
-which is an `HTTPException`: an exception handler of your own can answer it
-another way.
+## Bounded queueing (`wait=`)
 
-## Waiting for a place
+Pass `wait=` (seconds) to queue requests briefly in strict FIFO order instead of rejecting immediately. Cancelled waiters leave the queue right away. Keep `wait=` short—queued requests keep open sockets and route dependencies alive while waiting.
 
-With `wait=`, a request that finds every place held waits that many seconds
-for one before it is turned away. Whoever waits is given the next place that
-is let go, in the order they came, and a request that arrives cannot go ahead
-of those who wait. A request that is cancelled while it waits leaves the line
-at once. Not every server cancels a request when its caller goes: where it
-does not, the request waits until it is given a place or `wait=` runs out.
+## Per-caller concurrency limits (`key=`)
 
-Keep the wait short. A request that waits is still a request in flight, with
-its connection open and whatever its route's dependencies opened still held.
+Pass `key=` (an endpoint parameter name or callable over endpoint parameters) to enforce an independent concurrency limit per caller (e.g., 2 concurrent exports per user).
 
-## Places for each caller
+- Returning `None` raises [`MissingKeyError`][paceapi.errors.MissingKeyError] by default; pass `on_missing_key="skip"` to bypass the limit for missing keys.
+- State is only stored while a caller has active or queued requests, so idle callers consume zero memory.
 
-One caller should not be able to hold every place. With `key=`, each caller
-has places of their own, as the export above does: two exports at once for
-each user, however many users there are.
+## Slot release lifecycle
 
-The key is the name of an argument of the endpoint, or a function of some of
-them, giving text or a whole number. A request it gives `None` for is about
-nobody, and fails with
-[`MissingKeyError`][paceapi.errors.MissingKeyError], so that a key which names
-nobody cannot switch the limit off unnoticed. `on_missing_key="skip"` lets
-such a request by, with no place taken.
+- **Endpoints returning plain values/models:** released when the endpoint returns.
+- **Endpoints returning a `Response` / `StreamingResponse`:** released after the final body chunk and background task complete, or when the client disconnects.
+- **Cancelled or errored requests:** always released before request exit.
+- **Sync (`def`) endpoints:** run in a worker thread that cannot be cancelled, so the slot stays held until the thread finishes, even if the request was cancelled first (for example by a deadline).
 
-Nothing is remembered of a caller who holds no place and waits for none, so
-there is no number of callers that is too many.
+When combining with [`@ns.response`][paceapi.cache.namespace.Namespace.response], place `@ns.response` **above** `@limit.held()` so cache hits do not consume concurrency slots.
 
-## When a place is let go
-
-- **An endpoint that returns a value**, which FastAPI makes a response of:
-  when the endpoint returns.
-- **An endpoint that returns a response**: when the response has been sent.
-  That is the last piece of a streamed one, the background task that goes
-  with it, or the moment the client goes away.
-- **A request that is cancelled, or whose response is never sent**: no later
-  than the end of the request. A place is never lost.
-
-A request that is answered without the endpoint being called takes no place:
-one answered by
-[`@ns.response`][paceapi.cache.namespace.Namespace.response] with what it
-kept, for one. That takes `@ns.response` written above `@held()`. The other
-way round, a place is taken before the cache is looked in, and a request the
-cache could have answered is turned away when every place is held.
-
-## For the whole app
+## App-wide middleware
 
 ```python
 --8<-- "examples/traffic_together.py:concurrency"
 ```
 
-[`ConcurrencyMiddleware`][paceapi.integrations.starlette.ConcurrencyMiddleware]
-takes a place before the app is reached and lets it go when the app is done
-with the request, after the last byte of its response. Its `key=` is a key as
-a rate limit's is, called with the connection alone: `client_ip`, or a
-`RequestHeader`. WebSockets pass straight through.
+[`ConcurrencyMiddleware`][paceapi.integrations.starlette.ConcurrencyMiddleware] (imported from `paceapi.integrations.starlette`) takes a `ConcurrencyLimit` such as `busy = ConcurrencyLimit(50, wait=0.5)` and caps in-flight HTTP requests across the whole app (releasing after the last response byte). Its `key=` receives the `HTTPConnection` (e.g., `client_ip` or `RequestHeader`). WebSockets pass through untouched.
 
-## What it is not
+The middleware's 503 is generated outside the app, so app exception handlers are not invoked (unlike `@limit.held()`). To exempt a route such as a health check, see [Always-answered routes](together.md#always-answered-routes).
 
-- **It is one process's own.** With four worker processes, a limit of ten
-  allows forty. Divide what the thing behind can bear by the number of
-  workers.
-- **It is not for an endpoint that yields its response**, or for a WebSocket
-  endpoint. Both are refused when they are decorated. Return a
-  `StreamingResponse` to stream under a limit.
-- **Nobody is told.** A request that is turned away is not passed to an
-  observer. Read `limit.in_flight` to see how many places are held.
+## Scope and limitations
 
-## In tests, and outside a request
+- **Process-local:** With 4 workers, a limit of 10 permits up to 40 in-flight requests total—size limits per worker.
+- **Generators and WebSockets:** `@limit.held()` rejects async-generator endpoints and WebSockets at decoration time (return `StreamingResponse` to stream under a concurrency limit).
+- **Observability:** Rejections are not sent to observers; inspect `limit.in_flight` for current usage.
 
-`with reports.disabled():` switches a limit off for a block, for the tests
-that are not about it, and `ConcurrencyLimit(10, enabled=False)` makes one that
-is off from the start.
+## Testing and standalone usage
 
-Outside a request, `await limit.take()` gives a place, or `None` when there is
-none, and `place.release()` lets it go. See
-[`ConcurrencyLimit`][paceapi.traffic.concurrency.ConcurrencyLimit].
+- Disable in tests with `with limit.disabled():` or `ConcurrencyLimit(10, enabled=False)`.
+- Acquire manually outside HTTP routes with `place = await limit.take()` (returns `None` when saturated) and `place.release()` (see [`ConcurrencyLimit`][paceapi.traffic.concurrency.ConcurrencyLimit]).

@@ -7,10 +7,18 @@ from typing import Final, Literal, final
 from paceapi.clock import Clock
 from paceapi.keys import Key
 from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
+from paceapi.ratelimit._behind import Behind
 from paceapi.ratelimit._buckets import combine, part
 from paceapi.ratelimit._guard import Guard, open_decision
-from paceapi.ratelimit._options import check_options, check_text, whole_cost
+from paceapi.ratelimit._options import (
+    check_kinds,
+    check_options,
+    check_text,
+    whole_cost,
+    yes_or_no,
+)
 from paceapi.ratelimit._reporting import Reporter
+from paceapi.ratelimit._timing import can_time
 from paceapi.ratelimit.algorithms import SlidingWindow
 from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
 from paceapi.ratelimit.meter import Meter
@@ -93,13 +101,14 @@ class Limiter:
 
     Raises:
         TypeError: If `store`, `fallback` or `algorithm` is a class instead
-            of an instance, an observer's methods are async, or a timeout
-            is not a number.
+            of an instance or is not one of its kind at all, `headers` is
+            neither a header style nor `None`, an observer's methods are
+            async, a timeout is not a number, or `enabled` is not `True`
+            or `False`.
         ValueError: If `on_store_error` is not one of the three policies,
             or a timeout is not more than zero.
 
     Attributes:
-        enabled: Whether the limiter is limiting. It can be changed at any time.
         headers: The header style web integrations use, or `None`.
     """
 
@@ -119,13 +128,21 @@ class Limiter:
         fallback: LimiterStore | None = None,
     ) -> None:
         check_options(store, fallback, algorithm, on_store_error, observers)
-        self.enabled: bool = enabled
+        check_kinds(algorithm, headers)
+        self._on = yes_or_no(enabled)
+        self._blocks = 0
         self.headers: Final[HeaderStyle | None] = headers
         self._report = Reporter()
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
         self._clock = clock
         self._prefix = part(prefix)
         self._observers = tuple(observers)
+        # A store in memory answers without waiting, so nothing can come between a
+        # count and its answer, and there is nothing to carry through.
+        self._waits = not all(
+            isinstance(each, MemoryStore) for each in (store, fallback) if each is not None
+        )
+        self._behind = Behind(self._report.unheard)
         self._guard = Guard(
             MemoryStore() if store is None else store,
             fallback=fallback,
@@ -153,7 +170,13 @@ class Limiter:
             scope: What is being limited, such as a route. Each scope keeps
                 its own counts for the same key.
             force: Count the cost even if it does not fit. Use it for costs
-                that are only known after the work is done.
+                that are only known after the work is done. Such a cost is
+                counted even if whoever is waiting for the answer is
+                cancelled meanwhile, as a caller who hangs up on a streamed
+                reply does to the task that was about to charge for it.
+                From then on `store_timeout` bounds it, and not a deadline
+                on the request. If the store fails with nobody left to
+                raise that to, it is logged.
 
         Returns:
             The decision. With several rates it is the one that denied with
@@ -177,13 +200,25 @@ class Limiter:
         buckets = [
             Bucket(self._bucket_key(scope, key, rate), self._algorithm, rate) for rate in distinct
         ]
+        counting = self._counted(key, scope, buckets, cost=cost, force=force)
+        if force and self._waits and can_time():
+            # For work already done: counted, whoever stops waiting to hear of it. Where
+            # asyncio is not running there is no task to carry it in, and nobody who
+            # could be cancelled either.
+            return await self._behind.finish(counting)
+        return await counting
+
+    async def _counted(
+        self, key: str, scope: str, buckets: Sequence[Bucket], *, cost: int, force: bool
+    ) -> Decision:
         now = None if self._clock is None else self._clock.now()
-        counted = await self._guard.apply(buckets, cost=cost, force=force, now=now)
+        counted, seconds = await self._guard.apply(buckets, cost=cost, force=force, now=now)
         if isinstance(counted, Decision):  # the store failed, and this is the policy's answer
             return counted
         decision = combine(counted)
-        event = DecisionEvent(key, scope, cost, decision, forced=force)
-        self._tell(lambda observer: observer.on_decision(event))
+        if self._observers:
+            event = DecisionEvent(key, scope, cost, decision, forced=force, store_seconds=seconds)
+            self._tell(lambda observer: observer.on_decision(event))
         return decision
 
     def limit(  # noqa: PLR0913 - each option is independent and keyword-only
@@ -297,19 +332,42 @@ class Limiter:
 
         return meter(self, rates, key=key, scope=scope, on_missing_key=on_missing_key)
 
+    @property
+    def enabled(self) -> bool:
+        """Whether the limiter is limiting at this moment.
+
+        False while it is switched off, and inside a
+        [`disabled`][paceapi.ratelimit.limiter.Limiter.disabled] block.
+        It can be set at any time. Setting it inside such a block takes
+        effect when the block is over: it does not end the block. Inside
+        one it reads False whatever it was set to, so what is read there
+        is not what to set it back to afterwards.
+
+        Raises:
+            TypeError: If it is set to anything but `True` or `False`.
+        """
+        return self._on and not self._blocks
+
+    @enabled.setter
+    def enabled(self, enabled: bool) -> None:
+        self._on = yes_or_no(enabled)
+
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
         """Switch limiting off for the length of a `with` block.
 
-        Meant for tests that are not about rate limits. The earlier setting
-        is restored afterwards, even if the block raises.
+        Meant for tests that are not about rate limits. It is off for the
+        whole process, and not only for the task that opened the block.
+        Blocks can be nested and can overlap, and the limiter limits
+        again when the last of them is over, if it did before. To limit
+        in one test among others that do not, leave that test out of the
+        block: setting `enabled` inside one does not end it.
         """
-        before = self.enabled
-        self.enabled = False
+        self._blocks += 1
         try:
             yield
         finally:
-            self.enabled = before
+            self._blocks -= 1
 
     def _tell(self, send: Callable[[Observer], None]) -> None:
         for observer in self._observers:

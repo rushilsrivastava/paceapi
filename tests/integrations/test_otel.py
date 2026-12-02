@@ -51,7 +51,7 @@ def watched(**options: object) -> tuple[Limiter, InMemoryMetricReader]:
 
 
 def points(reader: InMemoryMetricReader) -> dict[str, list[Point]]:
-    """Every data point the reader has, by the name of its instrument."""
+    """Every data point of a counter that the reader has, by the name of its instrument."""
     found: dict[str, list[Point]] = {}
     data = reader.get_metrics_data()
     for resource in data.resource_metrics if data is not None else ():
@@ -59,7 +59,8 @@ def points(reader: InMemoryMetricReader) -> dict[str, list[Point]]:
             assert scope.scope.name == "paceapi"
             for metric in scope.metrics:
                 for point in metric.data.data_points:
-                    assert isinstance(point, NumberDataPoint)  # every instrument is a counter
+                    if not isinstance(point, NumberDataPoint):
+                        continue  # the histogram, which test_otel_duration.py reads
                     attributes: dict[str, object] = {**(point.attributes or {})}
                     found.setdefault(metric.name, []).append((attributes, point.value))
     return found
@@ -125,9 +126,12 @@ async def test_a_store_failure_is_counted_by_what_became_of_the_request(*, deny:
         await limiter.hit(CALLER, "2/minute", scope="search")
     found = points(reader)
     outcome = "deny" if deny else "allow"
-    assert found[ERRORS] == [
-        ({"paceapi.rate_limit.store.outcome": outcome, "error.type": "ConnectionError"}, 2)
-    ]
+    told = {
+        "paceapi.rate_limit.store.outcome": outcome,
+        "paceapi.rate_limit.store.asked": True,
+        "error.type": "ConnectionError",
+    }
+    assert found[ERRORS] == [(told, 2)]
     # The store never answered, so there was no decision to count.
     assert DECISIONS not in found
 
@@ -155,15 +159,19 @@ async def test_an_error_is_named_by_its_class_in_full_unless_it_is_built_in() ->
     assert attributes["error.type"] == f"{__name__}.StoreDownError"
 
 
-async def test_requests_that_go_past_a_store_left_alone_are_counted_nowhere() -> None:
+async def test_requests_that_go_past_a_store_left_alone_are_counted_as_not_asking_it() -> None:
     # After a few failures in a row a store is left alone for a moment, and requests are
-    # answered by the policy without asking it. Those tell no event, so what is counted
-    # is the calls to the store that failed, not the requests an outage touched.
+    # answered by the policy without asking it. Each says so: every request an outage
+    # touched is counted, and the calls that failed can be told from the rest.
     limiter, reader = watched(store=ExplodingStore(), left_alone=True)
     for _ in range(50):
         await limiter.hit(CALLER, "2/minute", scope="search")
     found = points(reader)
-    assert 3 <= count(found[ERRORS]) < 50
+    asked = {
+        attributes["paceapi.rate_limit.store.asked"]: number for attributes, number in found[ERRORS]
+    }
+    assert asked[True] + asked[False] == 50
+    assert 3 <= asked[True] < 50
     assert DECISIONS not in found
 
 
@@ -236,7 +244,7 @@ def test_the_instruments_say_what_they_count() -> None:
     described = {metric.name: (metric.unit, metric.description) for metric in scope.metrics}
     assert described == {
         DECISIONS: ("{decision}", "Decisions a rate limiter made."),
-        ERRORS: ("{error}", "Calls to a rate limiter's store that failed."),
+        ERRORS: ("{error}", "Times a rate limiter's store did not count, because it has failed."),
     }
 
 
@@ -285,3 +293,47 @@ def test_an_opentelemetry_missing_one_of_its_own_dependencies_says_which(
 ) -> None:
     with pytest.raises(ModuleNotFoundError, match="typing_extensions"):
         without(monkeypatch, "typing_extensions")
+
+
+async def test_the_rate_can_be_left_off_what_is_recorded() -> None:
+    # Where every customer has a rate of their own, the attribute has as many values as
+    # there are customers, and a metric with a series for each grows without end.
+    reader = InMemoryMetricReader()
+    observer = OTelObserver(meter_provider=MeterProvider(metric_readers=[reader]), rate=False)
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow(), observers=[observer])
+    exporter = InMemorySpanExporter()
+    tracing = TracerProvider()
+    tracing.add_span_processor(SimpleSpanProcessor(exporter))
+    with tracing.get_tracer("test").start_as_current_span("turned away"):
+        for _ in range(3):
+            await limiter.hit(CALLER, "2/minute", scope="search")
+    found = points(reader)[DECISIONS]
+    assert sorted(found, key=lambda point: str(point[0])) == [
+        (
+            {
+                "paceapi.rate_limit.scope": "search",
+                "paceapi.rate_limit.result": "allowed",
+                "paceapi.rate_limit.kind": "count",
+            },
+            2,
+        ),
+        (
+            {
+                "paceapi.rate_limit.scope": "search",
+                "paceapi.rate_limit.result": "denied",
+                "paceapi.rate_limit.kind": "count",
+            },
+            1,
+        ),
+    ]
+    (span,) = exporter.get_finished_spans()
+    assert dict(span.attributes or {}) == {
+        "paceapi.rate_limit.result": "denied",
+        "paceapi.rate_limit.scope": "search",
+    }
+
+
+@pytest.mark.parametrize("rate", [None, 1, "no"])
+def test_whether_the_rate_is_recorded_is_true_or_false(rate: object) -> None:
+    with pytest.raises(TypeError, match=r"rate must be True or False; got "):
+        OTelObserver(rate=rate)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - what a typo gives

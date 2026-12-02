@@ -15,6 +15,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from contextlib import asynccontextmanager
 from typing import Final, cast, final
 
+from paceapi._logs import say
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
 from paceapi.stores import _redis_cache_scripts as cache_scripts
 from paceapi.stores import _redis_scripts as scripts
@@ -109,8 +110,6 @@ class _Server:
         scan = cast("Callable[..., AsyncIterator[object]]", self._client.scan_iter)  # pyright: ignore[reportUnknownMemberType]
         return scan(match=match, count=count)
 
-
-_logger = logging.getLogger("paceapi")
 
 _MOST_AT_ONCE: Final = 64
 """The most calls a store has in flight at once, whatever the pool allows."""
@@ -208,7 +207,8 @@ class _Direct:
         # around a limit.
         if time.monotonic() - self._said_so >= _SAY_SO_EVERY:
             self._said_so = time.monotonic()
-            _logger.warning(
+            say(
+                logging.WARNING,
                 "A rate-limit key in Redis changed %d times running while a cost was being "
                 "counted against it, so the request was answered as over the limit. "
                 "This is logged at most once every %d seconds.",
@@ -273,10 +273,13 @@ class RedisStore:
             gone before it arrives and it is not kept.
 
     Raises:
+        TypeError: If `client` is a URL, or a client from `redis` itself
+            and not from `redis.asyncio`.
         ValueError: If `token_ttl` is not more than zero and finite.
     """
 
     def __init__(self, client: Redis | RedisCluster, *, token_ttl: float = 300.0) -> None:
+        _a_client(client)
         self._direct = _Direct(client)
         self._cached = RedisCache(_Server(client), seconds_of("token_ttl", token_ttl))
         self._room = asyncio.Semaphore(_most_at_once(client))
@@ -393,6 +396,25 @@ def _too_busy(decision: Decision) -> Decision:
         reset_after=decision.reset_after,
         retry_after=max(1.0, decision.retry_after),
     )
+
+
+def _a_client(client: object) -> None:
+    """Refuse what could never be asked anything: a URL, or the client that is not async.
+
+    Taken, every call to it fails, a limiter reads that as its store being
+    down, and every request is let through: a limit switched off for good.
+    Only what is surely wrong is refused, so that whatever wraps a client,
+    or stands in for one in a test, is still taken.
+    """
+    if client is None or isinstance(client, (str, bytes, redis.Redis, redis.RedisCluster)):
+        # A URL is not repeated: it may carry a password, and this ends up in logs.
+        given = "a URL" if isinstance(client, (str, bytes)) else repr(client)
+        msg = (
+            "RedisStore takes an asyncio client, such as redis.asyncio.Redis.from_url(...) "
+            f"gives; got {given}. A URL is not a client, and one from `redis` itself, "
+            "which is not async, would hold up every request while it waits."
+        )
+        raise TypeError(msg)
 
 
 def _most_at_once(client: object) -> int:

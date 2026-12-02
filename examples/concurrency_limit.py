@@ -7,7 +7,10 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
+# --8<-- [start:imports]
 from paceapi import ConcurrencyLimit
+
+# --8<-- [end:imports]
 
 
 class Warehouse:

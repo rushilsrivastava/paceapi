@@ -2,7 +2,8 @@
 
 import logging
 import re
-from collections.abc import Sequence
+import sys
+from collections.abc import Callable, Sequence
 from typing import cast
 
 import pytest
@@ -10,7 +11,7 @@ import pytest
 from paceapi.errors import InvalidRateError
 from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
-from paceapi.ratelimit.headers import X_RATE_LIMIT
+from paceapi.ratelimit.headers import X_RATE_LIMIT, XRateLimitHeaders
 from paceapi.ratelimit.limiter import Limiter
 from paceapi.ratelimit.meter import Meter
 from paceapi.rates import MINUTE, Rate
@@ -454,6 +455,26 @@ def test_an_async_observer_fails_at_once() -> None:
         Limiter(observers=[cast("Observer", AsyncObserver())])
 
 
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        # slowapi takes a strategy by name, and `headers_enabled=False`.
+        ({"algorithm": "token-bucket"}, r"algorithm must be an algorithm, as TokenBucket\(\) is"),
+        ({"headers": False}, r"headers must be a header style, or None for no headers"),
+        ({"headers": True}, r"headers must be a header style, or None for no headers"),
+        # The parentheses forgotten: a class has a `headers` to call, and no decision to give it.
+        ({"headers": XRateLimitHeaders}, r"headers must be an instance, not a class"),
+    ],
+)
+def test_an_option_of_the_wrong_kind_is_refused_when_the_limiter_is_made(
+    options: dict[str, object], message: str
+) -> None:
+    # Taken, each of these fails every request that reaches a limit, with a 500.
+    make = cast("Callable[..., Limiter]", Limiter)
+    with pytest.raises(TypeError, match=message):
+        make(**options)
+
+
 def test_passing_a_class_where_an_instance_is_needed_fails_at_once() -> None:
     # The ignores below are deliberate: each call passes a class where an
     # instance belongs, to prove the runtime guard catches what untyped code can do.
@@ -492,6 +513,12 @@ async def test_a_cost_no_rate_could_allow_is_turned_away_like_any_other_that_doe
     huge = await limiter.hit("u", "3/minute", cost=10**400)
     assert not huge.allowed
     assert [(await limiter.hit("u", "3/minute")).allowed for _ in range(4)] == [True] * 3 + [False]
+
+
+async def test_a_rate_that_stands_for_no_limit_turns_nobody_away() -> None:
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
+    taken = [await limiter.hit("u", Rate(sys.maxsize, 60.0)) for _ in range(3)]
+    assert [decision.remaining for decision in taken] == [sys.maxsize - n for n in (1, 2, 3)]
 
 
 async def test_a_large_cost_that_a_rate_can_hold_is_counted_exactly() -> None:

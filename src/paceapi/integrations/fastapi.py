@@ -9,7 +9,7 @@ from collections.abc import Collection, Sequence
 from typing import cast
 
 from paceapi.integrations._checks import check_fits, check_limit, failure_statuses
-from paceapi.integrations._dependencies import Metered, OnlyFailures, RateLimit, key_parameter
+from paceapi.integrations._dependencies import Metered, OnlyFailures, RateLimit, key_parameters
 from paceapi.integrations._openapi import too_many
 from paceapi.keys import Key, client_ip
 from paceapi.ratelimit.limiter import (
@@ -168,6 +168,9 @@ def keys_signature(keys: Sequence[Key]) -> inspect.Signature:
 
     Returns:
         A signature with one keyword-only parameter per key, named `key0`,
-        `key1` and so on.
+        `key1` and so on. A key that takes a `Request` has one more before
+        it, for a check that it is asked about a request.
     """
-    return inspect.Signature([key_parameter(index, key) for index, key in enumerate(keys)])
+    return inspect.Signature(
+        [each for index, key in enumerate(keys) for each in key_parameters(index, key)]
+    )

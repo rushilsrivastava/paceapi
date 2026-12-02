@@ -75,7 +75,8 @@ class ConcurrencyLimit:
 
     place = await reports.take()
     if place is None:
-        ...  # busy: all ten places are held, and none came free in half a second
+        # Busy: all ten places are held, and none came free in half a second.
+        raise ConcurrencyLimitExceeded(reports)
     try:
         ...  # the work
     finally:

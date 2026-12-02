@@ -50,7 +50,9 @@ def create_app(limiter: Limiter) -> FastAPI:
     app = FastAPI()
 
     # --8<-- [start:route]
-    budget = limiter.meter("1000/day", key=customer_key)
+    # `scope=` makes both routes draw on one budget per customer; without it, each
+    # route keeps its own bucket.
+    budget = limiter.meter("1000/day", key=customer_key, scope="tokens")
 
     @app.post("/chat")
     async def chat(prompt: Prompt, meter: Annotated[Meter, Depends(budget)]) -> Reply:
@@ -75,9 +77,9 @@ def create_app(limiter: Limiter) -> FastAPI:
                     yield piece
             finally:
                 # Whether the reply ended or the caller hung up, what was sent
-                # is charged. A caller who hangs up cancels this task, and the
-                # shield keeps the charge from being cancelled with it.
-                await asyncio.shield(meter.charge(used))
+                # is charged. A caller who hangs up cancels this task, and a
+                # charge is counted all the same.
+                await meter.charge(used)
 
         return StreamingResponse(reply(), media_type="text/plain")
 

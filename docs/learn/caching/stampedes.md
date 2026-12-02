@@ -1,111 +1,57 @@
 # Stampedes and stale values
 
-A popular value runs out. A hundred requests arrive before it is made again,
-and each of them makes it. This page is about making it once, and about not
-making anyone wait for it at all.
+Prevent thundering herds on cache misses and serve warm responses without blocking callers on slow recomputations.
 
-## In one process, always
+## In-process single-flight (always on)
 
-`get_or_set` and `@ns.cached` share one call among everyone who asks for the
-same missing value at the same moment. There is nothing to turn on.
+`get_or_set` and `@ns.cached` coalesce concurrent misses for the same key within a process into a single loader execution. If the store cannot be read, or the cache is disabled, every caller runs the loader itself.
 
-The call runs in a task of its own, so a caller who gives up does not take the
-others down with it. It is cancelled when nobody is left waiting. If it raises,
-nothing is kept and the error goes to everyone who waited.
+The loader runs in a detached task so one caller disconnecting does not abort peers; it is only cancelled if *all* waiters disconnect. If the loader raises, nothing is cached and the exception propagates to all waiters.
 
-## Across processes, with a lock
+## Best-effort cross-process locks (`lock=True`)
 
-One process is rarely the whole app. With four workers a missing value is still
-made four times, unless they agree who makes it:
+Across multiple workers, enable `lock=True` on a shared store (`RedisStore`) to coordinate recomputation:
 
 ```python
 --8<-- "examples/cache_lock.py:lock"
 ```
 
-With `lock=True` the store's lock is taken before the function is called.
-Whoever does not get it waits for the value to appear, and reads it. It needs a
-store every process shares, such as Redis.
+One worker acquires the store lock and computes the value while other workers wait for the value to appear. Cross-process locking is **best-effort coordination, not an exactly-once guarantee**:
 
-A lock here is a courtesy and never a promise:
+- **Lock expiry (`lock_ttl=30`s):** Auto-expires if the holder crashes; set higher than expected computation time.
+- **Bounded wait (`lock_wait=5`s):** Waiters fall back to computing the value themselves after `lock_wait`, so a slow loader (e.g., 10s with default `lock_wait=5`) may still run in multiple workers.
+- **Fail-open on store error:** If lock acquisition fails, the caller computes the value immediately.
 
-- **It lets go of itself** after the cache's `lock_ttl`, 30 seconds by default,
-  in case the process that took it is gone. Set it longer than the value takes
-  to make.
-- **Nobody waits for ever.** After `lock_wait`, 5 seconds by default, a caller
-  makes the value itself. Set it shorter than your callers are willing to wait.
-- **A store that fails makes nobody wait.** The value is made as if there were
-  no lock.
+`lock=True` adds 3 store round trips to a miss for the worker that takes the lock. A worker that waits polls instead (one read and one lock attempt every 20–200 ms) until the value appears or `lock_wait` passes. Reserve it for expensive computations.
 
-It costs three more calls to the store on every miss, so it is for values that
-are costly to make and not for every function.
+Note on Redis `token_ttl`: on a miss, `RedisStore` creates generation tokens with `token_ttl=300`s (5 minutes). If a loader takes longer than `token_ttl`, its tokens expire before write-back and the result won't be stored—increase `RedisStore(client, token_ttl=...)` for multi-minute computations.
 
-On Redis, one more number matters. Asking for a value that is not cached makes
-its tokens in the store, and they are kept for `token_ttl` seconds, five minutes
-by default, if nothing is written under them. A value that takes longer than
-that to make finds its tokens gone and is not kept. Give
-`RedisStore(client, token_ttl=...)` a time longer than the slowest thing your
-cache loads.
+## Stale-while-revalidate and proactive refresh
 
-## Without waiting at all
+Serve cached values immediately while refreshing in the background:
 
 ```python
 --8<-- "examples/cache_stale.py:stale"
 ```
 
-Two options return a value that is running out and make the next one behind the
-request:
+- **`stale=`:** For `stale` seconds after TTL expiry, return the expired value immediately and trigger one background refresh.
+- **`refresh_after=`:** Once an entry's age exceeds `refresh_after` (while still within `ttl`), return it immediately and refresh in the background. Leave more than one loader duration between `refresh_after` and `ttl` so active entries stay warm.
+- Combine with `lock=True` to coordinate background refreshes across workers (except behind [`TieredStore`](first-steps.md#tiered-store-l1-memory-l2-redis), where each worker with an L1 copy may refresh once).
 
-- **`stale=`**: for this many seconds after a value's time is up, it is still
-  returned at once, and the function is called behind that request to replace
-  it. One slow call is made by nobody in particular, where everyone who asked
-  in the meantime would have made it.
-- **`refresh_after=`**: from this age, a value that is still in its time is
-  returned and replaced the same way. One in steady use never runs out, as
-  long as the next is made before the old one's time is up: leave more
-  between `refresh_after` and `ttl` than the function takes.
+**Important constraints:**
 
-With `lock=True` as well, one process replaces the value and the others leave
-it to it.
-
-A call behind a request runs after that request has returned, with its
-arguments. So the function must not use anything that ends with the request: a
-database session that a dependency opened has been closed by then. Let the
-function open what it needs.
-
-If a call behind a request fails, nobody was waiting for it. It is logged and
-told to the cache's observers, the old value goes on being returned for as long
-as the store has it, and the call is tried again a few seconds later.
-
-When the app shuts down, wait for the calls that are still running:
+- Background refreshes run after the HTTP response returns, so the decorated function must not depend on request-scoped resources (like a closed DB session dependency).
+- Background refresh errors are logged and emitted to observers; the existing value continues serving while valid, and refresh retries after a brief backoff.
+- Await `cache.drain()` during application shutdown so in-flight background refreshes complete cleanly:
 
 ```python
 --8<-- "examples/cache_stale.py:drain"
 ```
 
-## Not all at the same moment
+## TTL jitter
 
-Values made together run out together. `Cache(jitter=0.1)` keeps each value
-that had to be made for a little less than its time to live, at random: between
-540 and 600 seconds for one made for 600. A namespace can have a jitter of its
-own. A value that is `set` is kept for exactly what was said. With
-`refresh_after=` a value is kept for its whole time, and the jitter is on the
-age at which it is made again instead.
+Avoid synchronized expiration spikes by passing `jitter=` (fraction of TTL, e.g., `Cache(jitter=0.1)` or per namespace). A 600s TTL with `jitter=0.1` stores computed values for a random duration between 540s and 600s. Explicit `set()` calls keep their exact TTL; with `refresh_after=`, jitter applies to the refresh threshold instead of the TTL.
 
-## Behind a tiered store
+## Response caching and stampedes
 
-A [`TieredStore`](first-steps.md#memory-in-front-of-redis) answers from a copy
-of its own, and that changes one thing here. With `stale=` or
-`refresh_after=`, and `lock=True`, a value is made again once by each process
-that has a copy of it, and not once among them all: after taking the lock, a
-process looks at its own copy, which is still due. A value that is missing is
-still made once.
-
-## Responses
-
-[`@ns.response`](responses.md) does not share a call between requests that
-arrive together while nothing is kept: each calls its endpoint. Cache the
-costly part of such an endpoint with `@ns.cached`, where all of the above
-applies. Or put [`CoalescingMiddleware`](../traffic/coalescing.md) in front,
-which answers requests for the same thing at the same moment with one call,
-kept or not: [Putting them together](../traffic/together.md#with-a-response-cache)
-has where it goes.
+`@ns.response` does not coalesce concurrent misses directly. Either move expensive work into an `@ns.cached` helper, or place [`CoalescingMiddleware`](../traffic/coalescing.md) outside `ResponseCacheMiddleware` (see [Middleware order](../traffic/together.md#with-a-response-cache)).

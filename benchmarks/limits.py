@@ -12,15 +12,10 @@ throughput under load.
 import argparse
 import asyncio
 import os
-import platform
-import statistics
-import time
-from collections.abc import Awaitable, Callable
-from importlib.metadata import version
 from typing import TYPE_CHECKING
 
-import httpx
 from fastapi import Depends, FastAPI
+from measuring import Case, describe, report, requests
 
 from paceapi import FixedWindow, Limiter, SlidingWindow, TokenBucket
 
@@ -31,24 +26,11 @@ if TYPE_CHECKING:
 RATE = "1000000000/minute"
 CALLERS = 1000
 
-type Case = Callable[[int], Awaitable[None]]
-"""Something to run a number of times in a row."""
-
 
 def hits(limiter: Limiter) -> Case:
     async def run(count: int) -> None:
         for index in range(count):
             await limiter.hit(f"caller-{index % CALLERS}", RATE, scope="benchmark")
-
-    return run
-
-
-def requests(app: FastAPI) -> Case:
-    async def run(count: int) -> None:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://benchmark") as client:
-            for _ in range(count):
-                await client.get("/")
 
     return run
 
@@ -62,17 +44,6 @@ def route(limiter: Limiter | None) -> FastAPI:
         return {"hello": "world"}
 
     return app
-
-
-async def measure(case: Case, calls: int, rounds: int) -> list[float]:
-    """Run a case for several rounds, and give each round's microseconds per call."""
-    await case(min(calls, 200))  # connections opened, scripts loaded, caches warm
-    took: list[float] = []
-    for _ in range(rounds):
-        started = time.perf_counter()
-        await case(calls)
-        took.append((time.perf_counter() - started) / calls * 1_000_000)
-    return took
 
 
 async def main(*, quick: bool, redis_url: str | None) -> None:
@@ -112,21 +83,12 @@ async def main(*, quick: bool, redis_url: str | None) -> None:
         ),
     ]
 
-    print(", ".join(f"{name} {version(name)}" for name in versions))
-    print(f"Python {platform.python_version()} on {platform.platform()}")
+    describe(*versions)
     if client is not None:
         server = await client.info("server")  # pyright: ignore[reportUnknownMemberType]
         print(f"Redis server {server.get('redis_version', 'unknown')} at {redis_url}")
-    print()
-    print("| Case | Microseconds a call, median | Lowest round | Highest round |")
-    print("|---|---|---|---|")
-    medians: dict[str, float] = {}
-    for label, case, count in cases:
-        took = await measure(case, count, rounds)
-        medians[label] = statistics.median(took)
-        print(f"| {label} | {medians[label]:.1f} | {min(took):.1f} | {max(took):.1f} |")
+    medians = await report(cases, rounds)
     share = medians["a FastAPI route, one limit"] - medians["a FastAPI route, no limit"]
-    print()
     print(f"The limit's share of a request, by the medians: {share:.1f} microseconds.")
     if client is not None:
         await client.aclose()

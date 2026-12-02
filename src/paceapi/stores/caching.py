@@ -43,9 +43,12 @@ class CacheStore(Protocol):
       stale and can never make a stale value fresh.
     - `read` gives the value and the tokens as they are at one moment. A
       store whose names are spread over several servers may read a token a
-      moment before the value, and never after it: a token that is a little
-      old can make a value look stale, and cannot make a stale one look
-      fresh.
+      moment before the value. A value written in between then looks
+      stale, and a read that overlaps an invalidation can give the old
+      token with the old value. A read that begins after an invalidation
+      gives the new token. A store does not compare tokens: it gives a
+      value with the tokens it was written under, and the cache calls it
+      stale when they differ from the current ones.
     - A value is gone once its time to live has passed.
     - `now=None` means the store's own clock.
     """

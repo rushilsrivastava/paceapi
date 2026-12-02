@@ -53,6 +53,23 @@ def check_options(
                 raise TypeError(msg)
 
 
+def check_kinds(algorithm: object, headers: object) -> None:
+    """Refuse an algorithm, or a header style, that is not one.
+
+    A name where an algorithm goes, or `False` where a header style does,
+    is taken by Python and fails every request that reaches a limit.
+    """
+    if algorithm is not None and not callable(getattr(algorithm, "step", None)):
+        msg = f"algorithm must be an algorithm, as TokenBucket() is; got {algorithm!r}."
+        raise TypeError(msg)
+    if isinstance(headers, type):
+        msg = f"headers must be an instance, not a class; write {headers.__name__}()."
+        raise TypeError(msg)
+    if headers is not None and not callable(getattr(headers, "headers", None)):
+        msg = f"headers must be a header style, or None for no headers; got {headers!r}."
+        raise TypeError(msg)
+
+
 def seconds(name: str, value: object) -> float | None:
     """Check a length of time given as an option: a positive number, or `None` for none.
 
@@ -84,6 +101,18 @@ def whole_cost(cost: object) -> int:
         msg = f"cost must not be negative; got {cost!r}."
         raise ValueError(msg)
     return min(cost, _LARGEST_COST)
+
+
+def yes_or_no(value: object) -> bool:
+    """Check a switch: `True` or `False`, and nothing that only counts as one.
+
+    Read out of a setting, `"no"` is text and counts as true, and a setting
+    that is missing is a `None` that counts as false.
+    """
+    if not isinstance(value, bool):
+        msg = f"enabled must be True or False; got {value!r}."
+        raise TypeError(msg)
+    return value
 
 
 def check_text(**parts: object) -> None:

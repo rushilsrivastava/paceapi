@@ -110,7 +110,10 @@ class Deadline:
 
         Raises:
             TypeError: When the endpoint is decorated, if it is not async,
-                yields its response, or is a WebSocket endpoint.
+                yields its response, or is a WebSocket endpoint. An async
+                wrapper around a function that is not async is refused as
+                well, whether it is a decorator's or a `functools.partial`:
+                it may run that function in a thread.
         """
         from paceapi.integrations import _deadline  # noqa: PLC0415 - only this needs the web
 

@@ -87,8 +87,10 @@ class Decorating:
         Raises:
             TypeError: If no time to live was given anywhere; and, when the
                 function is decorated, if it is not async, `scope` or `key`
-                names something that is not one of its arguments, or what
-                it returns cannot be worked out or kept.
+                names something that is not one of its arguments or is a
+                function that could not be called with them by name (an
+                async one, or one that takes an argument by position
+                only), or what it returns cannot be worked out or kept.
             ValueError: If the resource is empty, a time is not more than
                 zero and finite, or `refresh_after` is not less than the
                 time to live.
@@ -158,6 +160,11 @@ class Decorating:
         for a response made for it (`no-cache`), or for nothing to be read
         or kept (`no-store`). `Cache-Status` says what was done.
 
+        An endpoint that is not `async` is run in a thread, as FastAPI
+        runs it. What FastAPI does with its result afterwards, checking it
+        against a response model for one, then happens on the event loop
+        and not in that thread.
+
         Args:
             resource: What the responses are filed under, for
                 [`invalidate`][paceapi.cache.namespace.Namespace.invalidate].
@@ -195,8 +202,9 @@ class Decorating:
                 is no `key`, `private` is asked for with nothing to tell
                 users apart, or the endpoint yields its response or is a
                 WebSocket endpoint.
-            ValueError: If a time is out of range, `vary` names `*`, or
-                `methods` names nothing.
+            ValueError: If a time is out of range, `vary` names `*` or
+                what could never be a header's name, or `methods` names
+                nothing.
         """
         from paceapi.integrations import _responses  # noqa: PLC0415 - only this needs a request
 

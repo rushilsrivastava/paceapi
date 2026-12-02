@@ -2,24 +2,21 @@
 
 import asyncio
 import contextlib
-import re
 from collections.abc import Sequence
 from contextvars import ContextVar
-from typing import Final, cast, final
+from typing import Final, final
 
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from paceapi.cache._http import directives
 from paceapi.integrations._copies import Asking, Passing, Shared
+from paceapi.integrations._response_options import names_of_headers, whole_bytes
 
 _ANSWERING: Final[ContextVar[frozenset[tuple[object, ...]]]] = ContextVar(
     "paceapi_coalescing", default=frozenset()
 )
 """What the code that is running now is the first request for."""
-
-_A_NAME: Final = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
-"""What a header's name is made of."""
 
 _TERMS: Final = (
     "if-none-match",
@@ -149,11 +146,11 @@ class CoalescingMiddleware:
         max_body: int = 1_048_576,
     ) -> None:
         self._app = app
-        self._credentials = _header_names("credentials", credentials)
+        self._credentials = names_of_headers("credentials", credentials)
         # `Origin` always: an app that answers by it need not say so on a response to a
         # request that sent none, and a browser must not be handed that response.
-        self._told_by = (*_header_names("vary", vary), *self._credentials, "origin", *_TERMS)
-        self._most = _whole_bytes(max_body)
+        self._told_by = (*names_of_headers("vary", vary), *self._credentials, "origin", *_TERMS)
+        self._most = whole_bytes(max_body)
         self._asking: dict[tuple[object, ...], Asking] = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -239,28 +236,3 @@ class CoalescingMiddleware:
             # is nothing of this request's to put back there.
             with contextlib.suppress(ValueError):
                 _ANSWERING.reset(mark)
-
-
-def _header_names(what: str, given: object) -> tuple[str, ...]:
-    described = f"{what} must be a list of header names; got {given!r}."
-    if isinstance(given, str) or not isinstance(given, Sequence):
-        raise TypeError(described)
-    names = cast("Sequence[object]", given)
-    if not all(isinstance(name, str) for name in names):
-        raise TypeError(described)
-    texts = cast("Sequence[str]", names)
-    if not all(_A_NAME.fullmatch(name) for name in texts):
-        # Two names in one piece of text, or a name with a space or a colon, would
-        # match no header, and callers it was to tell apart would be taken for one.
-        raise ValueError(described)
-    return tuple(texts)
-
-
-def _whole_bytes(given: object) -> int:
-    if isinstance(given, bool) or not isinstance(given, int):
-        msg = f"max_body must be a whole number of bytes; got {given!r}."
-        raise TypeError(msg)
-    if given < 1:
-        msg = f"max_body must be at least 1; got {given!r}."
-        raise ValueError(msg)
-    return given

@@ -19,6 +19,7 @@ from pydantic import (
     ConfigDict,
     Field,
     Json,
+    PrivateAttr,
     SecretStr,
     create_model,
     field_validator,
@@ -464,3 +465,32 @@ def test_what_has_no_order_of_its_own_does_not_change_a_fingerprint() -> None:
     first = {"prefixItems": [{"type": "integer"}, {"type": "string"}]}
     second = {"prefixItems": [{"type": "string"}, {"type": "integer"}]}
     assert settled(first) != settled(second)
+
+
+class Counted(BaseModel):
+    """A model that keeps something beside its fields."""
+
+    name: str
+    _seen: int = PrivateAttr(default=0)
+
+    def see(self) -> None:
+        """Count one more look, where no field shows it."""
+        self._seen += 1
+
+
+@dataclasses.dataclass(eq=False)
+class Unequal:
+    """A class whose instances are equal only to themselves."""
+
+    name: str
+
+
+async def test_the_refusal_names_what_is_not_written_and_what_is_never_equal() -> None:
+    # Two causes the message did not name: both look like a value that should be kept.
+    users = Cache(ttl=60).namespace("user")
+    seen = Counted(name="Ada")
+    seen.see()
+    with pytest.raises(TypeError, match="a model's private attributes are not written"):
+        await users.set("counted", seen, type=Counted)
+    with pytest.raises(TypeError, match="a class with no `__eq__` of its own is equal only"):
+        await users.set("unequal", Unequal("Ada"), type=Unequal)

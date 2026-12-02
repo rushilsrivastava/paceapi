@@ -37,19 +37,31 @@ class Lag:
     def read(self) -> float:
         """How many seconds late the loop is running, as far as is known.
 
-        Where no loop is running there is none to be late, and it is nothing.
+        Read where no loop is running, from a thread that gathers numbers
+        for a metric, it is what the loop being measured would say, and
+        does not count as anyone asking. Where none is being measured, or
+        the one that was has stopped, there is none to be late, and it is
+        nothing.
         """
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            return 0.0
+            measured = self._loop
+            if measured is None or not measured.is_running():
+                # A loop that has stopped runs no timer again: what is overdue on it
+                # would read as later and later, for as long as the process lives.
+                return 0.0
+            return max(self._late, measured.time() - self._due)
         now = loop.time()
         self._asked = now
         if self._loop is not loop:
             # Not measuring, or measuring another loop: start with this one. Whatever
             # timer is still set on the other finds it is no longer the one in use.
-            self._loop, self._late, self._chain = loop, 0.0, object()
+            self._late, self._chain = 0.0, object()
             self._set(loop, now, self._chain)
+            # Said last: a thread that reads meanwhile must not find this loop beside
+            # the time a timer was due on the one before it.
+            self._loop = loop
             return 0.0
         # A timer that is overdue at this moment is lag already, before it has run.
         return max(self._late, now - self._due)

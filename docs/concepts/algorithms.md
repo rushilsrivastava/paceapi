@@ -1,69 +1,45 @@
-# Algorithms
+# Rate limiting algorithms
 
-A rate such as `100/minute` leaves a question open: 100 in *which* minute? Each
-algorithm answers it differently, and the answer decides how bursts are treated.
+`paceapi` ships three O(1)-memory rate limiting algorithms. Each interprets a rate such as `100/minute` differently with respect to bursts and window boundaries.
 
-## What each one keeps
+## Comparison
 
-| Algorithm | State per key | What it allows |
+| Algorithm | State per key | Behavior |
 |---|---|---|
-| [`SlidingWindow`][paceapi.ratelimit.algorithms.SlidingWindow] (the default) | three numbers | About the limit in the period ending now |
-| [`FixedWindow`][paceapi.ratelimit.algorithms.FixedWindow] | two numbers | The limit in each window on the clock |
-| [`TokenBucket`][paceapi.ratelimit.algorithms.TokenBucket] | two numbers | A burst up to the limit, then a steady refill |
+| [`SlidingWindow`][paceapi.ratelimit.algorithms.SlidingWindow] (default) | 3 numbers | Approximates a rolling window ending now |
+| [`FixedWindow`][paceapi.ratelimit.algorithms.FixedWindow] | 2 numbers | Exact count per clock-aligned window |
+| [`TokenBucket`][paceapi.ratelimit.algorithms.TokenBucket] | 2 numbers | Allows bursts up to `limit`, then refills smoothly |
 
-**Fixed window.** Time is cut into windows one period long, aligned to the
-clock, and each window allows the limit. It is exact per window and the
-easiest to explain to the people calling your API: the count resets at a known
-moment.
+- **Fixed window:** Divides time into clock-aligned intervals of length `period`. Simple and resets at predictable boundaries.
+- **Sliding window (counter approximation):** Tracks the current and previous fixed windows, weighting the previous window by its overlap with the rolling period ending now (e.g., 10s into a minute, the prior minute contributes 5/6 of its count).
+- **Token bucket:** Starts full with `limit` tokens and refills continuously at `limit / period` tokens/second.
 
-**Sliding window.** It keeps the count for the current fixed window and for the
-one before, and weighs the earlier one by how much of it still overlaps a
-period ending now. Ten seconds into a minute, the earlier minute still counts
-for five sixths. This is an approximation: it assumes the earlier window's
-requests were spread evenly.
+## Burst and boundary characteristics
 
-**Token bucket.** A bucket holds up to `limit` tokens and gains `limit / period`
-tokens a second. Each unit of cost takes one. A full bucket allows a burst, and
-after that traffic is smoothed to the refill rate.
+Because all three algorithms use constant memory per key (no per-request timestamp log), none bounds every arbitrary interval to `limit`. Worst case for a caller who spends a full allowance at the very end of a window and then retries continuously:
 
-## The boundary effect
+| Algorithm | Within moments of the boundary | Across one full period |
+|---|---|---|
+| `FixedWindow` | 2x `limit` (two back-to-back bursts) | 2x `limit` |
+| `SlidingWindow` | `limit` (no second burst) | just under 2x `limit` |
+| `TokenBucket` | `limit` (the initial burst) | just under 2x `limit` (burst plus refill) |
 
-All three use a fixed, small amount of memory per key, and for that reason all
-three can let through up to twice the limit in a short stretch:
+Under evenly distributed traffic, `SlidingWindow` tracks the nominal limit closely.
 
-- **Fixed window:** a full burst at the end of one window, then another at the
-  start of the next.
-- **Sliding window:** the same pattern, but only when the earlier window's
-  requests all came at its very end. With traffic that is spread out it stays
-  close to the limit.
-- **Token bucket:** a full bucket's burst, plus what refills during the period
-  that follows.
+Guarantees:
 
-Only a record of every request's time avoids this, and that costs memory in
-proportion to the limit. paceapi does not include one.
+- `FixedWindow` and `SlidingWindow` never exceed `limit` within any single clock-aligned window.
+- `TokenBucket` never exceeds `limit + refill` over any interval.
 
-What is guaranteed:
+## Choosing an algorithm
 
-- Fixed window and sliding window never exceed the limit within a window
-  aligned to the clock.
-- Token bucket never exceeds the limit plus what has refilled, over any stretch
-  of time.
+- **`SlidingWindow` (default):** Best general-purpose choice for API rate limits ("100 requests per minute") with smoother boundary behavior than fixed windows.
+- **`FixedWindow`:** Best when quotas should reset on predictable wall-clock intervals.
+- **`TokenBucket`:** Best for traffic smoothing with controlled bursts, and required for post-execution debt repayment (e.g., [LLM token budgets](../recipes/token-budget.md)).
 
-## Choosing
+## Shared semantics
 
-- **Sliding window** is the default because it is closest to what people mean
-  by "100 a minute", and it handles a burst at the boundary far better than a
-  fixed window in ordinary traffic.
-- **Fixed window** suits quotas that should reset at a known time.
-- **Token bucket** suits smoothing traffic to a steady rate while still
-  allowing short bursts.
-
-## Details that apply to all three
-
-- **A cost of zero** looks at the bucket without using anything.
-- **A cost larger than the whole limit** can never fit. It is denied, and the
-  suggested wait is one full period.
-- **A forced cost** is counted even if it does not fit. Use it when the cost is
-  only known after the work is done. It can leave a token bucket in debt, which
-  the refill repays before anything else fits.
-- **If the clock moves backwards,** nothing refills or resets early.
+- **Zero cost (`cost=0`):** Reads remaining balance without consuming quota.
+- **Oversized cost (`cost > limit`):** Always denied; `retry_after` equals one full period.
+- **Forced cost (`force=True`):** Recorded even when exceeding remaining quota (used by `Meter.charge()` and failure limits). In `TokenBucket`, this creates negative balance (debt) repaid by refill before future requests succeed.
+- **Clock regressions:** A backward clock jump of up to one period never resets or refills a bucket early. State more than one period ahead of the clock is discarded, so a larger jump cannot lock callers out.

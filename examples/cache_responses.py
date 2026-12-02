@@ -53,11 +53,8 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     # --8<-- [start:responses]
     users = cache.namespace("user", ttl=300)
 
-    # Kept for each user for five minutes. The decorator goes under the route's own, on
-    # the endpoint, which FastAPI calls only once the user is known: nobody who is not
-    # signed in is sent what is kept. Their browser may keep it for half a minute, and
-    # no cache on the way may keep it at all. `vary` names the header that says who is
-    # asking, so that a browser two people use keeps it for the one who sent it.
+    # Placed below `@app.get`, so auth runs before cache lookup.
+    # `private=True` + `vary=["Authorization"]` keeps browser caches partitioned per user.
     @app.get("/preferences")
     @users.response(
         "preferences", scope=user_id, client_ttl=30, private=True, vary=["Authorization"]
@@ -65,7 +62,7 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     async def preferences(user: CurrentUser) -> Preferences:
         return await db.preferences_of(user.id)
 
-    # Once this has returned, that user's kept response is out of date.
+    # Invalidates only this user's cached preferences after the write succeeds.
     @app.put("/preferences")
     @users.invalidates("preferences", scope=user_id)
     async def change(user: CurrentUser, new: Preferences) -> Preferences:

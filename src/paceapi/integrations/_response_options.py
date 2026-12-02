@@ -1,6 +1,7 @@
 """Checking what a route says about how its responses are kept, and for whom."""
 
 import inspect
+import re
 from collections.abc import Callable, Sequence
 from typing import Final, cast
 
@@ -13,6 +14,9 @@ SAFE: Final = frozenset({"GET", "HEAD"})
 
 SAYS_WHO: Final = ("authorization", "cookie")
 """The request headers that say who a request is from."""
+
+_A_NAME: Final = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+"""What a header's name is made of."""
 
 
 def whole(client_ttl: object) -> float | None:
@@ -30,7 +34,7 @@ def whole(client_ttl: object) -> float | None:
 
 def header_names(given: object) -> tuple[str, ...]:
     """Check the headers a response is said to depend on."""
-    names = _texts("vary", "header", given)
+    names = names_of_headers("vary", given)
     if "*" in names:
         msg = (
             'vary cannot be "*": a response that depends on everything about a request '
@@ -135,3 +139,32 @@ def _texts(what: str, each: str, given: object) -> tuple[str, ...]:
         msg = f"{what} must be a list of {each} names; got {given!r}."
         raise TypeError(msg)
     return tuple(cast("Sequence[str]", names))
+
+
+def names_of_headers(what: str, given: object) -> tuple[str, ...]:
+    """Check a list of header names: each has to be something a header can be called.
+
+    Two names in one piece of text, or a name with a space or a colon in
+    it, would match no header, and callers the list was to tell apart
+    would be taken for one.
+
+    Raises:
+        TypeError: If it is not a list of text.
+        ValueError: If one of them could never be a header's name.
+    """
+    names = _texts(what, "header", given)
+    if not all(_A_NAME.fullmatch(name) for name in names):
+        msg = f"{what} must be a list of header names; got {given!r}."
+        raise ValueError(msg)
+    return names
+
+
+def whole_bytes(given: object) -> int:
+    """Check the longest body that is kept or copied: a whole number of bytes, at least one."""
+    if isinstance(given, bool) or not isinstance(given, int):
+        msg = f"max_body must be a whole number of bytes; got {given!r}."
+        raise TypeError(msg)
+    if given < 1:
+        msg = f"max_body must be at least 1; got {given!r}."
+        raise ValueError(msg)
+    return given

@@ -106,8 +106,9 @@ class LoadShedder:
         """How much of what it can do the process is doing: 1.0 is all of it.
 
         It can be more, when more is in flight than `in_flight` says the
-        process can do. Read where no event loop is running, from a thread
-        that gathers numbers for one, it leaves the lag out.
+        process can do. It can be read from another thread, as whatever
+        gathers numbers for a metric reads it: the lag is then what the
+        event loop last measured.
         """
         by_count = 0.0 if self._full is None else self._in_flight / self._full
         by_lag = 0.0 if self._lag is None or self._late is None else self._lag.read() / self._late

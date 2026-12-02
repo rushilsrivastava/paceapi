@@ -1,11 +1,6 @@
 # API reference
 
-Everything most code needs is importable from `paceapi` itself: `Limiter`,
-`Cache`, `ConcurrencyLimit`, `Deadline`, `LoadShedder`, `Rate`, the unit
-constants, the keys, `Decision`, the three algorithms, `MemoryStore`,
-`TieredStore` and the errors. The middleware is in
-`paceapi.integrations.starlette`. The sections below document those names
-where they are defined, along with the extension points.
+Core symbols are re-exported directly from `paceapi`: `Limiter`, `Cache`, `ConcurrencyLimit`, `Deadline`, `LoadShedder`, `Rate`, unit constants, built-in keys, `Decision`, the three algorithms, `MemoryStore`, `TieredStore`, and exception classes. ASGI middleware lives in `paceapi.integrations.starlette`.
 
 ## Limiter
 
@@ -47,7 +42,7 @@ where they are defined, along with the extension points.
 
 ::: paceapi.keys
 
-## Headers and the 429 error
+## Headers and 429 errors
 
 ::: paceapi.ratelimit.headers
 
@@ -73,7 +68,7 @@ where they are defined, along with the extension points.
 
 ::: paceapi.stores.tiered
 
-## Observing
+## Observability
 
 ::: paceapi.observe
 

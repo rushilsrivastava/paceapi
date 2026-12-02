@@ -1,141 +1,71 @@
-# Headers and errors
+# Headers, errors, and OpenAPI
 
-## The headers on a response
+## Response headers
 
-| Header | What it says |
+| Header | Meaning |
 |---|---|
-| `X-RateLimit-Limit` | How many requests the rate allows in one period |
-| `X-RateLimit-Remaining` | How many are left right now |
-| `X-RateLimit-Reset` | Whole seconds from now until the full allowance is back |
-| `Retry-After` | Only on a 429: whole seconds to wait before trying again |
+| `X-RateLimit-Limit` | Maximum requests allowed per period |
+| `X-RateLimit-Remaining` | Remaining requests in the current window |
+| `X-RateLimit-Reset` | Relative seconds until the full allowance resets (clock-skew independent) |
+| `Retry-After` | On `429` responses only: whole seconds to wait before retrying |
 
-`X-RateLimit-Reset` is a number of seconds, not a time of day, so it means the
-same thing whether or not the caller's clock agrees with the server's.
+When multiple limits apply to a request, headers report the limit closest to exhaustion.
 
-When several limits apply to one request, the headers describe the one the
-caller is closest to using up.
+## Headers on custom `Response` and error responses
 
-## Responses the endpoint builds itself
+A route-level FastAPI dependency attaches headers to responses that FastAPI constructs from return values, but FastAPI bypasses dependency response headers when an endpoint returns a `Response` instance directly or raises an error. The limit still runs; only the headers are omitted.
 
-A limit on a route adds the headers to the response FastAPI builds from what
-your endpoint returns. When an endpoint returns a `Response` object of its
-own, FastAPI sends it exactly as it is, and the headers are not on it. The
-same is true of an error response. The limit still applies in both cases.
-
-[`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] puts the
-headers on every response the app sends, whatever made it. The one exception
-is the 500 for an error nothing handled, which Starlette makes outside every
-middleware:
+Add [`PaceMiddleware`][paceapi.integrations.starlette.PaceMiddleware] (with or without a global `limit`) to attach rate limit headers to all responses except unhandled 500s:
 
 ```python
 --8<-- "examples/every_response.py:middleware"
 ```
 
-With no `limit` of its own, adding headers is all the middleware does. It can
-also carry a limit for the whole app, which
-[Without FastAPI](starlette.md#a-limit-for-the-whole-app) describes. The
-headers then describe whichever limit the caller is closest to using up.
+## Disabling or customizing headers
 
-## Turning the headers off, or changing them
+Pass `Limiter(headers=None)` to omit `X-RateLimit-*` headers (`429` responses still send `Retry-After`).
 
-`Limiter(headers=None)` sends none of the `X-RateLimit-*` headers. A 429 still
-carries `Retry-After`.
+To emit a custom header format, implement [`HeaderStyle`][paceapi.ratelimit.headers.HeaderStyle] (a `headers(decision)` method) and pass it to `Limiter(headers=...)`.
 
-To send other names or formats, write a class with a `headers(decision)` method
-and pass an instance of it as `headers`. See
-[`HeaderStyle`][paceapi.ratelimit.headers.HeaderStyle].
+## IETF `RateLimit` headers
 
-## The IETF headers
-
-An IETF draft is working towards standard rate limit headers. paceapi can send
-them in place of `X-RateLimit-*`, with `IETF_RATE_LIMIT` from
-`paceapi.ratelimit.headers`:
+To send the IETF draft headers instead of `X-RateLimit-*`, pass `IETF_RATE_LIMIT` from `paceapi.ratelimit.headers`:
 
 ```python
 --8<-- "examples/openapi_429.py:ietf"
 ```
 
-| Header | What it says |
+| Header | Example & meaning |
 |---|---|
-| `RateLimit-Policy: "100/60s";q=100;w=60` | The rate: a quota of 100 in a window of 60 seconds. The name in quotes is the rate itself |
-| `RateLimit: "100/60s";a=42;w=18` | 42 are available, and the whole allowance is back in 18 seconds |
+| `RateLimit-Policy` | `"100/60s";q=100;w=60` — policy name, quota (`q`), window in seconds (`w`) |
+| `RateLimit` | `"100/60s";a=42;w=18` — available units (`a`), seconds (`w`) |
 
-The seconds in `RateLimit` depend on what happened to the request:
-
-- On a 429 they are the wait, the same number `Retry-After` carries.
-- On any other response they are the seconds until the whole allowance is
-  back, the number `X-RateLimit-Reset` carries. With the sliding window that
-  can be up to two periods.
-- While nothing is counted against the caller they are left out.
-
-Under a sliding window or a token bucket, part of the allowance comes back
-sooner than all of it. A client that waits those seconds out is never turned
-away, and sends less than the limit allows.
-
-A rate whose period is not a whole number of seconds is described without its
-window, because the draft counts in whole seconds. See
-[`IETFRateLimitHeaders`][paceapi.ratelimit.headers.IETFRateLimitHeaders].
+The `w` parameter in `RateLimit` is `retry_after` on `429` responses, `reset_after` on allowed responses (up to two periods under sliding window), and omitted when nothing is consumed. Sub-second periods omit `w` because the draft uses integer seconds (see [`IETFRateLimitHeaders`][paceapi.ratelimit.headers.IETFRateLimitHeaders]).
 
 !!! warning "Experimental"
 
-    These are the headers of `draft-ietf-httpapi-ratelimit-headers-12`, from
-    November 2026. The draft has changed its syntax from one version to the
-    next and is not a standard yet. This style follows the draft, so what it
-    sends may change in any release. `X-RateLimit-*` stays the default,
-    because it is what clients read today.
+    Follows `draft-ietf-httpapi-ratelimit-headers-12` (November 2026). Syntax may change in future releases as the draft evolves. `X-RateLimit-*` remains the default.
 
-## The 429 response
+## Customizing 429 responses
 
-A request over the limit raises
-[`RateLimitExceeded`][paceapi.ratelimit.exceeded.RateLimitExceeded]. It is one
-of Starlette's `HTTPException`s, so FastAPI already knows how to send it.
+Exceeded limits raise [`RateLimitExceeded`][paceapi.ratelimit.exceeded.RateLimitExceeded], a subclass of `starlette.exceptions.HTTPException`.
 
-A handler registered for `starlette.exceptions.HTTPException` receives it too.
-One registered for `fastapi.HTTPException` does not, because that class is a
-narrower one that paceapi, which does not depend on FastAPI, cannot raise.
-
-To give it a response of its own, register a handler for the class. A 429
-that `PaceMiddleware` sends for its own limit is made outside your handlers and
-does not pass through them.
+Register an exception handler on `RateLimitExceeded` (note: handlers registered for `fastapi.HTTPException` will not catch it because `paceapi` does not depend on FastAPI; middleware-level 429s from `PaceMiddleware` also bypass app exception handlers):
 
 ```python
 --8<-- "examples/per_user.py:handler"
 ```
 
-`error.decision` holds the details of the decision, and `error.headers` holds
-the headers the default response would have carried. Pass them on:
-well-behaved clients wait for as long as `Retry-After` says.
+Preserve `error.headers` so clients receive `Retry-After`. Inspect `error.decision` for structured rate limit metadata.
 
-## In your API's documentation
+## OpenAPI documentation
 
-FastAPI builds its OpenAPI document from what each route declares, and a
-dependency cannot declare a response. So a limited route does not say that it
-may answer 429 until you tell it, with FastAPI's own `responses` argument and
-[`too_many_requests`][paceapi.integrations.fastapi.too_many_requests]:
+FastAPI dependencies cannot declare OpenAPI responses automatically. Use [`too_many_requests`][paceapi.integrations.fastapi.too_many_requests] with FastAPI's `responses=` argument on a route, router, or app:
 
 ```python
 --8<-- "examples/openapi_429.py:documented"
 ```
 
-`too_many_requests(limiter)` describes the response a limit sends: the JSON
-body, `Retry-After`, and the headers of the limiter's header style. It goes
-wherever FastAPI takes `responses`:
-
-- On a router, as here, for every route of the router.
-- On one route, beside its `dependencies`.
-- On the app, as `FastAPI(responses=too_many_requests(limiter))`, for every
-  route. That is how to document a limit in `PaceMiddleware`, which no route
-  knows of. An app mounted inside this one documents itself.
-
-A `responses` nearer the route replaces the 429 of one further out, and is not
-merged with it. Where limits from two limiters apply to a route, pass both:
-`too_many_requests(app_limiter, route_limiter)`.
-
-To document other responses on the same route, merge them where you pass them:
-`responses={**too_many_requests(limiter), 404: {"description": "No such report"}}`.
-A merge kept in a variable of its own needs a type before mypy accepts it.
-
-It describes the response paceapi sends. If a handler of yours answers
-`RateLimitExceeded` in its own way, describe that response yourself, under the
-number `429`, and it replaces this one. Under the text `"429"`, FastAPI blends
-the two.
+- Pass multiple limiters if a route uses more than one: `too_many_requests(app_limiter, route_limiter)`.
+- Merge with other responses inline: `responses={**too_many_requests(limiter), 404: {"description": "Not found"}}`.
+- Route-level `responses` overrides router/app-level `429` definitions. If you use a custom `RateLimitExceeded` handler, document it under integer key `429` to replace the default schema cleanly.

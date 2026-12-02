@@ -5,6 +5,7 @@ also run under pytest, so every example here is real, working code.
 """
 
 import asyncio
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, assert_type
@@ -135,10 +136,14 @@ def test_events_have_the_documented_types() -> None:
     assert_type(happened.cost, int)
     assert_type(happened.decision, Decision)
     assert_type(happened.forced, bool)
+    assert_type(happened.store_seconds, float | None)
     assert_type(DecisionEvent("user:1", "search", 1, decision, forced=True), DecisionEvent)
     failed = StoreErrorEvent(RuntimeError("down"), "allow")
     assert_type(failed.error, Exception)
     assert_type(failed.outcome, Literal["allow", "deny", "raise", "fallback"])
+    assert_type(failed.asked, bool)
+    assert_type(failed.store_seconds, float | None)
+    assert_type(StoreErrorEvent(RuntimeError("down"), "allow", asked=False), StoreErrorEvent)
 
 
 def _name_of(algorithm: Algorithm) -> str:
@@ -226,6 +231,7 @@ async def test_a_cache_has_the_documented_types() -> None:
     assert_type(users, Namespace)
     assert_type(users.scope(42), Namespace)
     assert_type(users.scope("42"), Namespace)
+    assert_type(users.scope(uuid.UUID(int=42)), Namespace)
     assert_type(await users.set("count", 3, ttl=10), None)
     assert_type(await users.get("count"), object)
     assert_type(await users.get("count", default=0), object)
@@ -390,6 +396,7 @@ def test_limits_have_the_documented_types() -> None:
     assert_type(limiter.headers, HeaderStyle | None)
     assert_type(Limiter(headers=None).headers, HeaderStyle | None)
     assert_type(limiter.enabled, bool)
+    limiter.enabled = False  # set as an attribute is, though it is a property
     with limiter.disabled() as nothing:
         assert_type(nothing, None)
 
@@ -426,6 +433,7 @@ def test_the_opentelemetry_observer_has_the_documented_types() -> None:
     observer = OTelObserver(meter_provider=MeterProvider())
     assert_type(observer, OTelObserver)
     assert_type(OTelObserver(), OTelObserver)
+    assert_type(OTelObserver(rate=False), OTelObserver)
     assert_type(observer.on_decision(DecisionEvent("user:1", "search", 1, decision)), None)
     assert_type(observer.on_store_error(StoreErrorEvent(RuntimeError("down"), "allow")), None)
     assert_type(Limiter(observers=[_as_observer(observer)]), Limiter)
@@ -642,6 +650,20 @@ async def test_typed_cache_values_have_the_documented_types() -> None:
 
     # With no type declared, what comes back is whatever the serializer read.
     assert_type(await users.get_or_set("name", make_text, ttl=10), object)
+
+
+@pytest.mark.anyio
+async def test_a_scope_can_be_worked_out_as_a_uuid() -> None:
+    accounts = Cache(ttl=60).namespace("account")
+
+    def of_account(account: uuid.UUID) -> uuid.UUID:
+        return account
+
+    @accounts.cached("plan", scope=of_account, type=object)
+    async def plan(account: uuid.UUID) -> str:
+        return "free"
+
+    assert_type(await plan(uuid.UUID(int=7)), str)
 
 
 @pytest.mark.anyio

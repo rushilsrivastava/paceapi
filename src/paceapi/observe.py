@@ -39,6 +39,10 @@ class DecisionEvent:
             limit that counts only failures do. The decision of a forced
             count says whether the cost took the caller over the limit, not
             whether anyone was turned away.
+        store_seconds: How long the store took over the call that made
+            the decision, in seconds: the call alone, without any wait in
+            line for it. `None` for a store in memory, which waits for
+            nothing and is not timed.
     """
 
     key: str
@@ -46,20 +50,37 @@ class DecisionEvent:
     cost: int
     decision: Decision
     forced: bool = False
+    store_seconds: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class StoreErrorEvent:
-    """A store failed while a limiter was using it.
+    """A limiter was asked to count, and a store did not, because it has failed.
+
+    One is told for each store that did not count. A request can ask a
+    limiter more than once, as a meter does, so these are not a count of
+    requests.
 
     Attributes:
-        error: What the store raised.
+        error: What the store raised. Where the store was not asked, what
+            it last raised.
         outcome: What happened to the request. `"fallback"` means it was
             counted in the limiter's fallback store.
+        asked: Whether the store was asked. After a few failures in a row
+            a store is left alone for a moment, and what comes meanwhile
+            is answered without it: those say `False`. The events that
+            say `True` are the calls to the store that failed.
+        store_seconds: How long the call took before it failed, in
+            seconds. For a call that was given up on, the limiter's
+            `store_timeout` and whatever the call then took to let go.
+            `None` where the store was not asked, and for a store in
+            memory, which is not timed.
     """
 
     error: Exception
     outcome: StoreErrorOutcome
+    asked: bool = True
+    store_seconds: float | None = None
 
 
 class Observer(Protocol):

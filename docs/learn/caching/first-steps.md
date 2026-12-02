@@ -1,175 +1,103 @@
-# First steps
+# Quickstart
 
-A cache keeps a value for a while, so that it need not be worked out every time
-it is asked for. This page keeps a user's profile, drops it when the profile
-changes, and says where the values live.
+`Cache` organizes entries hierarchically so you can read, write, and invalidate values cleanly without key scanning.
 
-## A cache and a namespace
+## Namespaces, scopes, and resources
 
 ```python
 --8<-- "examples/cache_basics.py:cache"
 ```
 
-The whole app is in
-[`examples/cache_basics.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_basics.py).
+Full example: [`examples/cache_basics.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_basics.py).
 
-Every value has a place of three parts:
+Every cache entry is addressed by three levels:
 
-- **A namespace**, such as `user`: one kind of thing your app keeps.
-  `cache.namespace("user")` gives the handle for it, and asking twice gives the
-  same place.
-- **An entity** within it, such as user 42. `users.scope(42)` narrows the
-  handle to that one user. Values that belong to nobody in particular are kept
-  on the namespace itself, with no scope.
-- **A resource**, such as `profile`: the name of the value.
+- **Namespace** (`cache.namespace("user")`): a logical category. Calling `namespace("user")` twice returns handles to the same namespace.
+- **Scope / entity** (`users.scope(42)`): an optional entity ID within the namespace. Omit `scope()` for global/unscoped values.
+- **Resource** (`"profile"`): the specific value name.
 
-`get_or_set` looks for the value and, when it is not there, calls the function
-it was given and keeps what that returns. Requests that ask for the same
-missing value at the same moment share one call.
+`get_or_set` returns the cached value or runs the loader on a miss and stores its result. Concurrent misses for the same key inside one process share a single loader call.
 
-The three parts are what make invalidation cheap. `users.scope(42).invalidate()`
-makes everything kept for user 42 out of date in one step, without knowing what
-that is. [Invalidation](invalidation.md) has the rest.
+Calling `await users.scope(42).invalidate()` invalidates every resource stored for user 42 in O(1) without knowing which keys exist (see [Invalidation](invalidation.md)).
 
-## How long a value is kept
+## TTLs
 
-Every value has a time to live, in seconds, and is gone when it is up. It can be
-given in three places, and the nearest one wins: on the call (`ttl=60`), on the
-namespace, or on the cache. With none of the three, keeping a value is an
-error: nothing is kept for ever by accident.
+Every cached entry requires a TTL (in seconds). Resolution order (most specific wins): call (`ttl=60`) → namespace → cache. Storing a value with no TTL configured raises an error so entries never live forever by accident.
 
-## Getting, setting and deleting
+## Direct operations
 
-`get_or_set` is the one most code needs. The three it is made of are there too:
+- `await users.scope(42).get("profile", default=None)` — fetch an entry or default.
+- `await users.scope(42).set("profile", profile)` — write or overwrite an entry.
+- `await users.scope(42).delete("profile")` — delete an entry.
 
-- `await users.scope(42).get("profile")` gives the value, or `None`, or a
-  default of your choosing.
-- `await users.scope(42).set("profile", profile)` keeps a value, in place of
-  whatever was there.
-- `await users.scope(42).delete("profile")` removes one.
+Reads always return deserialized copies, so mutating a returned object never mutates cached state.
 
-What comes back is a copy. Changing it changes nothing in the cache.
+## Typed values and serializers
 
-## Values with a type
-
-A value is kept as JSON: text, numbers, true and false, `None`, and lists and
-dictionaries of those. Anything richer is declared with a type:
+By default, values are serialized as JSON. Pass `type=` to serialize and deserialize rich Python/Pydantic types:
 
 ```python
 --8<-- "examples/cache_typed.py:typed"
 ```
 
-A value declared with a type is written and read back through Pydantic, so a
-model comes back as the model, a `Decimal` as a `Decimal` and a date as a date.
-That needs Pydantic 2.7 or newer, which an app on a recent FastAPI has
-already. `pip install "paceapi[pydantic]"` brings it otherwise.
-Get it with the same type it was set with: a value kept as one type is not
-found when it is asked for as another.
+Typed serialization uses Pydantic (`pydantic>=2.7.0`, bundled with FastAPI or via `pip install "paceapi[pydantic]"`), preserving models, `Decimal`, `datetime`, etc. Reads must pass the same `type=` used on write.
 
-A model that gains, loses or changes a field no longer reads what the old one
-kept. The old values are misses, and are replaced as they are asked for, so a
-deploy that changes a model needs nothing cleared.
-[Deploys and schema changes](deploys.md) covers the cases this does not catch.
+Pydantic models are automatically fingerprinted by JSON schema—when a model's fields change on deploy, old entries miss instead of failing deserialization (see [Deploys and schema changes](deploys.md)).
 
-Two more things can be kept:
+Other serialization options:
 
-- **Anything Python can pickle**, with
-  [`PickleSerializer`][paceapi.cache.serializers.PickleSerializer] on the
-  cache or on one namespace. Unpickling runs code, so use it only with a store
-  that nothing you do not trust can write to.
-- **Any format of your own**, with a
-  [`Serializer`][paceapi.cache.serializers.Serializer]: a name and three
-  small methods that turn a value into bytes and back.
+- **[`PickleSerializer`][paceapi.cache.serializers.PickleSerializer]:** pass on `Cache` or a namespace for arbitrary picklable Python objects. **Security:** unpickling executes arbitrary code—only use with a trusted store.
+- **Custom [`Serializer`][paceapi.cache.serializers.Serializer]:** implement a name and byte encode/decode methods for formats like MessagePack or Protobuf.
 
-## Where values are kept
+## Stores
 
-With no store given, a cache keeps its values in the memory of the process.
-That needs no setup and is right for development, for tests and for an app that
-runs as one process. It is not shared: four workers each keep their own values,
-and an invalidation in one is not seen by the others. It is bounded by number,
-at 10,000 values by default, and beyond that the one used longest ago makes
-room.
+### In-memory (default)
 
-Give the cache a [`RedisStore`][paceapi.stores.redis.RedisStore] and every
-process shares one:
+`Cache()` defaults to process-local memory (LRU-bounded at 10,000 entries). Ideal for development, tests, and single-process apps; not shared across workers.
+
+### Redis / Valkey
+
+Use [`RedisStore`][paceapi.stores.redis.RedisStore] (`pip install "paceapi[redis]"`) to share cached values and invalidations across processes:
 
 ```python
 --8<-- "examples/cache_redis.py:store"
 ```
 
-It needs redis-py 8 or newer, which comes with the `redis` extra:
+See [Rate limiting → Stores](../rate-limiting/stores.md#redis-and-valkey) for shared client ownership, connection-pool queueing, ACLs, and supported Redis/Valkey versions. Cache-specific notes:
 
-```bash
-pip install "paceapi[redis]"
-```
+- **Round trips:** Single-node Redis executes reads and writes in 1 Lua script round trip. Redis Cluster requires additional commands because cache/namespace/entity tokens may live on different hash slots.
+- **Sharing a store:** One `RedisStore` instance can be shared across both `Limiter` and `Cache`. Give distinct caches different `prefix=` values if sharing a Redis database.
+- **`decode_responses=True`:** Clients created with `decode_responses=True` support JSON serialization but cannot store binary serializers like `PickleSerializer`.
 
-- **The client is yours.** The store uses the client you give it and never
-  closes it. It can be the one your limiter uses, and the one the rest of your
-  app uses.
-- **One round trip for each call**, on one server: a value is read, or
-  written, by one script inside Redis. On Redis Cluster a call takes a few
-  more. Two of a value's tokens live in slots of their own, and each is read,
-  and on a write kept alive, by a command of its own.
-- **Nothing left behind.** Values run out on the server when their time is up.
-- **Two caches on one server need a prefix each**, given as `prefix=` on the
-  cache. The store itself can be shared, by caches and by a limiter.
-- **A client made with `decode_responses=True` hands back text.** Through one,
-  a cache can keep JSON and cannot keep pickles.
+### Tiered store (L1 memory + L2 Redis)
 
-### Memory in front of Redis
+Wrap a shared store in [`TieredStore`][paceapi.stores.tiered.TieredStore] to cache hot reads in process memory for `local_ttl` seconds:
 
 ```python
 --8<-- "examples/cache_tiered.py:tiered"
 ```
 
-A [`TieredStore`][paceapi.stores.tiered.TieredStore] keeps a copy of what it
-reads from another store in the memory of the process, for `local_ttl`
-seconds. A value in steady demand then costs a round trip once in that time,
-and not once a request.
+Writes through the same `Cache` update L1 immediately. Writes or invalidations from *other* processes (or another `TieredStore` instance) may remain stale in L1 for up to `local_ttl` seconds—use `TieredStore` for read-heavy, slightly stale-tolerant data, not read-your-writes paths.
 
-What it gives up is exact. For up to `local_ttl` seconds after anyone else
-changes something, this store can still serve its copy. Anyone else is another
-process, and also another `TieredStore` over the same store in this one. A
-change made through the same cache is seen through it at once. So it suits what
-is read far more than it changes, and not what each user must read as they
-wrote it. Choose it for one cache, and give another cache the store itself.
+Note: L1 expiry uses the process monotonic clock, which pauses when a VM is suspended.
 
-A copy is timed by the process's own clock, which does not run while a machine
-is suspended. A virtual machine that is frozen and woken serves its copies for
-the time they had left.
+## Store errors
 
-## When the store fails
+- **Reads fail open:** On a store read failure or timeout (`store_timeout=1.0` default), `Cache` treats it as a miss and computes the value so requests succeed.
+- **Writes and invalidations raise:** `set`, `delete`, `invalidate`, and `purge` propagate store errors so lost invalidations do not silently leave stale data behind.
+- **Observability:** Failures are rate-limited logged on `paceapi` and reported to [`CacheObserver`][paceapi.observe.CacheObserver] instances passed via `Cache(observers=[...])` (see [Observability](../observability.md#observing-caches)).
 
-A cache is there to save work, never to be in the way. If the store cannot be
-read, the value is worked out and returned as if it had not been cached, and
-the caller is none the wiser. If a change cannot be made, a `set` or an
-invalidation, the error is raised to whoever asked for it: a change that was
-lost without a word would leave stale data behind.
+## Testing
 
-`store_timeout` on the cache is the longest one call to the store may take. It
-is one second by default. A store that fails is logged on the `paceapi` logger,
-at most once a minute while it lasts, and told to whatever is watching the
-cache: give `Cache(observers=[...])` a
-[`CacheObserver`][paceapi.observe.CacheObserver] to count hits, misses and
-failures yourself.
-
-## In tests
-
-A test that is not about caching can switch the cache off for a while. Every
-value is then worked out each time, and the store is never touched:
+Disable caching for unrelated tests with `cache.disabled()` (or `Cache(enabled=False)`):
 
 ```python
 --8<-- "tests/examples/test_cache_examples.py:disabled"
 ```
 
-`Cache(enabled=False)` does the same for a whole app, from a setting.
+Mutations (`set`, `delete`, `invalidate`) called while disabled do not reach the store. The cache records that one happened and, once re-enabled, invalidates everything cached before its next store call, so earlier entries cannot resurface. Other processes sharing the store are not told until then.
 
-A change asked for while the cache is off, a `set` or an invalidation, is not
-forgotten. When the cache is on again, everything it kept before is out of
-date, so that nothing the change would have touched is served.
-
-A test that is about caching should not wait for time to pass. Give the cache a
-clock and move it:
+For deterministic TTL tests, inject [`FrozenClock`][paceapi.testing.FrozenClock]:
 
 ```python
 --8<-- "tests/examples/test_cache_examples.py:clock"

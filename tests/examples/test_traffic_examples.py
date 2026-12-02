@@ -71,6 +71,24 @@ def test_requests_answered_by_another_take_no_place_and_are_all_counted() -> Non
     assert one_more.status_code == 429  # and all five were counted by the limit
 
 
+def test_callers_with_different_api_keys_are_not_answered_by_one_another() -> None:
+    # The example tells its callers apart by X-API-Key, which coalescing has to be told.
+    site = Site()
+
+    async def two_callers(client: httpx.AsyncClient) -> list[httpx.Response]:
+        asks = [
+            asyncio.create_task(client.get("/reports/2026-11", headers={"x-api-key": key}))
+            for key in ("key-paid", "key-free")
+        ]
+        await asyncio.sleep(0.02)
+        site.db.answer.set()
+        return [await each for each in asks]
+
+    replies = site.run(two_callers)
+    assert [reply.status_code for reply in replies] == [200, 200]
+    assert site.db.asked == ["2026-11", "2026-11"]  # each reached the app
+
+
 def test_the_wait_for_a_place_counts_toward_the_deadline() -> None:
     site = Site(busy=ConcurrencyLimit(1, wait=30), deadline=Deadline(0.05))
 
@@ -152,3 +170,41 @@ def test_a_response_cache_goes_just_inside_coalescing(
     assert calls == 1  # the app is asked once either way
     # What differs is the store: one read and one write, or one of each for everyone.
     assert (watching.told.count("miss"), watching.told.count("set")) == misses_and_writes
+
+
+def test_a_health_check_is_answered_whatever_the_app_is_doing() -> None:
+    # A balancer that is told 503, or 429, takes the instance out just when the others
+    # need it most. Here the anonymous are being shed, every place is held, and the
+    # balancer asks more often than the rate allows one address.
+    module = load("traffic_health_check")
+    busy = ConcurrencyLimit(2)
+    shedder = LoadShedder({"anonymous": 0.5}, in_flight=4)
+    app = module.create_app(
+        shedder=shedder,
+        deadline=Deadline(30),
+        limiter=Limiter(clock=FrozenClock(), algorithm=FixedWindow()),
+        busy=busy,
+        rate="5/minute",
+    )
+
+    async def scene(client: httpx.AsyncClient) -> tuple[list[int], list[int]]:
+        held = [await busy.take("everyone") for _ in range(2)]
+        at_work = [shedder.admit("paid") for _ in range(3)]
+        checks = [(await client.get("/healthz")).status_code for _ in range(8)]
+        # A paying customer is never shed: what turns these away is that no place is free.
+        others = [
+            (await client.get("/reports/2026-11", headers=PAID)).status_code for _ in range(2)
+        ]
+        for place in (*held, *at_work):
+            assert place is not None
+            place.release()
+        return checks, others
+
+    async def played() -> tuple[list[int], list[int]]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await scene(client)
+
+    checks, others = asyncio.run(played())
+    assert checks == [200] * 8
+    assert others == [503, 503]  # everything else still needs a place, and there is none

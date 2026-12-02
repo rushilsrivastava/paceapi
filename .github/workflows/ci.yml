@@ -114,6 +114,31 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+  uvloop:
+    name: Test (uvloop)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      # Every test runs on uvloop, which rounds timers to the millisecond
+      # and runs callbacks in an order of its own. See tests/conftest.py.
+      PACEAPI_UVLOOP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - name: Install
+        run: uv sync --locked --no-default-groups --group test
+      - name: Start Redis and Valkey
+        run: docker compose up -d --wait
+      - name: Test
+        run: uv run --no-sync pytest
+
   coverage:
     name: Coverage
     needs: test
@@ -225,7 +250,7 @@ jobs:
   all-green:
     name: all-green
     if: always()
-    needs: [lint, types, test, coverage, docs, package]
+    needs: [lint, types, test, uvloop, coverage, docs, package]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

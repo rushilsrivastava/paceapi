@@ -3,7 +3,7 @@
 import asyncio
 import time
 from collections.abc import Callable, Sequence
-from typing import Final, final
+from typing import Final, cast, final
 
 from paceapi._deadlines import given
 from paceapi.clock import Clock
@@ -25,11 +25,24 @@ _FIRST_REST: Final = 1 / 32
 
 
 class LeftAlone(Exception):  # noqa: N818 - a signal to the guard, never raised to a caller
-    """The store was not tried, because it is in doubt and this request is not finding out."""
+    """The store was not tried, because it is in doubt and this request is not finding out.
 
-    def __init__(self, failure: Exception | None) -> None:
+    It carries the failure that was last seen of the store.
+    """
+
+    def __init__(self, failure: Exception) -> None:
         super().__init__()
         self.failure = failure
+
+
+@final
+class Timed:
+    """How long one call to a store took, for whoever tells of it."""
+
+    __slots__ = ("seconds",)
+
+    def __init__(self) -> None:
+        self.seconds: float | None = None
 
 
 @final
@@ -54,7 +67,7 @@ class Watched:
         timeout: float | None,
         cooldown: float | None,
         clock: Clock | None,
-        late: Callable[[Exception], None],
+        late: Callable[[Exception, float], None],
         in_line: Callable[[float, float | None], None],
     ) -> None:
         self._store = store
@@ -64,6 +77,7 @@ class Watched:
         # A memory store answers without waiting for anything, so there is
         # nothing to time, and no need for asyncio at all.
         self._in_memory = isinstance(store, MemoryStore)
+        self.timed: Final = not self._in_memory
         self._timeout = None if self._in_memory else timeout
         self._cooldown = cooldown or 0.0  # zero: the store is never left alone
         # A request that is finding out has come back by then, unless its
@@ -78,16 +92,32 @@ class Watched:
         self._rested_at = 0.0
 
     async def apply(
-        self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None
+        self,
+        buckets: Sequence[Bucket],
+        *,
+        cost: int,
+        force: bool,
+        now: float | None,
+        timed: Timed,
     ) -> list[Decision]:
         """Call the store, unless it should be left alone, and remember how it went.
+
+        Args:
+            buckets: What to count against.
+            cost: How much to count.
+            force: Whether to count it even if it does not fit.
+            now: The time to count at, or `None` for the store's own.
+            timed: Where to note how long the call took, if the store is
+                one that can be waited on.
 
         Raises:
             LeftAlone: If the store was not tried.
             Exception: Whatever the store raised, or `TimeoutError`.
         """
         if self._turn is None:
-            return await self._count(self._store, buckets, cost=cost, force=force, now=now)
+            return await self._count(
+                self._store, buckets, cost=cost, force=force, now=now, timed=timed
+            )
         self._claim(only_look=True)  # no point in joining the line for a store left alone
         # Waiting in line is not the store taking long. It is not cut short and not
         # held against the store: let through uncounted, a burst would only have to be
@@ -101,7 +131,7 @@ class Watched:
                 in_line = False
                 waited = time.monotonic() - asked
                 decisions = await self._count(
-                    ready, buckets, cost=cost, force=force, now=now, waited=waited
+                    ready, buckets, cost=cost, force=force, now=now, timed=timed, waited=waited
                 )
         except asyncio.CancelledError:
             stopped = given() if in_line else None
@@ -127,6 +157,7 @@ class Watched:
         cost: int,
         force: bool,
         now: float | None,
+        timed: Timed,
         waited: float = 0.0,
     ) -> list[Decision]:
         finder = self._claim()
@@ -156,6 +187,8 @@ class Watched:
             self._worked()
             return decisions
         finally:
+            if not self._in_memory:
+                timed.seconds = time.monotonic() - begun
             # Also when the request was cancelled for any other reason, which says
             # nothing about the store: the next request finds out instead.
             if self._finder is finder:
@@ -188,7 +221,7 @@ class Watched:
         if at_the_store >= had / 2:
             late = TimeoutError(_LATE)
             self._failed(late, finder)
-            self._late(late)
+            self._late(late, at_the_store)
         elif waited >= had / 2:
             self._in_line(waited, None)
 
@@ -212,7 +245,8 @@ class Watched:
         resting = 0 <= now - self._rested_at < self._rest
         claimed = self._finder is not None and 0 <= now - self._claimed_at < self._claim_lasts
         if resting or claimed:
-            raise LeftAlone(self._failure)
+            # In doubt, so it has failed, and this is the last it raised.
+            raise LeftAlone(cast("Exception", self._failure))
         if only_look:
             return None
         self._finder, self._claimed_at = object(), now

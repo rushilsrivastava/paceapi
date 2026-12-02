@@ -1,7 +1,10 @@
-# Putting them together
+# Middleware order
 
-Each of the four does one thing. An app under real load wants several, and
-then the order they are in decides what each one sees.
+When combining traffic management, rate limiting, and response caching, middleware order determines what each layer sees.
+
+```python
+--8<-- "examples/traffic_together.py:imports"
+```
 
 ```python
 --8<-- "examples/traffic_together.py:parts"
@@ -11,65 +14,61 @@ then the order they are in decides what each one sees.
 --8<-- "examples/traffic_together.py:order"
 ```
 
-Starlette puts the middleware added last on the outside, so the list reads
-from the app outwards. A request meets them from the bottom up. The whole app
-is in
-[`examples/traffic_together.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/traffic_together.py),
-and each claim below is a test of it.
+Because `app.add_middleware()` wraps outer layers last, read the block above **bottom-to-top** to trace an inbound request:
 
-## Why this order
+```
+Client
+  → CORSMiddleware (if used)
+  → Auth middleware (if LoadShedding priority reads authenticated user)
+  → LoadSheddingMiddleware
+  → DeadlineMiddleware
+  → PaceMiddleware
+  → CoalescingMiddleware
+  → ResponseCacheMiddleware (if used)
+  → Session / cookie-setting middleware (if used)
+  → ConcurrencyMiddleware
+  → App & route decorators
+```
 
-**Shedding is first.** A request that is turned away should cost nothing, and
-should not be held against its caller: it is not counted by the rate limit
-further in, because it was the server that could not take it. And the
-shedder's count of what is in flight is then a count of everything, the
-requests that are waiting further in included.
+Full example: [`examples/traffic_together.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/traffic_together.py) (every ordering property below is verified by `tests/examples/test_traffic_examples.py`).
 
-Only two things go outside it. Authentication middleware, if `priority` reads
-the signed-in user: inside, every caller looks anonymous, and the wrong class
-is turned away. And CORS middleware, which has to see every response for a
-browser to be shown it, a 503 included.
+## Rationale for each layer
 
-**The deadline is outside whatever a request can wait in.** A request can
-wait for a place, for a rate limit's store, or for another request's
-response. With the deadline outside all three, that time is part of what it
-has. A request that waits for a place for longer than the deadline is
-answered 504 when its time is up, and leaves the line.
+1. **`LoadSheddingMiddleware` outermost** (inside only CORS and any auth middleware needed by `priority`): shed traffic fails cheaply before consuming rate limits or concurrency slots, while `in_flight` accounts for every request held anywhere in the stack.
+2. **`DeadlineMiddleware` outside all waiting layers:** covers time spent waiting on rate-limit stores, coalescing leaders, and concurrency queues so queued requests still time out with `504` on schedule.
+3. **`PaceMiddleware` outside coalescing and response caching:** ensures every inbound request is counted against the caller's rate limit, even when served from cache or coalesced.
+4. **`CoalescingMiddleware` outside `ResponseCacheMiddleware` and `ConcurrencyMiddleware`:** coalesced callers never consume concurrency slots, and concurrent cache misses perform a single cache lookup, app execution, and cache write.
+5. **Session / cookie middleware inside `CoalescingMiddleware`:** ensures `Set-Cookie` is visible to coalescing, so a response that sets a cookie is never shared. Callers identified by any header other than `Authorization` or `Cookie` must be listed in [`credentials=`](coalescing.md#request-matching-rules).
+6. **`ConcurrencyMiddleware` innermost:** protects downstream resources (DB pools, worker capacity) directly in front of the app.
 
-**A limit that is to count every request is outside whatever answers without
-the app.** Coalescing answers a waiting request with another's response, and
-a response cache answers with what it kept. A rate limit inside either counts
-only the requests that got through. Outside, it counts them all.
+## Always-answered routes
 
-**Coalescing is outside the concurrency limit.** A request that is answered
-by another's response never takes a place. Five requests for one report need
-one place, not five.
+With the stack above, a load balancer's health check is rejected with `503` when every concurrency slot is held, and with `429` once it polls faster than the rate limit allows a single address—removing the instance from rotation exactly when capacity is tight.
 
-**Sessions go inside coalescing**, with anything else that sets a cookie on a
-response as it goes out. Coalescing shares nothing that sets a cookie, and it
-can only see a cookie that is set inside it.
+Each rejecting layer has an exemption: `LoadShedder` never sheds a request whose `priority` is `None`, and `ConcurrencyMiddleware` and `PaceMiddleware` skip requests whose `key` returns `None` when `on_missing_key="skip"`:
 
-**The concurrency limit is nearest the app**, because what it protects is
-there.
+```python
+--8<-- "examples/traffic_health_check.py:keys"
+```
+
+```python
+--8<-- "examples/traffic_health_check.py:order"
+```
+
+`DeadlineMiddleware` and `CoalescingMiddleware` have no per-route exemption, and a health check needs none: it returns immediately, and one response can safely serve concurrent probes.
+
+Full example: [`examples/traffic_health_check.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/traffic_health_check.py).
 
 ## With a response cache
 
-[`ResponseCacheMiddleware`](../caching/responses.md#in-front-of-the-whole-app)
-goes just inside coalescing. A hundred requests for a response that has just
-run out then become one read of the cache, one call to the app and one write,
-which the hundred are all sent. The other way round, each of the hundred
-reads the cache for itself, and each writes what it was sent.
+Place [`ResponseCacheMiddleware`](../caching/responses.md#app-wide-response-cache-middleware) directly **inside** `CoalescingMiddleware`. On an expired entry under a 100-request burst, coalescing collapses the burst into 1 cache miss, 1 app call, and 1 cache write; reversing them causes 100 cache reads and 100 writes.
 
-## Limits on one route
+## Route-level decorators
 
-`@limit.held()`, `@deadline.enforced()` and a rate limit that is a dependency
-are part of the route, and so inside every middleware. A request that
-coalescing answers never reaches them. That is the point of it, and it is
-also why a route whose every request must be seen, one that is paid for by
-the call, should not be coalesced.
+Route decorators (`@limit.held()`, `@deadline.enforced()`, `@ns.response()`, and FastAPI `Depends(limiter.limit(...))`) execute inside all middleware. Requests satisfied by `CoalescingMiddleware` or `ResponseCacheMiddleware` never reach route decorators—do not put routes that require per-request metering/billing behind coalescing or public response caching.
 
-## One process
+**Decorator order:** Stack `@ns.response` above `@deadline.enforced()` above `@limit.held()`, all below the route decorator (placed above it, they silently do nothing). With `@enforced()` above `@held()`, time queued for a slot counts toward the deadline and a request still queued at the deadline gets `504`. Reversed, the request queues for up to `wait=` first and its deadline starts only once it holds a slot.
 
-Everything on this page is one process's own: its places, its count of what
-is in flight, its event loop, the requests it is answering at this moment.
-Only the rate limit's count, with a shared store, is the whole app's.
+## Multi-worker note
+
+Concurrency limits, deadlines, load shedding, and coalescing are all **process-local**. Only rate limits and caches backed by [`RedisStore`](../rate-limiting/stores.md#redis-and-valkey) share state across workers.

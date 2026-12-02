@@ -1,0 +1,80 @@
+# paceapi
+
+> Rate limiting, caching, and traffic management for Starlette and FastAPI. Async-native, strictly typed, and dependent only on Starlette. Redis/Valkey, OpenTelemetry, and Pydantic support are optional extras; FastAPI integration activates when FastAPI is installed.
+
+All Python shown in these pages is included from `examples/` and `tests/` in the repository, where a test runs it: https://github.com/rushilsrivastava/paceapi
+
+## Start here
+
+- [paceapi](https://rushilsrivastava.github.io/paceapi/): Overview of rate limiting, caching, and traffic management, with links into each guide.
+
+## Learn: rate limiting
+
+- [Quickstart](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/first-steps/): Installation, limiting a route, response headers and 429 errors, rate syntax, algorithms and stores.
+- [Keys](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/keys/): Client IP, proxies and load balancers, Unix sockets, IPv6 grouping, request headers, custom key functions, and missing keys.
+- [Limiting by user](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/by-user/): Dependency-based keys, dynamic rates per plan, signed-in and anonymous callers, and composite keys.
+- [Multiple limits, scopes, and costs](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/several-limits/): Multiple rates, router and app-level limits, route scopes vs. shared scopes, and fixed, dynamic, and post-execution costs.
+- [Meters, failures, and WebSockets](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/counting/): Post-execution meters, counting only failures, FastAPI dependency visibility, and WebSocket limits.
+- [Headers, errors, and OpenAPI](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/headers-and-errors/): Response headers, IETF RateLimit headers, customizing 429 responses, and OpenAPI documentation.
+- [Starlette](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/starlette/): PaceMiddleware and the endpoint decorator for apps without FastAPI.
+- [Stores](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/stores/): In-memory and Redis/Valkey stores, key prefixes and clusters, memory limits, custom algorithms, and custom stores.
+- [Failure modes](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/failure-modes/): Store timeouts, the circuit breaker, in-memory fallback, failing closed or raising, and logging.
+- [Testing](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/testing/): Disabling limits, controlling time with FrozenClock, and overriding auth dependencies.
+
+## Learn: caching
+
+- [Quickstart](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/): Namespaces, scopes, and resources; TTLs; typed values and serializers; memory, Redis, and tiered stores; store errors; testing.
+- [Caching functions](https://rushilsrivastava.github.io/paceapi/learn/caching/functions/): The @ns.cached decorator: cache keys, entity scoping, return types, automatic invalidation, and stampede options.
+- [Caching responses](https://rushilsrivastava.github.io/paceapi/learn/caching/responses/): The @ns.response decorator and ResponseCacheMiddleware: key composition, public vs. per-user responses, HTTP headers, and client cache directives.
+- [Invalidation](https://rushilsrivastava.github.io/paceapi/learn/caching/invalidation/): O(1) invalidation levels, declarative invalidation, invalidating after commit, write-through, purge, and durability caveats.
+- [Deploys and schema changes](https://rushilsrivastava.github.io/paceapi/learn/caching/deploys/): Release isolation, persistent namespaces, automatic schema fingerprinting, and semantic changes.
+- [Stampedes and stale values](https://rushilsrivastava.github.io/paceapi/learn/caching/stampedes/): In-process single-flight, cross-process locks, stale-while-revalidate, proactive refresh, and TTL jitter.
+
+## Learn: traffic
+
+- [Concurrency limits](https://rushilsrivastava.github.io/paceapi/learn/traffic/concurrency/): Route-level and per-caller concurrency limits, bounded queueing, slot release lifecycle, and app-wide middleware.
+- [Deadlines](https://rushilsrivastava.github.io/paceapi/learn/traffic/deadlines/): Route-level and app-wide deadlines, their limitations, and interaction with rate-limiter stores.
+- [Load shedding](https://rushilsrivastava.github.io/paceapi/learn/traffic/load-shedding/): Priority classes and thresholds, how load is measured, the 503 response, and tuning.
+- [Request coalescing](https://rushilsrivastava.github.io/paceapi/learn/traffic/coalescing/): Collapsing identical concurrent requests into one app call: matching rules, shared responses, and trade-offs.
+- [Middleware order](https://rushilsrivastava.github.io/paceapi/learn/traffic/together/): Ordering traffic, rate limiting, and response-cache middleware; always-answered routes; route-level decorator order.
+
+## Learn: observability
+
+- [Observability](https://rushilsrivastava.github.io/paceapi/learn/observability/): Custom limiter observers, the event model, OpenTelemetry metrics, and observing caches.
+
+## Recipes
+
+- [Production API stack](https://rushilsrivastava.github.io/paceapi/recipes/production-api/): Rate limiting, caching, and traffic management combined in one FastAPI service.
+- [Multi-tenant SaaS caching](https://rushilsrivastava.github.io/paceapi/recipes/multi-tenant-cache/): Tenant-scoped typed caching with stale-while-revalidate, scoped invalidation, and graceful drain.
+- [Login throttling](https://rushilsrivastava.github.io/paceapi/recipes/login/): Layered failure limits against brute-force and credential stuffing, including apps with custom exceptions.
+- [LLM token budget](https://rushilsrivastava.github.io/paceapi/recipes/token-budget/): Metering variable token usage after generation, including streaming responses.
+- [WebSocket limits](https://rushilsrivastava.github.io/paceapi/recipes/websockets/): Limiting connections and messages on a WebSocket.
+- [Rate limiting with fastapi-users](https://rushilsrivastava.github.io/paceapi/recipes/fastapi-users/): Keying limits on the user resolved by fastapi-users.
+
+## Migrating
+
+- [Migrating to paceapi](https://rushilsrivastava.github.io/paceapi/migrating/): Migration hub and the differences shared by every guide.
+- [From slowapi](https://rushilsrivastava.github.io/paceapi/migrating/slowapi/): API mapping and behavioral differences for slowapi rate limits.
+- [From fastapi-limiter](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-limiter/): API mapping and behavioral differences for fastapi-limiter rate limits.
+- [From fastapi-cache2](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-cache2/): API mapping and behavioral differences for fastapi-cache2 caching.
+- [From cashews](https://rushilsrivastava.github.io/paceapi/migrating/cashews/): API mapping and behavioral differences for cashews caching.
+- [From aiocache](https://rushilsrivastava.github.io/paceapi/migrating/aiocache/): API mapping and behavioral differences for aiocache caching.
+
+## Extending
+
+- [Extension points](https://rushilsrivastava.github.io/paceapi/extending/): The seven extension points and where each is documented.
+- [Custom stores](https://rushilsrivastava.github.io/paceapi/extending/store/): The limiter-store and cache-store contracts, a SQLite example, and the contract test suites.
+- [Custom algorithms](https://rushilsrivastava.github.io/paceapi/extending/algorithm/): The algorithm contract, a per-caller window example, and the contract tests.
+- [Custom serializers](https://rushilsrivastava.github.io/paceapi/extending/serializer/): The serializer contract, a compressed JSON example, and what is stored with each value.
+- [Custom header styles](https://rushilsrivastava.github.io/paceapi/extending/headers/): The header-style contract and an example that reports the reset as a Unix timestamp.
+
+## Concepts
+
+- [Algorithms](https://rushilsrivastava.github.io/paceapi/concepts/algorithms/): Fixed window, sliding window, and token bucket compared, with burst and boundary behavior.
+- [Consistency guarantees](https://rushilsrivastava.github.io/paceapi/concepts/consistency/): What is exact and what is approximate for each store and feature, and what store failures cost.
+- [Performance](https://rushilsrivastava.github.io/paceapi/concepts/performance/): Microbenchmarks for rate limits, caching, and traffic middleware, and how to reproduce them.
+
+## Reference
+
+- [API reference](https://rushilsrivastava.github.io/paceapi/reference/): Every public class, function, and protocol, generated from docstrings.
+- [Contributing](https://rushilsrivastava.github.io/paceapi/contributing/): Development setup, the checks a change must pass, and project rules.
