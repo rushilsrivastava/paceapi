@@ -37,14 +37,20 @@ class TieredStore:
     round trip. Writes and invalidations go to the store behind as ever.
 
     What it gives up is exactly this: for up to `local_ttl` seconds after
-    *another* process invalidates something, this process can still serve
-    the copy it has. The process that makes a change goes by its copies
-    no more from the moment it asks for the change, whether or not the
-    store behind answers. A value made from a copy that was out of date
-    is still not kept: the store behind is asked, and says the tokens no
-    longer stand. So it suits what is read much more than it is changed,
-    and not what must be read as written by every worker. Choose it for
-    one cache, and give another cache the store itself.
+    *anyone else* changes something, this store can still serve the copy
+    it has. Anyone else is another process, another `TieredStore` over the
+    same store in this one, and whatever writes to the store behind
+    without going through this. A change made through this store is seen
+    through it at once: from the moment it is asked for, no copy it could
+    touch is gone by. A change this store stopped waiting for, because it
+    timed out or was cancelled, may still reach the store behind
+    afterwards, and is then as a change by anyone else.
+
+    A value made from a copy that was out of date is still not kept: the
+    store behind is asked, and says the tokens no longer stand. So it
+    suits what is read much more than it is changed, and not what must be
+    read as written by every worker. Choose it for one cache, and give
+    another cache the store itself.
 
     Two more things follow from a copy being this process's own. With
     `stale=` or `refresh_after=`, and `lock=True`, a value is made again
