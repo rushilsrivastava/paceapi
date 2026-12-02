@@ -14,6 +14,7 @@ from pathlib import Path
 from types import GenericAlias, ModuleType
 from typing import cast
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -60,6 +61,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "anonymous_or_user",
         "cache_basics",
         "cache_functions",
+        "cache_lock",
         "cache_redis",
         "cache_typed",
         "every_response",
@@ -142,6 +144,26 @@ def test_cache_redis_keeps_each_releases_values_apart_and_a_persistent_namespace
         assert before.get("/countries/NZ").json() == "New Zealand"
         assert after.get("/countries/NZ").json() == "New Zealand"
         assert module.LOADS == ["greeting for 1", "greeting for 1", "country NZ"]
+
+
+def test_cache_lock_builds_a_report_once_for_two_processes() -> None:
+    module = load("cache_lock")
+    store = MemoryStore()  # which stands in for the server both processes share
+    one = module.create_app(Cache(store))
+    other = module.create_app(Cache(store))
+
+    async def both_at_once() -> list[dict[str, int]]:
+        transports = [httpx.ASGITransport(app=one), httpx.ASGITransport(app=other)]
+        clients = [httpx.AsyncClient(transport=t, base_url="http://test") for t in transports]
+        try:
+            replies = await asyncio.gather(*(c.get("/reports/2026-11") for c in clients))
+        finally:
+            for client in clients:
+                await client.aclose()
+        return [reply.json() for reply in replies]
+
+    assert asyncio.run(both_at_once()) == [{"orders": 1200, "refunds": 14}] * 2
+    assert module.BUILT == ["2026-11"]
 
 
 def test_cache_typed_gives_orders_back_as_orders() -> None:
