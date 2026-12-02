@@ -117,3 +117,23 @@ Things to know:
   requests went uncounted.
 - **How long the store takes is not measured.** An event carries no timing.
   Your Redis client's own instrumentation measures its calls.
+
+## Watching a cache
+
+A cache tells its observers what it does as well: every hit, miss, value kept,
+invalidation and purge, and every failure of its store or of a serializer.
+
+An observer of a cache is any object with an `on_cache` and an
+`on_cache_error` method, given as `Cache(observers=[...])`. The names differ
+from a limiter's, so one object can watch both. The same three rules apply.
+
+An event says where it happened, as the namespace, the entity and the
+resource, and what the outcome was. The outcomes are listed with
+[`CacheOutcome`][paceapi.observe.CacheOutcome], and the events are
+[`CacheEvent`][paceapi.observe.CacheEvent] and
+[`CacheErrorEvent`][paceapi.observe.CacheErrorEvent]. A hit rate is the hits
+over the hits and misses, counted by namespace. Count by entity only if you
+have few: a counter for every user is a series for every user.
+
+The OpenTelemetry observer above watches a limiter. It does not count a
+cache's events yet.
