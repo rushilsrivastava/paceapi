@@ -28,6 +28,19 @@ def open_decision(rate: Rate) -> Decision:
 
 
 @final
+class Uncounted(Decision):
+    """The decision for a request that a failed store let through.
+
+    To whoever asked the limiter it is a decision like any other: the
+    request may go ahead. Its numbers describe no bucket, since nothing
+    was counted, so the web integrations put no rate limit headers on a
+    response for it.
+    """
+
+    __slots__ = ()
+
+
+@final
 class Guard:
     """Calls a store for a limiter, and decides what a failure means.
 
@@ -172,7 +185,9 @@ class Guard:
         if self._on_error == "deny":
             return Decision(allowed=False, rate=rate, remaining=0, reset_after=1.0, retry_after=1.0)
         if self._on_error == "allow":
-            return open_decision(rate)
+            return Uncounted(
+                allowed=True, rate=rate, remaining=rate.limit, reset_after=0.0, retry_after=0.0
+            )
         first, second = raised
         if second is not None:
             notes: Sequence[str] = getattr(second, "__notes__", ())
