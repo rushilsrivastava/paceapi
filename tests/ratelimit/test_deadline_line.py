@@ -59,15 +59,20 @@ async def test_a_deadline_does_not_let_a_burst_past_a_limit_whose_store_is_answe
     # at the store, a moment into its call. Held against the store, three of those leave
     # it alone, and whoever is behind is let through uncounted: a burst would only have
     # to be large to get past a limit.
+    #
+    # The store answers in five milliseconds and a request has three hundred, so a call
+    # is held against the store only if it takes thirty times its usual: a machine that
+    # stalls for a moment, as one running many tests does, is not taken for the store.
     seen = Seen()
-    limiter = Limiter(Queued(Steady(0.01), room=1), observers=[seen])  # "allow", the default
+    limiter = Limiter(Queued(Steady(0.005), room=1), observers=[seen])  # "allow", the default
 
     asked: list[asyncio.Future[bool | None]] = []
-    for _ in range(150):  # five times as fast as the store counts
-        asked.append(asyncio.ensure_future(under_a_deadline(limiter, 0.1)))
-        await asyncio.sleep(0.002)
+    for _ in range(200):  # several times as fast as the store counts
+        asked.append(asyncio.ensure_future(under_a_deadline(limiter, 0.3)))
+        await asyncio.sleep(0.001)
     answers = await asyncio.gather(*asked)
     assert answers.count(True) == 5
+    assert None in answers  # some ran out of time in line, or as they reached the front
     assert seen.errors == []  # the store answered every call it was given time for
 
 
