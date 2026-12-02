@@ -37,6 +37,7 @@ from paceapi import (
     TokenBucket,
 )
 from paceapi.integrations.otel import OTelObserver
+from paceapi.integrations.starlette import CoalescingMiddleware
 from paceapi.observe import DecisionEvent, StoreErrorEvent
 from paceapi.ratelimit.headers import IETF_RATE_LIMIT
 from paceapi.testing import FrozenClock
@@ -82,6 +83,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "cache_stale",
         "cache_tiered",
         "cache_typed",
+        "coalescing",
         "concurrency_limit",
         "deadline",
         "every_response",
@@ -116,6 +118,9 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
             assert isinstance(module.deadline, Deadline)
         elif name == "load_shedding":
             assert isinstance(module.shedder, LoadShedder)
+        elif name == "coalescing":
+            added = [cast("object", each.cls) for each in module.app.user_middleware]
+            assert added == [CoalescingMiddleware]
         else:
             assert isinstance(module.limiter, Limiter)
 
@@ -334,6 +339,26 @@ async def test_the_load_shedding_examples_own_app_answers() -> None:
         except TimeoutError:
             pytest.fail("the example's own app never answered")
     assert (answer.status_code, answer.json()) == (200, "served")
+
+
+def test_coalescing_answers_everyone_who_asks_together_with_one_call() -> None:
+    module = load("coalescing")
+    db = module.Warehouse()
+    app = module.create_app(db)
+
+    async def a_crowd() -> list[httpx.Response]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            crowd = [asyncio.create_task(client.get("/reports/2026-11")) for _ in range(20)]
+            other = asyncio.create_task(client.get("/reports/2026-10"))
+            await asyncio.sleep(0.02)  # all of them are waiting on the warehouse, or on one who is
+            db.answer.set()
+            return [*[await each for each in crowd], await other]
+
+    *crowd, other = asyncio.run(a_crowd())
+    assert [reply.json() for reply in crowd] == [{"month": "2026-11", "orders": 1200}] * 20
+    assert other.json() == {"month": "2026-10", "orders": 1200}
+    assert db.asked == ["2026-11", "2026-10"]  # once for each month, however many asked
 
 
 def test_load_shedding_turns_away_the_anonymous_first_and_never_who_pays() -> None:
