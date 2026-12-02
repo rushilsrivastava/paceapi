@@ -5,9 +5,29 @@ import contextlib
 import functools
 import math
 from collections import deque
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
-from typing import Final, final
+from typing import Final, Protocol, final, overload
+
+type Key = str | Callable[..., str | int | None]
+"""Whose place a request takes: the name of an argument of its endpoint, or a function of some."""
+
+
+class HeldEndpoint(Protocol):
+    """What [`ConcurrencyLimit.held`][paceapi.traffic.concurrency.ConcurrencyLimit.held] returns.
+
+    It takes an endpoint, async or not, and gives back an async function
+    that takes what the endpoint took.
+    """
+
+    @overload
+    def __call__[**P, T](
+        self, endpoint: Callable[P, Coroutine[object, object, T]], /
+    ) -> Callable[P, Coroutine[object, object, T]]: ...
+    @overload
+    def __call__[**P, T](
+        self, endpoint: Callable[P, T], /
+    ) -> Callable[P, Coroutine[object, object, T]]: ...
 
 
 @final
@@ -124,6 +144,51 @@ class ConcurrencyLimit:
             yield
         finally:
             self.enabled = before
+
+    def held(self, *, key: Key | None = None) -> HeldEndpoint:
+        """Hold a place for each request to an endpoint.
+
+        ```python
+        @app.get("/reports/{month}")
+        @reports.held()
+        async def report(month: str) -> Report: ...
+        ```
+
+        It goes on the endpoint itself, under the route decorator. A place
+        is taken before the endpoint is called, and a request there is no
+        place for is answered 503 with `Retry-After`, as a
+        [`ConcurrencyLimitExceeded`][paceapi.traffic.exceeded.ConcurrencyLimitExceeded].
+
+        The place is let go when the work is over. For an endpoint that
+        returns a `Response`, that is when the response has been sent: the
+        last piece of a streamed one, a background task that goes with it,
+        or the client going away. For one that returns a value, which
+        FastAPI makes a response of afterwards, it is when the endpoint
+        returns.
+
+        Under a decorator that answers without calling the endpoint, as
+        [`Namespace.response`][paceapi.cache.namespace.Namespace.response]
+        does on a hit, a request that is answered that way takes no place.
+
+        Args:
+            key: Whose place a request takes, where each caller has places
+                of their own: the name of an argument of the endpoint, or
+                a function of some. A request it gives `None` for is about
+                nobody, and takes no place.
+
+        Returns:
+            A decorator for an endpoint, async or not. What it gives back
+            is async.
+
+        Raises:
+            TypeError: If `key` is neither a name nor a function; and, when
+                the endpoint is decorated, if `key` names something that is
+                not one of its arguments, or the endpoint yields its
+                response or is a WebSocket endpoint.
+        """
+        from paceapi.integrations import _places  # noqa: PLC0415 - only this needs a response
+
+        return _places.held(self, key=key)
 
     async def take(self, key: str | None = None) -> Place | None:
         """Take a place, waiting for one if the limit says to.
