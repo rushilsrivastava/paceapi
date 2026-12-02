@@ -89,6 +89,10 @@ class TieredStore:
         self._changes = 0
         self._changed: OrderedDict[str, int] = OrderedDict()
         self._forgotten = 0
+        # What this process has asked to change and has not yet had an answer about.
+        # Nothing filed under one of these is remembered until the answer is in.
+        self._pending: dict[str, int] = {}
+        self._sweeping = 0
 
     if TYPE_CHECKING:
         pass  # to a type checker, a name that is not here stays an error
@@ -115,7 +119,7 @@ class TieredStore:
             del self._copies[key]
         born = self._changes
         entry, current = await self._store.read(key, tokens, now=now)
-        if entry is not None and entry.tokens == current:
+        if entry is not None and entry.tokens == current and not self._changing(key, names):
             life = at + entry.expires_in
             self._remember(
                 key, _Copy(entry.value, names, current, at, at + self._local_ttl, life, born)
@@ -135,18 +139,14 @@ class TieredStore:
     ) -> bool:
         """Write to the store behind, and remember a value it kept under tokens that were seen."""
         at = time.monotonic() if now is None else now
-        # A change is counted twice. When it is asked for, so that from then on nobody
-        # here is answered from a copy it may have overtaken. And when it is answered,
-        # so that a read that was on its way meanwhile, and may have fetched what was
-        # there before the change landed, is not believed.
-        self._change(key, renew)
+        self._asked(key, renew)
         born = self._changes
         try:
             kept = await self._store.write(
                 key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
             )
         finally:
-            self._change(key, renew)
+            self._answered(key, renew)
         if kept and seen is not None and ttl > 0:
             # The store behind has just said those tokens stand. Written under the
             # tokens "as they are", what they are is not known here.
@@ -158,26 +158,28 @@ class TieredStore:
 
     async def remove(self, key: str, *, renew: str | None = None) -> None:
         """Remove a value from the store behind, and its copy from memory."""
-        self._change(key, renew)
+        self._asked(key, renew)
         try:
             await self._store.remove(key, renew=renew)
         finally:
-            self._change(key, renew)
+            self._answered(key, renew)
 
     async def replace(self, token: str) -> None:
         """Give a token a new value in the store behind. Every copy under it is gone by no more."""
-        self._change(token)
+        self._asked(token)
         try:
             await self._store.replace(token)
         finally:
-            self._change(token)
+            self._answered(token)
 
     async def sweep(self, prefix: str) -> int:
         """Remove every value under a prefix from the store behind, and every copy from memory."""
         self._swept()
+        self._sweeping += 1
         try:
             return await self._store.sweep(prefix)
         finally:
+            self._sweeping -= 1
             self._swept()
 
     def _swept(self) -> None:
@@ -185,6 +187,37 @@ class TieredStore:
         self._copies.clear()
         self._changes += 1
         self._forgotten = self._changes
+
+    def _asked(self, *names: str | None) -> None:
+        """Count a change that has been asked for, and note that its answer is awaited.
+
+        A change is counted twice. When it is asked for, so that from then on
+        nobody here is answered from a copy it may have overtaken. And when
+        it is answered, so that a read that was on its way meanwhile, and may
+        have fetched what was there before the change landed, is not
+        believed. In between, nothing filed under what is changing is
+        remembered at all: fetched before the change lands, it would be
+        given out again after.
+        """
+        self._change(*names)
+        for name in names:
+            if name is not None:
+                self._pending[name] = self._pending.get(name, 0) + 1
+
+    def _answered(self, *names: str | None) -> None:
+        """Count a change again now that the store behind has answered, or failed to."""
+        for name in names:
+            if name is not None:
+                left = self._pending[name] - 1
+                if left:
+                    self._pending[name] = left
+                else:
+                    del self._pending[name]
+        self._change(*names)
+
+    def _changing(self, key: str, names: Sequence[str]) -> bool:
+        """Whether a change to a value, or to what it is filed under, is still on its way."""
+        return bool(self._sweeping) or any(name in self._pending for name in (key, *names))
 
     def _stands(self, key: str) -> bool:
         """Whether nothing a copy is filed under has been changed here since it was read."""

@@ -18,12 +18,17 @@ class LostError(Exception):
 
 
 class Slow:
-    """A memory store that can hold a call up after it has landed, or lose its answer."""
+    """A memory store that can hold a call up before or after it lands, or lose its answer."""
 
     def __init__(self) -> None:
         self.inner = MemoryStore()
+        self.before: dict[str, asyncio.Event] = {}
         self.hold: dict[str, asyncio.Event] = {}
         self.lose: set[str] = set()
+
+    async def _on_its_way(self, call: str) -> None:
+        if call in self.before:
+            await self.before[call].wait()
 
     async def _after(self, call: str) -> None:
         if call in self.hold:
@@ -49,6 +54,7 @@ class Slow:
         now: float | None,
         renew: str | None = None,
     ) -> bool:
+        await self._on_its_way("write")
         done = await self.inner.write(
             key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
         )
@@ -56,14 +62,17 @@ class Slow:
         return done
 
     async def remove(self, key: str, *, renew: str | None = None) -> None:
+        await self._on_its_way("remove")
         await self.inner.remove(key, renew=renew)
         await self._after("remove")
 
     async def replace(self, token: str) -> None:
+        await self._on_its_way("replace")
         await self.inner.replace(token)
         await self._after("replace")
 
     async def sweep(self, prefix: str) -> int:
+        await self._on_its_way("sweep")
         removed = await self.inner.sweep(prefix)
         await self._after("sweep")
         return removed
@@ -308,3 +317,93 @@ def test_a_tiered_store_is_not_put_over_another() -> None:
     inner = TieredStore(Behind(), local_ttl=2.0)
     with pytest.raises(TypeError, match="store is a TieredStore already"):
         TieredStore(inner, local_ttl=2.0)
+
+
+@pytest.mark.parametrize("change", ["write", "remove", "replace", "sweep"])
+async def test_what_is_read_while_a_change_is_on_its_way_is_not_remembered(change: str) -> None:
+    # A change has been asked for and has not reached the store behind. Someone reads,
+    # and is rightly given what is still there. Remembered, it would be given again
+    # once the change had landed, to whoever asked before the answer came back.
+    behind = Slow()
+    store = TieredStore(behind, local_ttl=30.0)
+    await kept(store)
+    on_its_way = behind.before[change] = asyncio.Event()
+    answered = behind.hold[change] = asyncio.Event()
+    asked: Coroutine[object, object, object]
+    if change == "write":
+        asked = store.write(
+            "c:a", b"two", tokens=T, seen=None, ttl=60.0, now=1000.0, renew="t:user"
+        )
+    elif change == "remove":
+        asked = store.remove("c:a", renew="t:user")
+    elif change == "replace":
+        asked = store.replace("t:user")
+    else:
+        asked = store.sweep("c:")
+    changing = asyncio.ensure_future(asked)
+    await asyncio.sleep(0)
+    await same_as_behind(store, behind)  # still the old value, from the store behind
+    on_its_way.set()
+    await asyncio.sleep(0)  # landed, and not yet answered
+    await same_as_behind(store, behind)
+    answered.set()
+    await changing
+    await same_as_behind(store, behind)
+    assert vars(store)["_pending"] == {}
+    assert vars(store)["_sweeping"] == 0
+
+
+async def test_a_name_with_two_changes_on_their_way_is_settled_when_both_are_answered() -> None:
+    behind = Slow()
+    store = TieredStore(behind, local_ttl=30.0)
+    first = behind.hold["replace"] = asyncio.Event()
+    one = asyncio.ensure_future(store.replace("t:user"))
+    await asyncio.sleep(0)
+    second = behind.hold["replace"] = asyncio.Event()
+    two = asyncio.ensure_future(store.replace("t:user"))
+    await asyncio.sleep(0)
+    del behind.hold["replace"]
+    first.set()
+    await one
+    await kept(behind.inner)  # by another process, under the tokens as they are now
+    assert (await store.read("c:a", T, now=1000.0))[0] is not None
+    assert "c:a" not in vars(store)["_copies"]  # one change is still on its way
+    second.set()
+    await two
+    assert (await store.read("c:a", T, now=1000.0))[0] is not None
+    assert "c:a" in vars(store)["_copies"]  # and now it is remembered
+    assert vars(store)["_pending"] == {}
+
+
+@pytest.mark.parametrize("change", ["write", "remove", "replace", "sweep"])
+async def test_a_read_begun_while_a_change_was_on_its_way_and_answered_after_is_not_believed(
+    change: str,
+) -> None:
+    # It fetched what was there before the change landed, and its answer came back when
+    # the change was over and nothing was on its way any more.
+    behind = Slow()
+    store = TieredStore(behind, local_ttl=30.0)
+    await kept(behind.inner)
+    on_its_way = behind.before[change] = asyncio.Event()
+    asked: Coroutine[object, object, object]
+    if change == "write":
+        asked = store.write(
+            "c:a", b"two", tokens=T, seen=None, ttl=60.0, now=1000.0, renew="t:user"
+        )
+    elif change == "remove":
+        asked = store.remove("c:a", renew="t:user")
+    elif change == "replace":
+        asked = store.replace("t:user")
+    else:
+        asked = store.sweep("c:")
+    changing = asyncio.ensure_future(asked)
+    await asyncio.sleep(0)
+    held = behind.hold["read"] = asyncio.Event()
+    reading = asyncio.ensure_future(store.read("c:a", T, now=1000.0))
+    await asyncio.sleep(0)  # has the old value in hand
+    del behind.hold["read"]
+    on_its_way.set()
+    await changing
+    held.set()
+    await reading
+    await same_as_behind(store, behind)
