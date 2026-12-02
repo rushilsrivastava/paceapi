@@ -13,7 +13,8 @@ from tests.ratelimit.failing import HungStore, Queued, Seen, failing, hit
 
 pytestmark = pytest.mark.anyio
 
-A_WHILE = 0.03
+A_WHILE = 0.1
+"""Long enough that a machine which stalls for a moment does not double it."""
 
 
 class Slow:

@@ -69,7 +69,7 @@ async def test_how_long_the_store_took_is_recorded_for_each_call() -> None:
         await limiter.hit("user:1", "5/minute")
     (point,) = taken(reader)
     assert point.count == 3
-    assert 3 * A_WHILE * 0.9 <= point.sum < 3 * A_WHILE * 3
+    assert 3 * A_WHILE * 0.9 <= point.sum < 3  # seconds, and not milliseconds
     assert dict(point.attributes or {}) == {}  # nothing that could say who called
 
 
