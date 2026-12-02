@@ -65,6 +65,12 @@ request at a time, the time between two requests reads as lag: give
 `in_flight` alone there. A test suite that keeps one loop for many tests
 is the same case, and is what `disabled()` is for.
 
+A loop that is never given a turn reads as late too, and rightly. A script
+that calls the app in its own process in a tight loop, with no network
+between, is one long hold of the loop: within a second its requests are being
+turned away. Give the loop a turn between requests, with `await
+asyncio.sleep(0)`, as the benchmark in the repository does.
+
 ## A request that is turned away
 
 It is answered 503, with `Retry-After` and a JSON body, before the app has
