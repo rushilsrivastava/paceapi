@@ -6,6 +6,7 @@ import pytest
 
 from paceapi.ratelimit.algorithms import FixedWindow
 from paceapi.rates import Rate
+from paceapi.stores.caching import CacheStore
 from paceapi.stores.limiting import Bucket
 from paceapi.stores.memory import MemoryStore
 from tests.stores.cache_conformance import CacheStoreContract
@@ -16,7 +17,19 @@ pytestmark = pytest.mark.anyio
 class TestMemoryStore(CacheStoreContract):
     @pytest.fixture
     def store(self) -> MemoryStore:
-        return MemoryStore()
+        return MemoryStore(max_cached=50)  # with room for 164 tokens that values are under
+
+    async def forget(self, store: CacheStore, token: str) -> None:
+        # Values written under enough other tokens push the one used longest ago out.
+        for number in range(200):
+            await store.write(
+                f"c:other:{number}",
+                b"value",
+                tokens=[f"t:other:{number}"],
+                seen=None,
+                ttl=60.0,
+                now=1000.0,
+            )
 
 
 async def held(store: MemoryStore, *keys: str) -> list[str]:

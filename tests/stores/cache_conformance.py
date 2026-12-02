@@ -14,6 +14,52 @@ TOKENS = ["t", "t:user", "t:user:42"]
 class CacheStoreContract:
     pytestmark = pytest.mark.anyio
 
+    async def forget(self, store: CacheStore, token: str) -> None:
+        """Make the store drop a token, as it may at any time. Each store's tests say how."""
+        raise NotImplementedError
+
+    async def test_a_token_that_was_dropped_comes_back_with_a_value_it_never_had(
+        self, store: CacheStore
+    ) -> None:
+        # A store that counted its tokens from one would hand the old value out again,
+        # and everything written under it would look fresh.
+        had: set[str] = set()
+        for _ in range(5):
+            await store.write("c:a", b"value", tokens=["t:kept"], seen=None, ttl=60.0, now=1000.0)
+            entry, (current,) = await store.read("c:a", ["t:kept"], now=1000.0)
+            assert entry is not None
+            assert entry.tokens == (current,)
+            had.add(current)
+            await self.forget(store, "t:kept")
+            entry, (after,) = await store.read("c:a", ["t:kept"], now=1000.0)
+            assert after not in had
+            assert entry is None or entry.tokens != (after,)
+
+    async def test_a_write_changes_no_token(self, store: CacheStore) -> None:
+        _, before = await store.read("c:a", TOKENS, now=1000.0)
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
+        await store.write("c:b", b"value", tokens=TOKENS, seen=before, ttl=60.0, now=1000.0)
+        _, after = await store.read("c:a", TOKENS, now=1000.0)
+        assert after == before
+
+    async def test_a_time_to_live_is_kept_to_a_fraction_of_a_second(
+        self, store: CacheStore
+    ) -> None:
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=0.25, now=1000.0)
+        entry, _ = await store.read("c:a", TOKENS, now=1000.2)
+        assert entry is not None
+        assert entry.expires_in == pytest.approx(0.05)
+        entry, _ = await store.read("c:a", TOKENS, now=1000.25)
+        assert entry is None
+
+    async def test_a_time_to_live_below_nothing_removes_what_was_there(
+        self, store: CacheStore
+    ) -> None:
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=1000.0)
+        await store.write("c:a", b"other", tokens=TOKENS, seen=None, ttl=-1.0, now=1000.0)
+        entry, _ = await store.read("c:a", TOKENS, now=1000.0)
+        assert entry is None
+
     async def test_nothing_written_reads_as_nothing(self, store: CacheStore) -> None:
         entry, tokens = await store.read("c:user:42:profile", TOKENS, now=1000.0)
         assert entry is None
