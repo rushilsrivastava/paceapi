@@ -1,9 +1,9 @@
 # API reference
 
 Everything most code needs is importable from `paceapi` itself: `Limiter`,
-`Rate`, the unit constants, the keys, `Decision`, the three algorithms,
-`MemoryStore` and the errors. The sections below document those names where
-they are defined, along with the extension points.
+`Cache`, `Rate`, the unit constants, the keys, `Decision`, the three
+algorithms, `MemoryStore`, `TieredStore` and the errors. The sections below document those
+names where they are defined, along with the extension points.
 
 ## Limiter
 
@@ -18,6 +18,8 @@ they are defined, along with the extension points.
 ::: paceapi.cache.namespace
     options:
       inherited_members: true
+      merge_init_into_class: false
+      show_bases: false
 
 ::: paceapi.cache.serializers
 

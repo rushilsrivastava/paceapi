@@ -70,14 +70,18 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "anonymous_or_user",
         "cache_basics",
         "cache_functions",
+        "cache_invalidation",
         "cache_lock",
         "cache_middleware",
         "cache_redis",
         "cache_responses",
+        "cache_schema",
+        "cache_stale",
         "cache_tiered",
         "cache_typed",
         "every_response",
         "fastapi_users",
+        "from_fastapi_cache",
         "from_slowapi",
         "logging_observer",
         "login_attempts",
@@ -98,7 +102,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     for name in names:
         module = load(name)
         assert isinstance(module.app, Starlette)  # which a FastAPI app is as well
-        if name.startswith("cache"):
+        if name.startswith(("cache", "from_fastapi_cache")):
             assert isinstance(module.cache, Cache)
         else:
             assert isinstance(module.limiter, Limiter)
@@ -152,10 +156,14 @@ def test_cache_responses_keeps_each_users_response_and_drops_it_when_they_change
         first = client.get("/preferences", headers=ada)
         assert first.json() == {"theme": "light", "language": "en"}
         assert first.headers["cache-control"] == "private, max-age=30"
+        # A browser keeps it for half a minute, and for whoever sent this header only:
+        # not for the next person to sign in on it.
+        assert first.headers["vary"] == "Authorization"
         assert first.headers["cache-status"] == "paceapi; fwd=miss; stored"
         again = client.get("/preferences", headers=ada)
         assert again.json() == first.json()
         assert again.headers["cache-status"] == "paceapi; hit; ttl=300"
+        assert again.headers["vary"] == "Authorization"  # on what is kept as on what is made
         assert client.get("/preferences", headers=grace).json() == first.json()
         assert db.reads == [1, 2]  # once for each of them
 
