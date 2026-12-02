@@ -52,7 +52,7 @@ Counters expire automatically, so active memory tracks distinct callers per wind
 
 ### Custom algorithms with `RedisStore`
 
-Built-in algorithms run inside Redis Lua scripts (1 round trip). Custom `Algorithm` implementations also work without Lua using optimistic read-modify-write (`WATCH`/compare-and-swap, 2 round trips per check). Under high cross-process contention on the same key, exhausted retries fail closed (deny) and log a rate-limited warning; forced charges keep retrying while the caller waits.
+Built-in algorithms run inside Redis Lua scripts (1 round trip). Custom `Algorithm` implementations run their step in Python between a Lua read script and a compare-and-swap write script (2 round trips per check), and need the same `EVAL` and `EVALSHA` permissions. Under high cross-process contention on the same key, exhausted retries fail closed (deny) and log a rate-limited warning; forced charges keep retrying while the caller waits.
 
 ## Custom stores
 
