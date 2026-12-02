@@ -20,6 +20,15 @@ taken before the endpoint is called, and let go when the work is over. The
 whole app is in
 [`examples/concurrency_limit.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/concurrency_limit.py).
 
+**A place is taken after the route's dependencies have run.** That is why a
+request that fails authentication takes none. It also means that what a
+dependency opens is not bounded by the limit: thirty requests at once for a
+route that takes a database session from `Depends` open thirty sessions,
+though only ten of them go on to the endpoint. Where the thing to protect is
+opened by a dependency, open it inside the endpoint instead, or use
+[the middleware](#for-the-whole-app), which takes its place before the app
+is reached at all.
+
 ## A request there is no place for
 
 It is answered 503, with a `Retry-After` header and a JSON body:
