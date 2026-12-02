@@ -75,8 +75,10 @@ class Typed:
         msg = (
             f"A {type(value).__name__} cannot be kept as the {self._name} it was declared "
             "as. Either it is not one, or what would be read back is not equal to it: a "
-            "secret is written masked, a field can be left out of what is written, and "
-            "without a type for it a date comes back as text."
+            "secret is written masked, a field can be left out of what is written, a "
+            "model's private attributes are not written, without a type for it a date "
+            "comes back as text, and a class with no `__eq__` of its own is equal only to "
+            "the one object."
         )
         raise TypeError(msg)
 
