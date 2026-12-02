@@ -1,63 +1,37 @@
-# What a limit costs
+# Performance
 
-These are measurements of single calls, made by
-[`benchmarks/limits.py`](https://github.com/rushilsrivastava/paceapi/blob/main/benchmarks/limits.py),
-which is in the repository so that you can run it on your own machine.
+Single-call microbenchmarks measured with [`benchmarks/limits.py`](https://github.com/rushilsrivastava/paceapi/blob/main/benchmarks/limits.py).
 
-| What was measured | Microseconds a call, median of three runs | Range over every round |
+| Benchmark | Median (µs/call, 3 runs) | Range across all rounds (µs) |
 |---|---|---|
-| One count in memory, fixed window | 5.4 | 5.3 to 5.7 |
-| One count in memory, sliding window | 5.5 | 5.3 to 5.6 |
-| One count in memory, token bucket | 4.9 | 4.8 to 5.0 |
-| One count in Redis, fixed window | 166 | 151 to 183 |
-| One count in Redis, sliding window | 159 | 150 to 175 |
-| One count in Redis, token bucket | 160 | 138 to 180 |
-| A FastAPI route with no limit | 110 | 107 to 144 |
-| The same route with one limit, counted in memory | 146 | 141 to 174 |
+| `MemoryStore` — `FixedWindow` | 5.4 | 5.3 – 5.7 |
+| `MemoryStore` — `SlidingWindow` | 5.5 | 5.3 – 5.6 |
+| `MemoryStore` — `TokenBucket` | 4.9 | 4.8 – 5.0 |
+| `RedisStore` — `FixedWindow` | 166 | 151 – 183 |
+| `RedisStore` — `SlidingWindow` | 159 | 150 – 175 |
+| `RedisStore` — `TokenBucket` | 160 | 138 – 180 |
+| FastAPI route (baseline, no limit) | 110 | 107 – 144 |
+| FastAPI route + 1 in-memory limit | 146 | 141 – 174 |
 
-## How to read them
+## Takeaways
 
-- **A count in memory takes about five microseconds**, whichever algorithm
-  does the counting.
-- **A limit on a FastAPI route adds about 36 microseconds to a request.** That
-  is several times a count by itself. Around the count, FastAPI resolves the
-  limit and its key as dependencies, the route is named and the headers are
-  written, and the count itself takes longer between requests than it does in
-  a tight loop.
-- **A count in Redis is one round trip.** Here that was about 160 microseconds
-  to a server in a container on the same machine. Over a network it is your
-  network's latency, and the choice of algorithm does not show.
+- **In-memory check:** ~5 µs per call across all three algorithms.
+- **FastAPI route overhead:** ~36 µs added on top of the baseline route (FastAPI dependency resolution, key lookup, route scoping, and header formatting).
+- **Redis check:** 1 round trip (~160 µs against local Docker Redis). Over a network, cost is dominated by network RTT rather than algorithm choice.
 
-## What they are not
+## Scope of these numbers
 
-Each case ran in one event loop, one call after another, with nothing else
-going on in the process. So these are the cost of a single call. They say
-nothing about throughput, about many callers at once, or about a store under
-load.
+These measure sequential single-call latency on an otherwise idle event loop (with ASGI calls executed in-process, no HTTP server or TCP stack). They do not measure multi-worker throughput, contention, or Redis under load.
 
-The two route cases were driven in the same process, with no server and no
-network between the client and the app. The 110 microseconds of the route with
-no limit is mostly that client and FastAPI itself, and is there to subtract.
+## Environment and reproduction
 
-## Where they come from
+Recorded 1 December 2026 on Apple Silicon (macOS 26.7, arm64) with Python 3.12.9, FastAPI 0.165.0, Starlette 1.10.0, redis-py 8.2.0, and local containerized Redis 8.12.0. Each run executes 7 rounds (20,000 calls/round for in-memory; 2,000 for Redis and FastAPI routes).
 
-Measured on 1 December 2026, on an Apple Silicon laptop (macOS 26.7, arm64)
-that was in ordinary use at the time, with:
-
-- paceapi as it was that day, before its first release
-- Python 3.12.9, FastAPI 0.165.0, Starlette 1.10.0
-- redis-py 8.2.0 and a Redis 8.12.0 server in a local container
-
-Each run does seven rounds of each case: 20,000 calls a round for a count in
-memory, and 2,000 for the others. The table gives the median of the three
-runs' medians, and the lowest and highest of all their rounds.
-
-To run it yourself, from a checkout with the development environment
-installed:
+Reproduce locally:
 
 ```bash
 just services
 just bench --redis redis://127.0.0.1:6391
 ```
 
-Without `--redis`, the Redis cases are left out.
+Omit `--redis` to run in-memory and FastAPI benchmarks only.

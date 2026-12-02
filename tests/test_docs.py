@@ -17,7 +17,7 @@ def python_blocks(page: Path) -> list[str]:
 
 
 def readme_app(index: int) -> FastAPI:
-    """Run one of the README's examples and hand back the app it builds."""
+    """Execute one of the README's Python examples and return its FastAPI app."""
     namespace: dict[str, object] = {"__name__": "readme"}
     block = python_blocks(ROOT / "README.md")[index]
     exec(compile(block, "README.md", "exec"), namespace)  # noqa: S102 - the README is ours
@@ -67,7 +67,7 @@ def test_the_readme_quickstart_limits_requests() -> None:
 
 
 def test_the_readme_user_example_counts_each_user_separately() -> None:
-    assert len(python_blocks(ROOT / "README.md")) == 2
+    assert len(python_blocks(ROOT / "README.md")) == 4
     with TestClient(readme_app(1)) as client:
         alice, bob = {"authorization": "Bearer alice"}, {"authorization": "Bearer bob"}
         left = [
@@ -76,6 +76,31 @@ def test_the_readme_user_example_counts_each_user_separately() -> None:
         ]
         assert left == ["99", "98", "99"]
         assert client.get("/me/reports").status_code == 401
+
+
+def test_the_readme_cache_example_caches_and_invalidates() -> None:
+    with TestClient(readme_app(2)) as client:
+        first = client.get("/users/1")
+        assert first.json() == {"name": "Ada"}
+        assert first.headers["cache-status"] == "paceapi; fwd=miss; stored"
+
+        second = client.get("/users/1")
+        assert second.json() == {"name": "Ada"}
+        assert second.headers["cache-status"].startswith("paceapi; hit")
+
+        updated = client.put("/users/1", json={"name": "Countess"})
+        assert updated.status_code == 200
+        assert updated.json() == {"name": "Countess"}
+
+        refreshed = client.get("/users/1")
+        assert refreshed.json() == {"name": "Countess"}
+        assert refreshed.headers["cache-status"] == "paceapi; fwd=miss; stored"
+
+
+def test_the_readme_traffic_example_serves_health_and_reports() -> None:
+    with TestClient(readme_app(3)) as client:
+        assert client.get("/healthz").json() == {"status": "ok"}
+        assert client.get("/reports/2026-12").json() == {"month": "2026-12"}
 
 
 def test_the_readme_links_nowhere_relative() -> None:

@@ -1,54 +1,41 @@
-# A token budget for an LLM endpoint
+# LLM token budget
 
-What a reply from a language model costs is known only once it has been
-written. A meter lets a request in while its caller has anything left of the
-budget, and counts what the reply used afterwards.
+LLM completions consume a variable number of tokens known only after generation. Use `limiter.meter()` with a `TokenBucket` to check remaining budget on entry and charge actual token usage afterwards.
 
-The budget belongs to a customer the app has looked up:
+## Keying and setup
+
+Authenticate callers before metering so unauthenticated headers cannot mint fresh budgets:
 
 ```python
 --8<-- "examples/token_budget.py:key"
 ```
 
-```python
---8<-- "examples/token_budget.py:route"
-```
-
-And the limiter uses a token bucket, so that a customer who goes over pays the
-debt back before being let in again:
+Use [`TokenBucket`][paceapi.ratelimit.algorithms.TokenBucket] so overages create debt repaid at the refill rate (window algorithms discard debt at window boundaries):
 
 ```python
 --8<-- "examples/token_budget.py:limiter"
 ```
 
-## A streamed reply
+## Standard endpoint
 
-When the reply is streamed, what it cost is known only as it is sent:
+```python
+--8<-- "examples/token_budget.py:route"
+```
+
+## Streaming responses
+
+Charge tokens in a `finally:` block so clients who disconnect mid-stream are still billed for tokens already generated:
 
 ```python
 --8<-- "examples/token_budget.py:stream"
 ```
 
-The charge is in a `finally`, so that a caller who hangs up part of the way
-through pays for what was sent, and not for nothing. It is also shielded. When
-a caller hangs up, the server may cancel the task that is streaming the reply,
-and a charge that was waiting for the store would be cancelled with it.
+Wrap `meter.charge()` in `asyncio.shield(...)` so the store write still completes if the ASGI server cancels the streaming generator when the client disconnects.
 
-## What to know
+## Production considerations
 
-- **A caller can go over the budget.** The last request before it runs out may
-  cost more than is left, and requests in flight together are all let in. What
-  they use is counted all the same. To cap how many requests are let in, put
-  an ordinary limit on the route as well.
-- **Use a token bucket for a budget.** A window forgets a debt when the window
-  has passed, however deep it was. See
-  [Counting what matters](../learn/rate-limiting/counting.md#a-cost-you-only-know-afterwards).
-- **Charge when the cost is known.** A request that fails before it is
-  charged costs its caller nothing, so charge for work that was done even if
-  the request then fails, as the streamed reply does.
-- **Key the budget on a caller you have checked.** Keyed on whatever a header
-  says, every made-up value is a new caller with a full budget.
-- **The headers show the balance on the way in**, before this request's cost.
+- **Soft ceiling under concurrency:** Because actual cost is charged post-execution, the final request (or concurrent in-flight requests) can push a caller temporarily negative. Pair the token meter with a standard request-rate limit or concurrency limit to bound simultaneous overages.
+- **Response headers reflect entry balance:** `X-RateLimit-Remaining` reports tokens available *before* the current request's `charge()`.
+- **Charge on partial work:** Requests that error before calling `meter.charge()` consume nothing—charge in `finally:` whenever upstream compute was already spent.
 
-The whole app is in
-[`examples/token_budget.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/token_budget.py).
+Full source: [`examples/token_budget.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/token_budget.py).

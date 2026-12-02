@@ -1,10 +1,10 @@
-# A login throttle
+# Login throttling
 
-A login form should let people sign in as often as they like, and slow down
-whoever is guessing passwords. Three limits do that between them. One caps how
-many attempts an address can make at all. The other two count only the
-attempts that fail: for an account and an address together, and for an address
-whatever the account.
+Protect a login endpoint against brute-force and credential-stuffing attacks without penalizing legitimate sign-ins by layering three limits:
+
+1. **Overall attempt cap per IP:** bounds concurrent bursts (since failure limits are only charged after execution).
+2. **Failed attempts per `(account, IP)`:** locks out password guessing against a specific account from one IP without locking out the legitimate user elsewhere.
+3. **Failed attempts per IP:** catches password spraying (trying one password across many accounts).
 
 ```python
 --8<-- "examples/login_attempts.py:key"
@@ -14,54 +14,16 @@ whatever the account.
 --8<-- "examples/login_attempts.py:route"
 ```
 
-After five wrong passwords for one account from one address, that address gets
-a 429 for that account, right password or not, until a guess fits again.
-`Retry-After` says when. Other accounts from the same address, and the same
-account from anywhere else, are untouched. After thirty wrong passwords from
-one address in an hour, for whichever accounts, that address gets a 429 for
-every login.
+## Production considerations
 
-## What to know
+- **Key trade-offs:**
+    - `(account, IP)` prevents attackers from locking out legitimate users remotely while limiting per-IP guessing to 5 tries per account.
+    - IP-only failure limits catch spraying, though shared office NATs share the 30/hour ceiling—tune for your traffic profile.
+    - Account-only failure limits (omitted here) stop distributed guessing but enable denial-of-service lockouts against known usernames.
+- **Normalize usernames identically in key and lookup:** Use the same normalization helper for both, otherwise Unicode/case variants yield fresh allowances. If your DB lookup uses looser matching, perform the lookup in the key dependency and key on the canonical user ID.
+- **Match body parameter names:** FastAPI parses the JSON body once and shares it between `account_at_ip` and the endpoint only when both parameters share the exact name (`credentials`). Different names cause FastAPI to expect two bodies and return `422`.
+- **Store visibility:** Usernames appear in bucket keys inside your store for the duration of the window.
+- **Restrict `failures={401}`:** Avoid counting `422` validation errors or `500` server errors against users. Place the limits *before* any dependency that raises `401` (see [FastAPI dependency visibility](../learn/rate-limiting/counting.md#fastapi-dependency-visibility)).
+- **Proxies and multi-worker deployments:** Configure `ClientIP(trusted_proxies=...)` behind load balancers ([Keys](../learn/rate-limiting/keys.md)) and `RedisStore` across multiple workers ([Stores](../learn/rate-limiting/stores.md)).
 
-- **The limits on failures are not a cap on their own.** A request is let in
-  before anyone knows whether it will fail, so guesses sent at the same moment
-  are all let in, and counted afterwards. The ordinary limit in front is what
-  caps them. [Counting what matters](../learn/rate-limiting/counting.md#only-the-requests-that-failed)
-  explains why.
-- **What to count by is a choice, and each answer has a price.**
-    - *An account and an address together* leaves a guesser five tries at an
-      account from each address they have.
-    - *An address alone* catches one password tried on many accounts, which
-      never uses up any one account's five. It also turns away everyone behind
-      an office's address once thirty of them, between them, have mistyped in
-      an hour. Choose the number for the addresses you serve.
-    - *An account alone*, which the example leaves out, stops a guesser who
-      has many addresses, and lets anyone lock an account's owner out by
-      guessing at it.
-- **Fold a name for the count exactly as you look it up.** The example uses
-  one function for both. If your lookup takes more spellings for one account
-  than the key does, such as accents, full-width letters or another Unicode
-  form, each spelling is five fresh guesses at that account. Where the lookup
-  is looser than any rule you can write down, have the key do the lookup and
-  count by the account it found.
-- **The key reads the request's body**, which FastAPI reads once and hands to
-  the key and the endpoint alike. Both have to call it by the same name,
-  `credentials` here. With two names FastAPI expects two bodies, and every
-  login is a 422.
-- **Usernames end up in your store.** A key is part of a bucket's name, and
-  can be read there by anyone who can read the store, for as long as the limit
-  lasts.
-- **Name the failures.** With `failures={401}`, a request that could not be
-  read (a 422) or an error of your own (a 500) is not held against the caller.
-  A body that is not JSON at all is turned away by FastAPI before any limit on
-  the route runs, so none of the three counts it.
-- **The limits have to run before whatever raises the 401.** Here that is the
-  endpoint. If a dependency checks the password, list the limits before it. See
-  [what a limit on a FastAPI route can see](../learn/rate-limiting/counting.md#what-a-limit-on-a-fastapi-route-can-see).
-- **Behind a proxy, the address is the proxy's** unless you say which proxies
-  to trust. See [Keys](../learn/rate-limiting/keys.md).
-- **With more than one process, use a shared store**, or each process keeps a
-  count of its own. See [Stores](../learn/rate-limiting/stores.md).
-
-The whole app is in
-[`examples/login_attempts.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/login_attempts.py).
+Full source: [`examples/login_attempts.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/login_attempts.py).

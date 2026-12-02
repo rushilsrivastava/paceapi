@@ -88,16 +88,21 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "deadline",
         "every_response",
         "fastapi_users",
+        "from_aiocache",
+        "from_cashews",
         "from_fastapi_cache",
+        "from_fastapi_limiter",
         "from_slowapi",
         "load_shedding",
         "logging_observer",
         "login_attempts",
+        "multi_tenant_cache",
         "openapi_429",
         "otel_metrics",
         "per_ip",
         "per_user",
         "plan_tiers",
+        "production_api",
         "quickstart",
         "redis_fallback",
         "redis_store",
@@ -111,7 +116,12 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
     for name in names:
         module = load(name)
         assert isinstance(module.app, Starlette)  # which a FastAPI app is as well
-        if name.startswith(("cache", "from_fastapi_cache")):
+        if name.startswith(
+            ("cache", "from_aiocache", "from_cashews", "from_fastapi_cache", "multi_tenant_cache")
+        ):
+            assert isinstance(module.cache, Cache)
+        elif name == "production_api":
+            assert isinstance(module.limiter, Limiter)
             assert isinstance(module.cache, Cache)
         elif name.startswith("concurrency"):
             assert isinstance(module.limit, ConcurrencyLimit)

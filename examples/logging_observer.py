@@ -12,11 +12,10 @@ logger = logging.getLogger("myapp.ratelimit")
 
 # --8<-- [start:observer]
 class LogDenials:
-    """An observer is any object with these two methods."""
+    """Observer logging rejected requests and store failures."""
 
     def on_decision(self, event: DecisionEvent) -> None:
-        # A cost of zero is a look, and a forced count is a charge for work
-        # already done. Neither is a request that was turned away.
+        # Exclude zero-cost peeks (`cost == 0`) and post-execution forced charges (`forced=True`).
         if event.cost and not event.forced and not event.decision.allowed:
             logger.warning("Turned away on %s, which allows %s", event.scope, event.decision.rate)
 
