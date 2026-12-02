@@ -22,6 +22,7 @@ from paceapi.cache._declared import chosen
 from paceapi.cache._keys import arguments
 from paceapi.errors import MissingKeyError
 from paceapi.integrations._endpoints import is_async_endpoint
+from paceapi.integrations._threads import in_a_thread
 from paceapi.traffic.concurrency import ConcurrencyLimit, HeldEndpoint, Key, MissingKeyPolicy
 from paceapi.traffic.exceeded import ConcurrencyLimitExceeded
 
@@ -109,11 +110,7 @@ def held(
             place = await limit.take(name)
             if place is None:
                 raise ConcurrencyLimitExceeded(limit)
-            try:
-                made = await _call(endpoint, args, kwargs, is_async=is_async)
-            except BaseException:
-                place.release()
-                raise
+            made = await _holding(endpoint, args, kwargs, place.release, is_async=is_async)
             if isinstance(made, Response):
                 # Held until it has been sent, or until the request is over without it.
                 return Sent(made, at_the_latest(place.release))
@@ -142,6 +139,25 @@ def at_the_latest(let_go: Callable[[], None]) -> Callable[[], None]:
 
     task.add_done_callback(over)
     return over
+
+
+async def _holding(
+    endpoint: Callable[..., object],
+    args: tuple[object, ...],
+    kwargs: Mapping[str, object],
+    let_go: Callable[[], None],
+    *,
+    is_async: bool,
+) -> object:
+    """Call an endpoint for a request that holds a place, let go if nothing comes of it."""
+    if not is_async:
+        # A thread works on when its request is stopped: the place is held for it.
+        return await in_a_thread(endpoint, args, kwargs, let_go)
+    try:
+        return await cast("Awaitable[object]", endpoint(*args, **kwargs))
+    except BaseException:
+        let_go()
+        raise
 
 
 async def _call(

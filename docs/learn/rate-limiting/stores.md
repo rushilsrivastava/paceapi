@@ -37,7 +37,9 @@ Key properties (shared by both `Limiter` and `Cache` unless noted):
 ### Key prefixes and clusters
 
 - **Shared Redis instance:** Default prefix is `pace`. Give separate apps distinct prefixes: `Limiter(store, prefix="billing")`.
-- **Redis Cluster:** Pass `redis.asyncio.RedisCluster`. Keys for a single limit use hash tags so they land on the same slot automatically.
+- **Redis Cluster:** Pass `redis.asyncio.RedisCluster`. Keys for a single limit use hash tags so they land on the same slot automatically. CI runs against a single-node cluster that owns every slot, which validates key layout and scripts but not redis-py's behavior during slot migration.
+- **Sentinel and replicas:** Untested. A limiter writes on every check, so always point it at the primary: replica reads lag, and replica writes fail.
+- **Async clients only:** `RedisStore` raises `TypeError` at construction for a URL string or a synchronous `redis.Redis` client.
 - **Shared connection pools:** Because `RedisStore` uses up to half of `max_connections`, either use a dedicated client or `redis.asyncio.BlockingConnectionPool` if your app can saturate the other half.
 - **Minimum Redis ACL commands:** `EVAL`, `EVALSHA`, `GET`, `MGET`, `SET`, `DEL`, and `TIME`.
 

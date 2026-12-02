@@ -4,8 +4,11 @@ import asyncio
 
 from fastapi import FastAPI
 
+# --8<-- [start:imports]
 from paceapi import Deadline
 from paceapi.integrations.starlette import DeadlineMiddleware
+
+# --8<-- [end:imports]
 
 
 class Warehouse:
@@ -25,19 +28,19 @@ class Warehouse:
         return {"month": month, "orders": 1200}
 
 
-def create_app(report_deadline: Deadline, app_deadline: Deadline, db: Warehouse) -> FastAPI:
+def create_app(reports: Deadline, everything: Deadline, db: Warehouse) -> FastAPI:
     app = FastAPI()
 
     # --8<-- [start:app]
     # App-wide safety net: bounds time to first response headers across middleware,
     # dependencies, and endpoints.
-    app.add_middleware(DeadlineMiddleware, deadline=app_deadline)
+    app.add_middleware(DeadlineMiddleware, deadline=everything)
     # --8<-- [end:app]
 
     # --8<-- [start:endpoint]
     # Route-level deadline: cancels the handler and returns 504 if exceeded.
     @app.get("/reports/{month}")
-    @report_deadline.enforced()
+    @reports.enforced()
     async def report(month: str) -> dict[str, object]:
         return await db.report(month)
 

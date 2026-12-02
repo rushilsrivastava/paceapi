@@ -17,6 +17,7 @@ FastAPI resolves key functions as regular dependencies, so they can depend on yo
 - **Auth runs once per request:** FastAPI caches dependency results per request, so `current_user` is not executed twice. Note that `Security(current_user, scopes=...)` is cached separately from `Depends(current_user)`—use the same wrapper in both the key and the endpoint.
 - **Unauthenticated requests are not counted:** `current_user` raises `401` before the rate limit runs, preventing anonymous traffic from consuming quotas or creating keys in the store.
 - **Namespace your keys:** Use a prefix like `user:` to avoid collisions with other key types.
+- **Quotas are per route by default:** A user-keyed limit on a router gives each user the full rate on every route. Pass `scope=` to share one quota across them (see [Route scopes vs. shared scopes](several-limits.md#route-scopes-vs-shared-scopes)).
 
 Full example: [`examples/per_user.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/per_user.py).
 

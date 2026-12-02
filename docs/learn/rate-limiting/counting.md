@@ -44,7 +44,7 @@ Because failures are only charged after execution, concurrent requests are all a
 Failure classification:
 
 - Default: HTTP status ≥ 400 except `429`.
-- `failures={401, 403}`: restricts counting to specific status codes (recommended for app-wide limits so `404`s aren't counted).
+- `failures={401, 403}`: restricts counting to specific status codes (recommended for app-wide limits so `404`s aren't counted). App-wide failure limits also need `scope=`; otherwise each route keeps its own failure count.
 - Unhandled exceptions count as `500`.
 - Cancelled requests and client disconnects are not counted.
 
@@ -54,7 +54,7 @@ FastAPI dependencies only observe exceptions propagating through them, not retur
 
 - Raise `HTTPException(401)` rather than returning `JSONResponse(status_code=401)`.
 - Place the failure limit **before** any dependencies whose exceptions it should count.
-- Non-HTTP exceptions count as `500` even if a custom exception handler converts them to another status.
+- Non-HTTP exceptions count as `500` even if a custom exception handler converts them to another status. If your app raises its own exception types, charge a [meter](#post-execution-meters) in the endpoint instead (see [Login throttling](../../recipes/login.md#apps-with-custom-exceptions)).
 - On FastAPI 0.118+, validation errors (`422`) and post-response errors (streaming/background task exceptions as `500`) also propagate through dependencies—specify explicit `failures={...}` to exclude them.
 - On WebSockets, unhandled exceptions count as `500`; normal disconnects count as nothing.
 

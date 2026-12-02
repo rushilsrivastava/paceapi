@@ -60,10 +60,11 @@ To count rejected requests, count `count` events (`cost > 0 and not forced`) whe
 
 Requires `opentelemetry-api>=1.20.0` (bundled with recent FastAPI, or install `pip install "paceapi[otel]"`). Configure your OpenTelemetry SDK and exporter normally; until configured, the API is a near-zero-cost no-op. A single `OTelObserver` instance can be shared across limiters.
 
-| Counter | Attributes |
+| Instrument | Attributes |
 |---|---|
 | `paceapi.rate_limit.decisions` | `paceapi.rate_limit.scope`, `paceapi.rate_limit.rate` (e.g. `100/60s`), `paceapi.rate_limit.result` (`allowed` \| `denied`), `paceapi.rate_limit.kind` (`count` \| `look` \| `charge`) |
 | `paceapi.rate_limit.store.errors` | `paceapi.rate_limit.store.outcome` (`allow` \| `deny` \| `raise` \| `fallback`), `paceapi.rate_limit.store.asked`, `error.type` |
+| `paceapi.rate_limit.store.duration` (histogram, seconds) | `error.type` on failed calls only |
 
 Denied requests also attach `paceapi.rate_limit.result`, `paceapi.rate_limit.scope`, and `paceapi.rate_limit.rate` to the active span when tracing is enabled.
 
@@ -72,7 +73,7 @@ Cardinality and instrumentation notes:
 - **Caller `key` is never a metric attribute** (prevents unbounded cardinality; log `event.key` in a custom observer if needed).
 - **Keep `scope` low-cardinality:** Default route scopes use route templates (`GET /items/{item_id}`), not concrete paths; avoid putting IDs in custom `scope=` strings.
 - **Dynamic rates:** Pass `OTelObserver(rate=False)` if per-customer rates would create high cardinality. For multi-rate limits, `rate` reports the tightest rate.
-- **Store latency:** Not measured here; instrument your Redis client directly for store latency histograms.
+- **Store latency:** `paceapi.rate_limit.store.duration` records each store call end to end (connection checkout, send, and reply), excluding time queued for a pool slot. It is sourced from `store_seconds` on both event types, which is `None` for in-memory stores. Buckets span 0.5 ms to 5 s; on `opentelemetry-api<1.30` the instrument cannot advise its own buckets, so configure them with an SDK view. Instrument your Redis client directly for a per-command breakdown.
 
 ## Observing caches
 

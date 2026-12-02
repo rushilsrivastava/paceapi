@@ -16,11 +16,15 @@
 
 ## Burst and boundary characteristics
 
-Because all three algorithms use constant memory per key (no per-request timestamp log), each permits up to 2x the nominal limit across short boundary windows in the worst case:
+Because all three algorithms use constant memory per key (no per-request timestamp log), none bounds every arbitrary interval to `limit`. Worst case for a caller who spends a full allowance at the very end of a window and then retries continuously:
 
-- **Fixed window:** Full burst at the end of one window followed immediately by another at the start of the next.
-- **Sliding window:** Same worst case only if all prior-window traffic landed at its very end; under evenly distributed traffic it tracks the nominal limit closely.
-- **Token bucket:** Full initial burst of `limit` plus tokens refilled over the following period.
+| Algorithm | Within moments of the boundary | Across one full period |
+|---|---|---|
+| `FixedWindow` | 2x `limit` (two back-to-back bursts) | 2x `limit` |
+| `SlidingWindow` | `limit` (no second burst) | just under 2x `limit` |
+| `TokenBucket` | `limit` (the initial burst) | just under 2x `limit` (burst plus refill) |
+
+Under evenly distributed traffic, `SlidingWindow` tracks the nominal limit closely.
 
 Guarantees:
 

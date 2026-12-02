@@ -10,7 +10,7 @@ See [Migrating to `paceapi`](index.md#general-differences-across-all-migrations)
 |---|---|
 | `Limiter(key_func=get_remote_address)` | `Limiter()` (`client_ip` is the default key) |
 | `app.state.limiter = limiter` + `add_exception_handler(RateLimitExceeded, ...)` | Not needed—`RateLimitExceeded` is a Starlette `HTTPException` handled automatically |
-| `@limiter.limit("5/minute")` + `request: Request` parameter | `dependencies=[Depends(limiter.limit("5/minute"))]` (no endpoint signature changes) |
+| `@limiter.limit("5/minute")` + `request: Request` parameter | `dependencies=[Depends(limiter.limit("5/minute"))]` (no endpoint signature changes). Left as a decorator, it fails at import with `TypeError: RateLimit.__call__() takes 1 positional argument but 2 were given` |
 | `key_func=` | `key=` (must use typed parameters; untyped functions and lambdas are rejected at setup time; see [Keys](../learn/rate-limiting/keys.md)) |
 | `default_limits=[...]` + `SlowAPIMiddleware` | Router or app-level `dependencies=[Depends(...)]` |
 | `SlowAPIMiddleware`, `SlowAPIASGIMiddleware` | Not needed for route dependencies |

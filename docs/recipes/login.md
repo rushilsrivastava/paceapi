@@ -27,3 +27,13 @@ Protect a login endpoint against brute-force and credential-stuffing attacks wit
 - **Proxies and multi-worker deployments:** Configure `ClientIP(trusted_proxies=...)` behind load balancers ([Keys](../learn/rate-limiting/keys.md)) and `RedisStore` across multiple workers ([Stores](../learn/rate-limiting/stores.md)).
 
 Full source: [`examples/login_attempts.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/login_attempts.py).
+
+## Apps with custom exceptions
+
+`count="failures"` observes the exception the endpoint raises, before any exception handler maps it to a status. A login that raises an app-defined exception (answered `401` by a handler) is seen as `500`, so `failures={401}` never counts it. Charge a meter where the failure is known instead:
+
+```python
+--8<-- "examples/login_own_errors.py:route"
+```
+
+Full source: [`examples/login_own_errors.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/login_own_errors.py).

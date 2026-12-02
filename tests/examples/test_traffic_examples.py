@@ -152,3 +152,38 @@ def test_a_response_cache_goes_just_inside_coalescing(
     assert calls == 1  # the app is asked once either way
     # What differs is the store: one read and one write, or one of each for everyone.
     assert (watching.told.count("miss"), watching.told.count("set")) == misses_and_writes
+
+
+def test_a_health_check_is_answered_whatever_the_app_is_doing() -> None:
+    # A balancer that is told 503, or 429, takes the instance out just when the others
+    # need it most. Here the anonymous are being shed, every place is held, and the
+    # balancer asks more often than the rate allows one address.
+    module = load("traffic_health_check")
+    busy = ConcurrencyLimit(2)
+    shedder = LoadShedder({"anonymous": 0.5}, in_flight=4)
+    app = module.create_app(
+        shedder=shedder,
+        deadline=Deadline(30),
+        limiter=Limiter(clock=FrozenClock(), algorithm=FixedWindow()),
+        busy=busy,
+        rate="5/minute",
+    )
+
+    async def scene(client: httpx.AsyncClient) -> tuple[list[int], list[int]]:
+        held = [await busy.take("everyone") for _ in range(2)]
+        at_work = [shedder.admit("paid") for _ in range(3)]
+        checks = [(await client.get("/healthz")).status_code for _ in range(8)]
+        others = [(await client.get("/reports/2026-11")).status_code for _ in range(2)]
+        for place in (*held, *at_work):
+            assert place is not None
+            place.release()
+        return checks, others
+
+    async def played() -> tuple[list[int], list[int]]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await scene(client)
+
+    checks, others = asyncio.run(played())
+    assert checks == [200] * 8
+    assert others == [503, 503]  # everything else still waits its turn for a place

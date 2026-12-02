@@ -3,6 +3,10 @@
 When combining traffic management, rate limiting, and response caching, middleware order determines what each layer sees.
 
 ```python
+--8<-- "examples/traffic_together.py:imports"
+```
+
+```python
 --8<-- "examples/traffic_together.py:parts"
 ```
 
@@ -37,6 +41,24 @@ Full example: [`examples/traffic_together.py`](https://github.com/rushilsrivasta
 5. **Session / cookie middleware inside `CoalescingMiddleware`:** ensures `Set-Cookie` is visible to coalescing so personalized responses are never shared across callers.
 6. **`ConcurrencyMiddleware` innermost:** protects downstream resources (DB pools, worker capacity) directly in front of the app.
 
+## Always-answered routes
+
+With the stack above, a load balancer's health check is rejected with `503` when every concurrency slot is held, and with `429` once it polls faster than the rate limit allows a single address—removing the instance from rotation exactly when capacity is tight.
+
+Each rejecting layer has an exemption: `LoadShedder` never sheds a request whose `priority` is `None`, and `ConcurrencyMiddleware` and `PaceMiddleware` skip requests whose `key` returns `None` when `on_missing_key="skip"`:
+
+```python
+--8<-- "examples/traffic_health_check.py:keys"
+```
+
+```python
+--8<-- "examples/traffic_health_check.py:order"
+```
+
+`DeadlineMiddleware` and `CoalescingMiddleware` have no per-route exemption, and a health check needs none: it returns immediately, and one response can safely serve concurrent probes.
+
+Full example: [`examples/traffic_health_check.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/traffic_health_check.py).
+
 ## With a response cache
 
 Place [`ResponseCacheMiddleware`](../caching/responses.md#app-wide-response-cache-middleware) directly **inside** `CoalescingMiddleware`. On an expired entry under a 100-request burst, coalescing collapses the burst into 1 cache miss, 1 app call, and 1 cache write; reversing them causes 100 cache reads and 100 writes.
@@ -44,6 +66,8 @@ Place [`ResponseCacheMiddleware`](../caching/responses.md#app-wide-response-cach
 ## Route-level decorators
 
 Route decorators (`@limit.held()`, `@deadline.enforced()`, `@ns.response()`, and FastAPI `Depends(limiter.limit(...))`) execute inside all middleware. Requests satisfied by `CoalescingMiddleware` or `ResponseCacheMiddleware` never reach route decorators—do not put routes that require per-request metering/billing behind coalescing or public response caching.
+
+**Decorator order:** Stack `@ns.response` above `@deadline.enforced()` above `@limit.held()`, all below the route decorator (placed above it, they silently do nothing). With `@enforced()` above `@held()`, time queued for a slot counts toward the deadline and a request still queued at the deadline gets `504`. Reversed, the request queues for up to `wait=` first and its deadline starts only once it holds a slot.
 
 ## Multi-worker note
 

@@ -23,10 +23,12 @@ Install git hooks with `prek install` or `pre-commit install` to run checks befo
 | `just types` | Type-check with pyright and mypy (strict mode, Python 3.12 and 3.15) |
 | `just services` | Start local Redis and Valkey containers |
 | `just test` | Run pytest (extra args forwarded) |
+| `just test-uvloop` | Run pytest on uvloop, as one CI job does |
+| `just bench` | Run the microbenchmarks behind [Performance](https://rushilsrivastava.github.io/paceapi/concepts/performance/) |
 | `just cov` | Run tests with 100% branch coverage gate (starts Docker services) |
 | `just docs` | Build documentation in strict mode |
-| `just build` | Build sdist/wheel and run twine + pyright `--verifytypes` |
-| `just check` | Run all CI gates |
+| `just build` | Build sdist/wheel, run twine + pyright `--verifytypes`, and verify the built package (`py.typed`, sdist contents, wheel import) |
+| `just check` | Run all CI gates on your local Python version |
 
 ## Standards
 

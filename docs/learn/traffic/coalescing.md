@@ -3,6 +3,10 @@
 When many concurrent requests arrive for the same uncached resource at the same time, [`CoalescingMiddleware`][paceapi.integrations.starlette.CoalescingMiddleware] executes the app once and broadcasts the response to all waiting callers.
 
 ```python
+--8<-- "examples/coalescing.py:imports"
+```
+
+```python
 --8<-- "examples/coalescing.py:coalescing"
 ```
 

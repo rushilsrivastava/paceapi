@@ -5,6 +5,10 @@ Under overload, queueing degrades latency for every request equally. Load sheddi
 ## Priority classes and thresholds
 
 ```python
+--8<-- "examples/load_shedding.py:imports"
+```
+
+```python
 --8<-- "examples/load_shedding.py:shedder"
 ```
 
@@ -14,6 +18,12 @@ Classify each request with a synchronous `priority` callable receiving `HTTPConn
 
 ```python
 --8<-- "examples/load_shedding.py:priority"
+```
+
+Register both with the middleware:
+
+```python
+--8<-- "examples/load_shedding.py:middleware"
 ```
 
 - `priority` runs on every request before routing or FastAPI dependencies, so it must be fast and non-blocking (read headers, in-memory lookups, or `AuthenticationMiddleware` state).
@@ -29,9 +39,9 @@ Load is a normalized value where `1.0` represents full capacity, computed as the
 - **In-flight ratio (`in_flight=`):** active HTTP requests inside [`LoadSheddingMiddleware`][paceapi.integrations.starlette.LoadSheddingMiddleware] divided by `in_flight`.
 - **Event-loop lag (`lag=`):** timer delay (sampled every 100ms while traffic is active) divided by `lag`. Catches CPU-heavy or blocking requests even when concurrency is low.
 
-Specify either or both. Inspect live metrics via `shedder.load` and `shedder.in_flight`.
+Specify either or both. Inspect live metrics via `shedder.load` and `shedder.in_flight`; both are safe to read from another thread (such as a metrics exporter), where `load` uses the lag the event loop last measured.
 
-Note: `lag=` requires a continuously running event loop (standard ASGI servers). For environments that stop the loop between requests (or single-loop test harnesses), use `in_flight=` alone or `shedder.disabled()` in tests.
+Note: `lag=` requires a continuously running event loop (standard ASGI servers). For environments that stop the loop between requests (or single-loop test harnesses), use `in_flight=` alone or `shedder.disabled()` in tests. A script that drives the app in-process in a tight loop never yields to the event loop, which reads as sustained lag and sheds within a second—`await asyncio.sleep(0)` between requests, as the repository's benchmarks do.
 
 ## Shedding response (503)
 

@@ -1,6 +1,5 @@
 """Checks made when a limit is defined, so that a mistake never waits for a request."""
 
-import inspect
 from collections.abc import Callable, Collection, Sequence
 from typing import Final, cast
 
@@ -8,6 +7,7 @@ from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
 from starlette.websockets import WebSocketDisconnect
 
+from paceapi._signatures import unread
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.rates import Rate
 
@@ -189,7 +189,7 @@ def _check_parameters(what: str, dependency: Callable[..., object]) -> None:
     query parameter. For `lambda request: ...` that means every request is
     turned away with a 422, which is never what was meant.
     """
-    for parameter in inspect.signature(dependency).parameters.values():
+    for parameter in unread(dependency).parameters.values():
         untyped = parameter.annotation is parameter.empty and parameter.default is parameter.empty
         if untyped and parameter.kind not in {parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD}:
             msg = (

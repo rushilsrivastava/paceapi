@@ -33,9 +33,13 @@ Prevent cross-user cache leaks explicitly:
 
 Without `scope=`, `key=`, `shared=True`, or `vary=` covering credentials, any request carrying an `Authorization` header or `Cookie` bypasses the cache (logged once per route with guidance).
 
+Browsers send cookies to most public sites (analytics IDs, consent choices), so a public route without `shared=True` serves almost nothing from cache in production. Test clients send no cookies by default and will not reveal this.
+
 !!! warning "Using `key=` with authenticated routes"
 
     Because `key=` is assumed to partition callers, routes with `key=` will cache requests carrying credentials. If `key=` does not include caller identity (e.g., only a currency or page), also pass `scope=` (for per-user caching) or `shared=True` (if sharing is intentional).
+
+    The same applies to a `scope=` that names a resource rather than a caller (a product or tenant ID, used so one page can be invalidated on its own): credentialed requests are cached under that entity, so any per-caller content in the response is served to the next caller. Include caller identity in the scope, or keep per-caller content out of the cached response.
 
 ## What is cached
 
@@ -57,7 +61,7 @@ Note: FastAPI `BackgroundTasks` parameters are not executed on cache hits—avoi
 
 - **`ETag`:** Generated from content; matching `If-None-Match` requests receive `304 Not Modified` with an empty body.
 - **`Cache-Control`:** Controlled independently from server `ttl=` via `client_ttl=` and `private=True`. Any `Cache-Control` already set by the endpoint is preserved (with `private` appended if `private=True`).
-    - When setting `client_ttl=` on per-user responses, include the auth header in `vary=` (e.g., `vary=["Authorization"]`) so shared browsers partition entries by user.
+    - When setting `client_ttl=` on per-user responses, include the auth header in `vary=` (e.g., `vary=["Authorization"]`) so shared browsers partition entries by user. Headers in `vary=` are also part of the server-side cache key: a rotated token starts with an empty cache, and `vary=["Cookie"]` misses whenever any cookie changes.
     - Server invalidations cannot purge browser caches; only set `client_ttl=` to staleness you can tolerate.
 - **`Vary`:** Appends `vary=` headers to any existing `Vary` header.
 - **`Cache-Status`** ([RFC 9211](https://www.rfc-editor.org/rfc/rfc9211)):
@@ -93,7 +97,7 @@ Full example: [`examples/cache_middleware.py`](https://github.com/rushilsrivasta
 
 Key differences from `@ns.response`:
 
-- **Runs before the app:** Requests with `Authorization` or `Cookie` bypass the middleware by default. Customize `credentials=` (full replacement list) if your app authenticates via another header such as `X-API-Key`.
+- **Runs before the app:** Requests with `Authorization` or `Cookie` bypass the middleware by default. Customize `credentials=` (full replacement list) if your app authenticates via another header such as `X-API-Key`. For a fully public site whose only cookies are ones your pages never read, pass `credentials=[]`; otherwise every browser carrying any cookie bypasses the cache.
 - **Bypassed routes skip route dependencies:** Place rate limits that must count cache hits *outside* `ResponseCacheMiddleware` (see [Middleware order](../traffic/together.md#with-a-response-cache)).
 - **Keying & methods:** Keys on scheme, host, path, query, and `vary=`. Caches `GET` only (`HEAD` passes through). Adds `vary=` and `credentials=` headers to response `Vary`.
 - **Buffering:** Buffers cacheable responses up to `max_body` (1 MiB default). Event streams, uncacheable statuses/headers, and bodies exceeding `max_body` stream through unbuffered. Non-SSE streaming responses and responses with background tasks under `max_body` *are* cached (background tasks do not rerun on hits).

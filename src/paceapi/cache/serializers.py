@@ -96,8 +96,9 @@ class JSONSerializer:
     A value is kept only if it reads back equal to itself, which is checked
     when it is set. One that would not is refused there: a model with a
     `SecretStr`, which is written masked; a field with `exclude=True` that
-    holds something; an instance of a subclass of the declared type; a
-    class with no `__eq__` of its own.
+    holds something; a model with a private attribute set, which is not
+    written; an instance of a subclass of the declared type; a class with
+    no `__eq__` of its own.
 
     A value declared with no type is plain JSON: text, numbers, true and
     false, `None`, and lists and dictionaries of those. A tuple comes back

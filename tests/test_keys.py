@@ -93,6 +93,9 @@ PROXIED = ClientIP(trusted_proxies=["10.0.0.0/8"])
             "ip:2001:db8:1:2::/64",
         ),
         (ClientIP(trusted_proxies=["fd00::/8"]), "2001:db8::1", "6.6.6.6", "ip:2001:db8::/64"),
+        # Longer than any address is written: read all the same, and not taken for one.
+        (PROXIED, "10.0.0.5", "203.0.113.9," + " " * 70 + "198.51.100.9", "ip:198.51.100.9"),
+        (PROXIED, "10.0.0.5", "9" * 80, "ip:10.0.0.5"),
     ],
 )
 @pytest.mark.anyio

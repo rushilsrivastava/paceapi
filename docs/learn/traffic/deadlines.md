@@ -5,6 +5,10 @@ Bound how long a request may run before its work is cancelled and the client rec
 ## Route-level deadlines
 
 ```python
+--8<-- "examples/deadline.py:imports"
+```
+
+```python
 --8<-- "examples/deadline.py:deadlines"
 ```
 
@@ -30,16 +34,19 @@ Full example: [`examples/deadline.py`](https://github.com/rushilsrivastava/pacea
 
 Pair a generous app-wide deadline (safety net) with tighter route-level deadlines on specific endpoints.
 
+- **Handlers are bypassed:** The middleware's 504 is generated outside the app, so app exception handlers are not invoked (unlike `@deadline.enforced()`).
+- **Request bodies count:** The timer starts when the request arrives, so slow uploads and long-polling endpoints are cut off with 504 at the deadline.
+
 ## Limitations
 
 - **Uncancellable work:** Code that suppresses `CancelledError`, shields tasks, or blocks the event loop without yielding cannot be interrupted immediately. Under `@enforced()`, a blocking endpoint that finishes returns its normal response rather than 504; under `DeadlineMiddleware`, once the loop unblocks, the response is discarded and 504 is sent (shielded tasks continue running).
-- **Thread-pool endpoints:** `@enforced()` rejects synchronous `def` endpoints at decoration time because worker threads cannot be cancelled cleanly. Work offloaded to threads from async endpoints likewise continues after 504.
+- **Thread-pool endpoints:** `@enforced()` rejects synchronous `def` endpoints at decoration time because worker threads cannot be cancelled cleanly, including sync endpoints wrapped by `@limit.held()` or `@ns.response`. Work offloaded to threads from async endpoints likewise continues after 504.
 - **Already-started streams:** Returning a `StreamingResponse` before the deadline satisfies the deadline regardless of stream duration.
 - **Starlette `< 1.0` + `BaseHTTPMiddleware`:** Placing `DeadlineMiddleware` *outside* a `BaseHTTPMiddleware` (including `@app.middleware("http")`) cancels generator-dependency teardown at its first `await` on timeout. Place `DeadlineMiddleware` inside `BaseHTTPMiddleware` or avoid critical async cleanup in `yield` dependencies on Starlette `< 1.0`.
 
 ## Interaction with rate-limiter stores
 
-When `DeadlineMiddleware` wraps a rate limit and cancels a request while it is waiting on a hung store (for example when the request deadline is shorter than `store_timeout`), that cancellation counts as a store timeout toward the limiter's circuit breaker and observers—**provided** the store received at least half of the request's deadline budget. Requests that spent most of their budget in earlier work or pool queueing do not falsely blame a healthy store (see [Failure modes](../rate-limiting/failure-modes.md)).
+When `DeadlineMiddleware` wraps a rate limit and cancels a request while it is waiting on a hung store (for example when the request deadline is shorter than `store_timeout`), that cancellation counts as a store timeout toward the limiter's circuit breaker and observers—**provided** the store received at least half of the request's deadline budget. Requests that spent most of their budget in earlier work or pool queueing do not falsely blame a healthy store (see [Failure modes](../rate-limiting/failure-modes.md)). The cancellation must also reach the limiter within 100 ms of the deadline; a store client that takes longer than that to release a call is governed by `store_timeout` alone.
 
 ## Testing and debugging
 

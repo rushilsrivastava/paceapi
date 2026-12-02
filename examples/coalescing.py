@@ -4,7 +4,10 @@ import asyncio
 
 from fastapi import FastAPI
 
+# --8<-- [start:imports]
 from paceapi.integrations.starlette import CoalescingMiddleware
+
+# --8<-- [end:imports]
 
 
 class Warehouse:

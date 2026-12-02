@@ -5,8 +5,11 @@ import asyncio
 from fastapi import FastAPI
 from starlette.requests import HTTPConnection
 
+# --8<-- [start:imports]
 from paceapi import LoadShedder
 from paceapi.integrations.starlette import LoadSheddingMiddleware
+
+# --8<-- [end:imports]
 
 PLANS = {"key-paid": "paid", "key-free": "free"}  # a stand-in for your API keys
 
@@ -39,7 +42,9 @@ class Kitchen:
 
 def create_app(shedder: LoadShedder, kitchen: Kitchen) -> FastAPI:
     app = FastAPI()
+    # --8<-- [start:middleware]
     app.add_middleware(LoadSheddingMiddleware, shedder=shedder, priority=plan)
+    # --8<-- [end:middleware]
 
     @app.get("/menu")
     async def menu() -> str:

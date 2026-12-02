@@ -31,6 +31,24 @@ Attach [`@ns.invalidates`][paceapi.cache.namespace.Namespace.invalidates] to wri
 
 The wrapped function runs first; invalidation runs only if it succeeds without raising. Pass `scope=` to target an entity, and omit the resource name to invalidate the entire entity.
 
+## Invalidate after commit
+
+An invalidation is only correct once other requests can read the write. In apps where a `yield` dependency commits the database session *after* the endpoint returns, `@ns.invalidates` on the endpoint runs before the commit: a concurrent read in that gap misses, loads the pre-commit value, and caches it for the full TTL.
+
+Invalidate where the commit happens instead:
+
+```python
+--8<-- "examples/cache_after_commit.py:session"
+```
+
+```python
+--8<-- "examples/cache_after_commit.py:write"
+```
+
+`@ns.invalidates` is correct as-is on a function that both writes and commits before returning.
+
+Full example: [`examples/cache_after_commit.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_after_commit.py).
+
 ## Write-through (`set` and `delete`)
 
 ```python
@@ -38,6 +56,8 @@ The wrapped function runs first; invalidation runs only if it succeeds without r
 ```
 
 `set()` and `delete()` rotate the resource's invalidation token as well, ensuring entries for that resource written by other app releases are also invalidated.
+
+Write-through with `set()` is only safe with a single writer per resource: two concurrent writers can complete their `set()` calls in the opposite order from their database writes, leaving the older value cached. Where concurrent writes are possible, `invalidate()` and let the next read reload.
 
 ## Preventing stale write-backs
 

@@ -5,9 +5,9 @@ from fastapi import Depends, FastAPI
 from paceapi import ClientIP, Limiter
 
 # --8<-- [start:key]
-# The addresses of your own load balancer. Only connections that come from
-# these are trusted to say who the real caller is.
-caller = ClientIP(trusted_proxies=["10.0.0.0/8"])
+# The addresses of your own load balancer, and nothing wider. Only connections
+# that come from these are trusted to say who the real caller is.
+caller = ClientIP(trusted_proxies=["10.0.0.5", "10.0.0.6"])
 # --8<-- [end:key]
 
 

@@ -50,7 +50,9 @@ def create_app(limiter: Limiter) -> FastAPI:
     app = FastAPI()
 
     # --8<-- [start:route]
-    budget = limiter.meter("1000/day", key=customer_key)
+    # One budget for a customer, whichever route spends it: that is what the scope
+    # says. Without one, each route would keep a budget of its own.
+    budget = limiter.meter("1000/day", key=customer_key, scope="tokens")
 
     @app.post("/chat")
     async def chat(prompt: Prompt, meter: Annotated[Meter, Depends(budget)]) -> Reply:

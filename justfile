@@ -45,6 +45,10 @@ services-down:
 test *args:
     uv run pytest {{ args }}
 
+# Run the test suite on uvloop, as one CI job does.
+test-uvloop *args:
+    PACEAPI_UVLOOP=1 uv run pytest {{ args }}
+
 # Run the test suite under the 100% coverage gate. The Redis store's tests
 # need the servers, and without them the gate fails.
 cov: services
@@ -53,9 +57,12 @@ cov: services
     uv run coverage combine
     uv run coverage report
 
-# Measure what a limit costs. `just bench --redis redis://127.0.0.1:6391` adds Redis.
+# Measure what a limit, the cache and the traffic middleware cost.
+# `just bench --redis redis://127.0.0.1:6391` adds the cases that use Redis.
 bench *args:
     uv run python benchmarks/limits.py {{ args }}
+    uv run python benchmarks/cache.py {{ args }}
+    uv run python benchmarks/traffic.py {{ args }}
 
 # Run every gate, as CI does.
 check: lint types cov docs build
@@ -73,4 +80,10 @@ build:
     rm -rf dist
     uv build
     uv run twine check --strict dist/*
+    # The wheel ships the marker that says it is typed.
+    unzip -Z1 dist/*.whl | grep -qx "paceapi/py.typed"
+    # The sdist holds only what it should: the same list as CI's.
+    ! tar -tzf dist/*.tar.gz | grep -vE '^paceapi-[^/]+/(PKG-INFO|LICENSE|README\.md|pyproject\.toml(\.orig)?|src(/.*)?)?$'
+    # The wheel installs by itself, and imports.
+    uv run --isolated --no-project --with dist/*.whl python -c "import paceapi; print(paceapi.__version__)"
     uv run pyright --verifytypes paceapi --ignoreexternal

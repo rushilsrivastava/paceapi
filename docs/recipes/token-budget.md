@@ -34,6 +34,7 @@ Charge tokens in a `finally:` block so clients who disconnect mid-stream are sti
 
 ## Production considerations
 
+- **One budget across routes:** `scope="tokens"` makes `/chat` and `/chat/stream` draw on the same bucket. Without `scope=`, a meter keeps a separate budget per route.
 - **Soft ceiling under concurrency:** Because actual cost is charged post-execution, the final request (or concurrent in-flight requests) can push a caller temporarily negative. Pair the token meter with a standard request-rate limit or concurrency limit to bound simultaneous overages.
 - **Response headers reflect entry balance:** `X-RateLimit-Remaining` reports tokens available *before* the current request's `charge()`.
 - **Charge on partial work:** Requests that error before calling `meter.charge()` consume nothing—charge in `finally:` whenever upstream compute was already spent.

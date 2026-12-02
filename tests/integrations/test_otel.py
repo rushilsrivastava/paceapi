@@ -51,7 +51,7 @@ def watched(**options: object) -> tuple[Limiter, InMemoryMetricReader]:
 
 
 def points(reader: InMemoryMetricReader) -> dict[str, list[Point]]:
-    """Every data point the reader has, by the name of its instrument."""
+    """Every data point of a counter that the reader has, by the name of its instrument."""
     found: dict[str, list[Point]] = {}
     data = reader.get_metrics_data()
     for resource in data.resource_metrics if data is not None else ():
@@ -59,7 +59,8 @@ def points(reader: InMemoryMetricReader) -> dict[str, list[Point]]:
             assert scope.scope.name == "paceapi"
             for metric in scope.metrics:
                 for point in metric.data.data_points:
-                    assert isinstance(point, NumberDataPoint)  # every instrument is a counter
+                    if not isinstance(point, NumberDataPoint):
+                        continue  # the histogram, which test_otel_duration.py reads
                     attributes: dict[str, object] = {**(point.attributes or {})}
                     found.setdefault(metric.name, []).append((attributes, point.value))
     return found

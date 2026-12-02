@@ -1,6 +1,6 @@
 # Keys
 
-A key function maps a request to a caller identifier string (for example `"ip:203.0.113.7"` or `"user:42"`). Requests sharing a key share the same quota.
+A key function maps a request to a caller identifier string (for example `"ip:203.0.113.7"` or `"user:42"`). Requests sharing a key share the same quota on a route. Pass `scope=` to share one quota across routes (see [Route scopes vs. shared scopes](several-limits.md#route-scopes-vs-shared-scopes)).
 
 ## Client IP
 
@@ -26,7 +26,14 @@ Only list actual proxy addresses—never an entire private subnet that untrusted
 
 !!! warning "Servers that rewrite client IPs"
 
-    If your ASGI server already rewrites the connection address (for example `uvicorn --forwarded-allow-ips`), plain `client_ip` is sufficient. List specific proxy IPs in `--forwarded-allow-ips`; avoid `*` unless the app is unreachable outside your proxy.
+    If your ASGI server already rewrites the connection address (for example `uvicorn --forwarded-allow-ips`), plain `client_ip` is sufficient. List specific proxy IPs in `--forwarded-allow-ips`. `*` is only safe when the app is unreachable outside your proxy **and** the proxy overwrites `X-Forwarded-For`: with `*`, uvicorn takes the leftmost entry, which an appending proxy leaves client-controlled.
+
+### Proxies without a stable address
+
+On platforms where the proxy's address is unknown or shared with other tenants, `trusted_proxies` cannot name it, and trusting every address collapses all callers into one bucket. Use the platform's own client-IP header instead (for example Cloudflare's `CF-Connecting-IP` or Fly's `Fly-Client-IP`) via [`RequestHeader`](#request-headers):
+
+- Only trust it when the app is unreachable except through the platform, which must strip the header from client requests.
+- Header values are used verbatim, so IPv6 callers are not grouped by `/64` as they are with `ClientIP`.
 
 ## Unix sockets
 

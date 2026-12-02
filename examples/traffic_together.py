@@ -5,6 +5,7 @@ import asyncio
 from fastapi import FastAPI
 from starlette.requests import HTTPConnection
 
+# --8<-- [start:imports]
 from paceapi import ConcurrencyLimit, Deadline, Limiter, LoadShedder
 from paceapi.integrations.starlette import (
     CoalescingMiddleware,
@@ -13,6 +14,8 @@ from paceapi.integrations.starlette import (
     LoadSheddingMiddleware,
     PaceMiddleware,
 )
+
+# --8<-- [end:imports]
 
 PLANS = {"key-paid": "paid", "key-free": "free"}  # a stand-in for your API keys
 

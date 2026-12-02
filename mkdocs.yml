@@ -104,8 +104,15 @@ nav:
       - From fastapi-cache2: migrating/fastapi-cache2.md
       - From cashews: migrating/cashews.md
       - From aiocache: migrating/aiocache.md
+  - Extending:
+      - Extension points: extending/index.md
+      - Custom stores: extending/store.md
+      - Custom algorithms: extending/algorithm.md
+      - Custom serializers: extending/serializer.md
+      - Custom header styles: extending/headers.md
   - Concepts:
       - Algorithms: concepts/algorithms.md
+      - Consistency guarantees: concepts/consistency.md
       - Performance: concepts/performance.md
       - Stability and versioning: concepts/stability.md
   - API reference: reference.md

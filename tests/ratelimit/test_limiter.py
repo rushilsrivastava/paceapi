@@ -3,7 +3,7 @@
 import logging
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import cast
 
 import pytest
@@ -453,6 +453,24 @@ def test_an_async_observer_fails_at_once() -> None:
     # cast: async methods do not satisfy Observer, which is what this guards at runtime.
     with pytest.raises(TypeError, match=r"AsyncObserver\.on_decision is async"):
         Limiter(observers=[cast("Observer", AsyncObserver())])
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        # slowapi takes a strategy by name, and `headers_enabled=False`.
+        ({"algorithm": "token-bucket"}, r"algorithm must be an algorithm, as TokenBucket\(\) is"),
+        ({"headers": False}, r"headers must be a header style, or None for no headers"),
+        ({"headers": True}, r"headers must be a header style, or None for no headers"),
+    ],
+)
+def test_an_option_of_the_wrong_kind_is_refused_when_the_limiter_is_made(
+    options: dict[str, object], message: str
+) -> None:
+    # Taken, each of these fails every request that reaches a limit, with a 500.
+    make = cast("Callable[..., Limiter]", Limiter)
+    with pytest.raises(TypeError, match=message):
+        make(**options)
 
 
 def test_passing_a_class_where_an_instance_is_needed_fails_at_once() -> None:
