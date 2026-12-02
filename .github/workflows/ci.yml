@@ -121,7 +121,7 @@ jobs:
     permissions:
       contents: read
     env:
-      # The async tests run on uvloop, which rounds timers to the millisecond
+      # Every test runs on uvloop, which rounds timers to the millisecond
       # and runs callbacks in an order of its own. See tests/conftest.py.
       PACEAPI_UVLOOP: "1"
     steps:
