@@ -36,9 +36,14 @@ class Serializer(Protocol):
         type can be read back as the other. A serializer that cannot tell
         types apart gives the same text for all of them.
 
+        It is asked for on every read and every write, so it should cost
+        little: work it out once for each type and remember it.
+
         Args:
             kind: The type the value was declared with, or `None` if it
-                was declared with none.
+                was declared with none. It is whatever was given as
+                `type=`: a class, or something like `list[Profile]`, which
+                is not one.
 
         Raises:
             TypeError: If the serializer cannot keep values of that type.
@@ -67,7 +72,10 @@ class Serializer(Protocol):
 
         Raises:
             ValueError: If the bytes are not a value of that type. The
-                cache takes this for a miss.
+                cache takes this for a miss, as the ordinary thing it is
+                when a type has changed. Anything else that is raised is
+                a miss as well, and is told to the cache's observers as
+                an error and logged.
         """
         ...
 
@@ -81,9 +89,15 @@ class JSONSerializer:
     model as the model, a dataclass as the dataclass, a `dict[int, str]`
     with its keys as numbers. Its fingerprint is taken from the type's JSON
     schema, so a model that gains, loses or changes a field no longer reads
-    what the old one kept. Pydantic is imported when a type is first
-    declared; FastAPI installs it, and so does
+    what the old one kept. Pydantic 2.7 or newer is imported when a type is
+    first declared; a recent FastAPI installs it, and so does
     `pip install "paceapi[pydantic]"`.
+
+    A value is kept only if it reads back equal to itself, which is checked
+    when it is set. One that would not is refused there: a model with a
+    `SecretStr`, which is written masked; a field with `exclude=True` that
+    holds something; an instance of a subclass of the declared type; a
+    class with no `__eq__` of its own.
 
     A value declared with no type is plain JSON: text, numbers, true and
     false, `None`, and lists and dictionaries of those. A tuple comes back
@@ -115,8 +129,8 @@ class JSONSerializer:
         """Write a value as JSON.
 
         Raises:
-            TypeError: If JSON cannot write it, or it is not of the
-                declared type.
+            TypeError: If JSON cannot write it, it is not of the declared
+                type, or it would not read back equal to itself.
         """
         if kind is not None:
             return self._for(kind).dump(value)
@@ -130,7 +144,8 @@ class JSONSerializer:
                 "false, None, and lists and dictionaries of those, or pass type= for a value "
                 "with a type of its own, such as a Pydantic model or a dataclass."
             )
-            raise TypeError(msg) from error
+            # Not chained: from Python 3.14 json's error notes which key it had reached.
+            raise TypeError(msg) from None
 
     def loads(self, data: bytes, kind: type[object] | None) -> object:
         """Read a value back from JSON, as the declared type if there is one.
@@ -165,7 +180,9 @@ class PickleSerializer:
 
     Pickle cannot tell that a class has changed since a value was kept.
     When one does, raise the namespace's `schema` number. A value whose
-    class is gone, or that cannot be unpickled, is a miss.
+    class is gone, or that cannot be unpickled, is a miss. A declared type
+    is not checked: `type=` tells a type checker what comes back, and
+    nothing makes it so.
 
     Warning:
         Unpickling runs code. Whoever can write to the cache's store can

@@ -606,5 +606,10 @@ async def test_typed_cache_values_have_the_documented_types() -> None:
     async def make_text() -> str:
         return "Ada"
 
+    # A type that `make` does not return: mypy refuses it, pyright takes the two together,
+    # and either way it is refused when it runs.
+    with pytest.raises(TypeError, match="cannot be kept as the str it was declared as"):
+        await users.get_or_set("profile", make, type=str)  # type: ignore[arg-type]
+
     # With no type declared, what comes back is whatever the serializer read.
     assert_type(await users.get_or_set("name", make_text, ttl=10), object)

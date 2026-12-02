@@ -241,6 +241,10 @@ class Namespace:
                 value = codec.unpack(data)
             except ValueError:
                 pass  # kept by something else, or for another shape: as good as nothing
+            except Exception as error:  # noqa: BLE001 - what cannot be read is a miss
+                # Damaged, or a serializer that failed in a way of its own. Raising it
+                # would make every read of this value an error until its time is up.
+                self._backend.failed(where.about, "get", error, what="serializer")
             else:
                 self._backend.tell(where.about, "hit")
                 return True, value, seen

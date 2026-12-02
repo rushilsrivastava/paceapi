@@ -80,7 +80,7 @@ test = [
     # Only the tests read what was counted, which takes the SDK.
     "opentelemetry-sdk>=1.20.0",
     # The extra's floor where that release has wheels, and on each later Python
-    # the first release that was built for it.
+    # a release that has them for every platform the tests are run on.
     "pydantic>=2.7.0; python_version < '3.13'",
     "pydantic>=2.9.0; python_version == '3.13'",
     "pydantic>=2.12.0; python_version == '3.14'",

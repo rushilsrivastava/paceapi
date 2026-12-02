@@ -1,6 +1,7 @@
 """How a cache writes its values: a stamp of what wrote them, and any serializer."""
 
 import dataclasses
+import logging
 import sys
 import types
 
@@ -8,6 +9,7 @@ import pytest
 
 from paceapi import Cache, MemoryStore
 from paceapi.cache.serializers import JSONSerializer, PickleSerializer, Serializer
+from paceapi.observe import CacheErrorEvent, CacheEvent
 from paceapi.testing import FrozenClock
 
 pytestmark = pytest.mark.anyio
@@ -32,7 +34,9 @@ async def test_a_value_under_another_schema_number_is_a_miss() -> None:
     first, second = cache.namespace("n"), cache.namespace("n", schema=2)
     await first.set("a", "old meaning")
     assert await second.get("a") is None
+    await first.scope(7).set("a", "old meaning")
     assert await second.scope(7).get("a") is None  # a scope keeps its namespace's number
+    assert await first.scope(7).get("a") == "old meaning"
     await second.set("a", "new meaning")
     assert await second.get("a") == "new meaning"
     assert await first.get("a") is None
@@ -95,7 +99,9 @@ async def test_bytes_under_the_right_stamp_that_cannot_be_read_are_a_miss(real: 
     )
 
 
-async def test_a_pickle_of_a_class_that_has_gone_is_a_miss() -> None:
+async def test_a_pickle_of_a_class_that_has_gone_is_a_miss(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     module = types.ModuleType("gone_tomorrow")
     sys.modules["gone_tomorrow"] = module
     try:
@@ -104,7 +110,9 @@ async def test_a_pickle_of_a_class_that_has_gone_is_a_miss() -> None:
         await things.set("it", module.Thing())
         assert type(await things.get("it")).__name__ == "Thing"
         module.__dict__.pop("Thing")
-        assert await things.get("it", default="missing") == "missing"
+        with caplog.at_level(logging.ERROR, logger="paceapi"):
+            assert await things.get("it", default="missing") == "missing"
+        assert caplog.records == []  # what a deploy does every day, and no failure
     finally:
         del sys.modules["gone_tomorrow"]
 
@@ -196,6 +204,81 @@ def test_the_serializers_say_what_they_are() -> None:
     assert PickleSerializer().name == "pickle"
     assert JSONSerializer().fingerprint(None) == "-"
     assert PickleSerializer().fingerprint(Point) == "-"
+
+
+class Breaking:
+    """A serializer whose reading fails in a way of its own, as one that unpacks bytes may."""
+
+    name = "breaking"
+
+    def fingerprint(self, kind: type[object] | None) -> str:
+        return "-"
+
+    def dumps(self, value: object, kind: type[object] | None) -> bytes:
+        return b"cut short"
+
+    def loads(self, data: bytes, kind: type[object] | None) -> object:
+        msg = "incomplete or truncated stream"
+        raise EOFError(msg)
+
+
+class Listening:
+    def __init__(self) -> None:
+        self.outcomes: list[str] = []
+        self.errors: list[CacheErrorEvent] = []
+
+    def on_cache(self, event: CacheEvent) -> None:
+        self.outcomes.append(event.outcome)
+
+    def on_cache_error(self, event: CacheErrorEvent) -> None:
+        self.errors.append(event)
+
+
+async def test_a_value_that_cannot_be_read_for_any_reason_is_a_miss_and_is_told(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # One damaged value must not make every read of it an error until its time is up.
+    listening = Listening()
+    things = Cache(ttl=60, serializer=Breaking(), observers=[listening]).namespace("thing")
+    await things.set("it", "whole")
+    with caplog.at_level(logging.ERROR, logger="paceapi"):
+        assert await things.get("it", "missing") == "missing"
+    assert "The cache's serializer failed on get." in caplog.records[0].getMessage()
+    assert listening.outcomes == ["set", "miss"]
+    (told,) = listening.errors
+    assert (told.namespace, told.resource, told.operation) == ("thing", "it", "get")
+    assert isinstance(told.error, EOFError)
+
+    async def make() -> object:
+        return "made"
+
+    with pytest.raises(EOFError):  # reading back what it has just written: a broken serializer
+        await things.get_or_set("it", make)
+
+
+async def test_json_nested_too_deeply_to_read_is_a_miss() -> None:
+    store = MemoryStore()
+    await Cache(store, ttl=60, serializer=Deep()).namespace("n").set("a", 1)
+    assert await Cache(store, ttl=60).namespace("n").get("a", "missing") == "missing"
+
+
+class Deep(PassingItselfOff):
+    """Writes, under JSON's name, lists inside lists further down than Python will follow."""
+
+    def __init__(self) -> None:
+        super().__init__("json")
+
+    def dumps(self, value: object, kind: type[object] | None) -> bytes:
+        return b"[" * 200_000 + b"]" * 200_000
+
+
+async def test_a_refusal_by_json_does_not_carry_what_json_said_about_the_value() -> None:
+    things = Cache(ttl=60).namespace("thing")
+    with pytest.raises(TypeError) as refused:
+        await things.set("it", {"s3cret-key": Login("ada", "s3cret")})
+    # From Python 3.14, json's own error notes which dictionary key it was at.
+    assert refused.value.__cause__ is None
+    assert refused.value.__suppress_context__
 
 
 # Carried from the review of the cache core

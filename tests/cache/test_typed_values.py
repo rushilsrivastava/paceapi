@@ -1,6 +1,7 @@
 """Values that come back as the type they were declared with."""
 
 import dataclasses
+import datetime as dt
 import importlib
 import importlib.abc
 import sys
@@ -10,7 +11,15 @@ from importlib.machinery import ModuleSpec
 from typing import Annotated, cast
 
 import pytest
-from pydantic import BaseModel, create_model
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    Json,
+    SecretStr,
+    create_model,
+    field_validator,
+)
 
 from paceapi import Cache, MemoryStore
 from paceapi.cache.serializers import JSONSerializer, PickleSerializer
@@ -140,11 +149,119 @@ async def test_a_value_that_is_not_of_its_declared_type_is_refused() -> None:
     assert await users.get("profile", type=Profile) is None
 
 
+class Camel(BaseModel):
+    user_name: str = Field(alias="userName")
+
+
+async def test_a_model_with_aliases_comes_back_as_itself() -> None:
+    users = Cache(ttl=60).namespace("user")
+    await users.set("who", Camel(userName="ada"), type=Camel)
+    assert await users.get("who", type=Camel) == Camel(userName="ada")
+
+
+class WithSecret(BaseModel):
+    name: str
+    token: SecretStr
+
+
+class WithHidden(BaseModel):
+    name: str
+    note: str = Field(default="", exclude=True)
+
+
+class Admin(Profile):
+    can_delete: bool = True
+
+
+class Cents(BaseModel):
+    amount: int
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def from_whole_units(cls, value: int) -> int:
+        return value * 100  # which is applied again to what it wrote
+
+
+COMES_BACK_WRONG = [
+    (Profile, None),
+    (float, float("nan")),
+    (float | None, float("nan")),
+    (WithSecret, WithSecret(name="ada", token=SecretStr("s3cret"))),
+    (WithHidden, WithHidden(name="ada", note="s3cret")),
+    (Profile, Admin(name="ada")),
+    (Cents, Cents(amount=5)),
+    (dict[str, object], {"when": dt.date(2026, 12, 1)}),
+]
+
+
+@pytest.mark.parametrize(("kind", "value"), COMES_BACK_WRONG, ids=lambda case: type(case).__name__)
+async def test_a_value_that_would_not_come_back_as_it_went_in_is_refused(
+    kind: type[object], value: object
+) -> None:
+    # Kept all the same, some of these could never be read again and the rest would be
+    # read as something else: a secret as asterisks, an admin as anyone.
+    things = Cache(ttl=60).namespace("thing")
+    with pytest.raises(TypeError, match=r"cannot be kept as the .* it was declared as") as refused:
+        await things.set("it", value, type=kind)
+    assert "s3cret" not in str(refused.value)
+    assert refused.value.__cause__ is None
+    assert refused.value.__context__ is None
+
+    async def make() -> object:
+        return value
+
+    with pytest.raises(TypeError, match=r"cannot be kept as the .* it was declared as"):
+        await things.get_or_set("it", make, type=kind)
+    assert await things.get("it", "nothing", type=kind) == "nothing"
+
+
+class Wrapped(BaseModel):
+    payload: Json[list[int]]  # given as JSON text, and held as what the text says
+
+
+async def test_a_value_that_is_kept_comes_back_equal_to_it() -> None:
+    things = Cache(ttl=60).namespace("thing")
+    hidden = WithHidden(name="ada")  # nothing in the field that is left out
+    await things.set("hidden", hidden, type=WithHidden)
+    assert await things.get("hidden", type=WithHidden) == hidden
+    wrapped = Wrapped.model_validate({"payload": "[1, 2]"})
+    await things.set("wrapped", wrapped, type=Wrapped)
+    assert await things.get("wrapped", type=Wrapped) == wrapped
+
+
+def account_before() -> type[BaseModel]:
+    class Account(BaseModel):
+        model_config = ConfigDict(populate_by_name=True)
+        name: str
+        is_admin: bool = Field(default=False, alias="isAdmin")
+
+    return Account
+
+
+def account_after() -> type[BaseModel]:
+    class Account(BaseModel):  # the field renamed, and written under the name it always had
+        model_config = ConfigDict(populate_by_name=True)
+        name: str
+        admin: bool = Field(default=False, alias="isAdmin")
+
+    return Account
+
+
+async def test_a_field_renamed_under_the_same_alias_is_still_read_as_it_was_kept() -> None:
+    # The two have one schema, and so one fingerprint. What was kept has to carry the
+    # alias, or the renamed field would be filled in with its default.
+    old, new = account_before(), account_after()
+    assert JSONSerializer().fingerprint(old) == JSONSerializer().fingerprint(new)
+    users = Cache(ttl=60).namespace("user")
+    await users.set("account", old(name="Ada", is_admin=True), type=old)
+    assert await users.get("account", type=new) == new(name="Ada", admin=True)
+
+
 async def test_a_refusal_names_the_type_and_does_not_show_the_value() -> None:
     users = Cache(ttl=60).namespace("user")
     with pytest.raises(TypeError) as refused:
         await users.set("profile", {"password": "s3cret"}, type=Profile)
-    assert str(refused.value) == "A dict cannot be kept as the Profile it was declared as."
+    assert str(refused.value).startswith("A dict cannot be kept as the Profile it was declared as.")
     assert "s3cret" not in str(refused.value)
 
 
@@ -229,15 +346,16 @@ async def test_a_type_that_cannot_be_a_dictionary_key_still_works() -> None:
 class Refusing(importlib.abc.MetaPathFinder):
     """Makes importing Pydantic fail the way it does when a module cannot be found."""
 
-    def __init__(self, missing: str) -> None:
+    def __init__(self, missing: str, error: type[ImportError] = ModuleNotFoundError) -> None:
         self._missing = missing
+        self._error = error
 
     def find_spec(
         self, fullname: str, path: Sequence[str] | None, target: types.ModuleType | None = None
     ) -> ModuleSpec | None:
         if fullname.split(".", maxsplit=1)[0] in {"pydantic", "pydantic_core"}:
             msg = f"No module named {self._missing!r}"
-            raise ModuleNotFoundError(msg, name=self._missing)
+            raise self._error(msg, name=self._missing)
         return None
 
 
@@ -267,10 +385,43 @@ async def test_pydantic_1_says_what_to_install_too(monkeypatch: pytest.MonkeyPat
         await Cache(ttl=60).namespace("thing").get("it", type=int)
 
 
-async def test_a_pydantic_missing_one_of_its_own_dependencies_says_which(
-    monkeypatch: pytest.MonkeyPatch,
+def a_pydantic_that_says_it_is(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
+    """Have the Pydantic that is installed give another version, and be looked at afresh."""
+    monkeypatch.delitem(sys.modules, "paceapi.cache._pydantic", raising=False)
+    monkeypatch.setattr("pydantic.VERSION", version)
+
+
+@pytest.mark.parametrize("version", ["2.6.4", "2.0", "1.10.13"])
+async def test_a_pydantic_older_than_the_oldest_that_works_says_so(
+    monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    # 2.0 to 2.6 have everything this imports, and cannot refuse a value of the wrong type.
+    a_pydantic_that_says_it_is(monkeypatch, version)
+    with pytest.raises(ImportError) as raised:
+        await Cache(ttl=60).namespace("thing").get("it", type=int)
+    assert str(raised.value) == (
+        "Values with a declared type need Pydantic 2.7 or newer. "
+        f"Install it with: pip install 'paceapi[pydantic]' This is Pydantic {version}."
+    )
+
+
+@pytest.mark.parametrize("version", ["2.7.0", "2.10.0b1", "3.0.1"])
+async def test_the_oldest_pydantic_that_works_and_any_newer_are_taken(
+    monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    a_pydantic_that_says_it_is(monkeypatch, version)
+    things = Cache(ttl=60).namespace("thing")
+    await things.set("it", 3, type=int)
+    assert await things.get("it", type=int) == 3
+
+
+@pytest.mark.parametrize("error", [ModuleNotFoundError, ImportError])
+async def test_a_pydantic_whose_own_dependency_is_missing_or_too_old_says_which(
+    monkeypatch: pytest.MonkeyPatch, error: type[ImportError]
 ) -> None:
     forget_pydantic(monkeypatch)
-    monkeypatch.setattr(sys, "meta_path", [Refusing("typing_extensions"), *sys.meta_path])
-    with pytest.raises(ModuleNotFoundError, match="typing_extensions"):
+    refusing = Refusing("typing_extensions", error)
+    monkeypatch.setattr(sys, "meta_path", [refusing, *sys.meta_path])
+    with pytest.raises(error, match="typing_extensions") as raised:
         await Cache(ttl=60).namespace("thing").get("it", type=int)
+    assert "paceapi[pydantic]" not in str(raised.value)
