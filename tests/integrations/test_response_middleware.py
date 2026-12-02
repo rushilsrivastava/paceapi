@@ -282,6 +282,44 @@ def test_what_is_kept_is_invalidated_through_the_namespace() -> None:
         assert client.get("/count").json() == 2
 
 
+def test_with_a_key_what_is_kept_is_invalidated_for_one_caller_or_for_all() -> None:
+    # Each caller's responses are filed under that caller. The resource of nobody in
+    # particular is not theirs, so invalidating it alone leaves them as they are.
+    kept, app = Kept(), FastAPI()
+    by_key = RequestHeader("X-API-Key")
+    options = {"namespace": kept.pages, "resource": "public", "scope": by_key}
+    app.add_middleware(ResponseCacheMiddleware, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+    @app.get("/count")
+    async def count() -> int:
+        return kept.called()
+
+    @app.post("/forget/{what}")
+    async def forget(what: str, request: Request) -> None:
+        if what == "nobodys":
+            await kept.pages.invalidate("public")
+        elif what == "mine":
+            whose = await by_key(request)
+            assert whose is not None
+            await kept.pages.scope(whose).invalidate("public")
+        else:
+            await kept.pages.invalidate()
+
+    ada, grace = {"X-API-Key": "ada"}, {"X-API-Key": "grace"}
+
+    def counts(client: TestClient) -> list[int]:
+        return [client.get("/count", headers=who).json() for who in (ada, grace)]
+
+    with TestClient(app) as client:
+        assert counts(client) == [1, 2]
+        client.post("/forget/nobodys")
+        assert counts(client) == [1, 2]
+        client.post("/forget/mine", headers=ada)
+        assert counts(client) == [3, 2]
+        client.post("/forget/everyones")
+        assert counts(client) == [4, 5]
+
+
 @pytest.mark.parametrize(
     ("options", "message"),
     [

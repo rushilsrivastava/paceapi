@@ -30,7 +30,9 @@ class ResponseCacheMiddleware:
     It answers before the app is reached, and so before anything in the
     app has asked who the request is from. So it is for what is the same
     for everyone. A request that carries `Authorization` or a cookie is
-    passed on, and nothing is read or kept for it.
+    passed on, and nothing is read or kept for it. Nothing in the app
+    sees a request that is answered from here, a limit on its route
+    included: a limit that is to count every request goes outside this.
 
     **It knows a caller only by those two headers.** If your app tells
     callers apart by anything else, an `X-API-Key` header for one, name it
@@ -54,6 +56,12 @@ class ResponseCacheMiddleware:
     kept for it runs out. Keep `ttl` short, or keep such routes on the
     endpoint, where a response is looked for after the route's
     dependencies have run.
+
+    Each caller's responses are filed under that caller, so
+    `namespace.invalidate(resource)` does not reach them. Invalidate one
+    caller's with `namespace.scope(whose).invalidate(resource)`, where
+    `whose` is what the key gives for them, and everyone's with
+    `namespace.invalidate()`.
 
     Only GET is kept. A response is told by the host and path that were
     asked for, the query, and the request headers named in `vary`. It is
@@ -84,6 +92,7 @@ class ResponseCacheMiddleware:
         namespace: Where the responses are kept.
         resource: What they are filed under, for
             [`invalidate`][paceapi.cache.namespace.Namespace.invalidate].
+            With `scope`, under each caller: see above.
         ttl: How many seconds to keep a response, if not the namespace's
             own.
         scope: Who a request is from: a key, as a limit's, called with the
