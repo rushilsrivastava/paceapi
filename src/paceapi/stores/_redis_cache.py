@@ -105,7 +105,8 @@ class RedisCache:
         if renew is not None and seen is not None:
             raise ValueError(RENEW_WITH_SEEN)
         encoding = self._server.reads_as
-        if encoding is not None and not _is_text(value, encoding):
+        # With no time to live a write is a removal: what it carries is never kept.
+        if ttl > 0 and encoding is not None and not _is_text(value, encoding):
             raise ValueError(_NOT_TEXT)
         near = self._near(key, tokens)
         if renew is not None and not near[tokens.index(renew)]:

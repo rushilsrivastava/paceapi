@@ -15,9 +15,10 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocket
 
-from paceapi import Cache, ClientIP, RequestHeader, client_ip
+from paceapi import Cache, ClientIP, RequestHeader, client_ip, combine, first_of
 from paceapi.integrations.starlette import ResponseCacheMiddleware
-from tests.integrations.responses import BYPASSED, MADE, STORED, Kept
+from tests.integrations.responses import BYPASSED, MADE, STORED, Kept, Watching
+from tests.integrations.test_response_kept import Down
 
 
 def by_tenant_header(x_tenant: Annotated[str | None, Header()] = None) -> str | None:
@@ -292,6 +293,13 @@ def test_what_is_kept_is_invalidated_through_the_namespace() -> None:
         ({"scope": by_tenant_header}, "by_tenant_header needs more than the connection"),
         ({"scope": client_ip}, "an address does not say whose a response is"),
         ({"scope": ClientIP(trusted_proxies=["10.0.0.1"])}, "an address does not say whose"),
+        # An address behind another key is an address all the same, for whoever that names nobody.
+        ({"scope": first_of(RequestHeader("X-API-Key"), client_ip)}, "an address does not say"),
+        (
+            {"scope": first_of(RequestHeader("X-A"), first_of(RequestHeader("X-B"), ClientIP()))},
+            "an address does not say whose",
+        ),
+        ({"scope": combine(client_ip, ClientIP())}, "an address does not say whose"),
         ({"credentials": "Authorization"}, "credentials must be a list of header names"),
         ({"credentials": [b"Authorization"]}, "credentials must be a list of header names"),
         ({"resource": ""}, "resource"),
@@ -649,3 +657,95 @@ def test_an_app_that_starts_twice_or_sends_a_body_first_is_passed_on_as_it_is() 
         "start",
         "body",  # the second: its early body passed on, and then a response like any other
     ]
+
+
+def test_a_key_that_names_the_user_may_name_their_address_as_well() -> None:
+    # Joined to what names the user, an address only tells more apart.
+    kept = Kept()
+    api_key = RequestHeader("X-API-Key")
+    for key in (
+        combine(api_key, client_ip),
+        first_of(api_key, RequestHeader("Authorization")),
+        combine(first_of(api_key, client_ip), RequestHeader("X-Tenant")),
+    ):
+        with TestClient(site(kept, scope=key)) as client:
+            assert client.get("/hello/ada").headers["cache-status"] == BYPASSED  # nobody named
+
+
+def test_a_caller_with_none_of_a_keys_headers_is_never_told_by_their_address() -> None:
+    # Two users behind one address, signed in by cookie, and a key that would have fallen
+    # back to the address for both: the second would have been sent the first one's page.
+    kept = Kept()
+    with pytest.raises(TypeError, match="an address does not say whose a response is"):
+        site(kept, scope=first_of(RequestHeader("X-API-Key"), client_ip)).build_middleware_stack()
+
+
+def test_with_a_key_what_is_passed_on_says_it_is_for_one_caller_too() -> None:
+    # Too long to keep, not found, nobody named: made for one caller all the same, and no
+    # cache on the way is to keep it for another.
+    kept = Kept()
+    ada = {"Authorization": "Bearer ada"}
+    with TestClient(site(kept, scope=RequestHeader("Authorization"), max_body=2000)) as client:
+        assert client.get("/big", headers=ada).headers["cache-control"] == "private"
+        assert client.get("/stream", headers=ada).headers["cache-control"] == "private"
+        assert client.get("/missing", headers=ada).headers["cache-control"] == "private"
+        assert client.get("/hello/ada").headers["cache-control"] == "private"  # nobody named
+        asked = {**ada, "Cache-Control": "no-store"}
+        assert client.get("/hello/ada", headers=asked).headers["cache-control"] == "private"
+    with TestClient(site(kept, max_body=2000)) as client:  # kept for anyone: nothing is added
+        assert "cache-control" not in client.get("/big").headers
+        assert "cache-control" not in client.get("/missing").headers
+
+
+@pytest.mark.parametrize(
+    ("theirs", "sent"),
+    [
+        ([(b"Cache-Control", b"max-age=60")], b"max-age=60, private"),
+        ([(b"cache-control", b"max-age=60"), (b"cache-control", b"no-transform")], None),
+        ([(b"cache-control", b"PRIVATE, max-age=60")], b"PRIVATE, max-age=60"),
+    ],
+)
+def test_with_a_key_private_is_added_to_what_a_passed_on_response_says_of_itself(
+    theirs: list[tuple[bytes, bytes]], sent: bytes | None
+) -> None:
+    kept = Kept()
+    got, send, receive = record()
+    start: Message = {
+        "type": "http.response.start",
+        "status": 200,
+        "headers": [(b"set-cookie", b"session=ada"), *theirs],  # so it is not kept
+    }
+    app = through(raw(start, {"type": "http.response.body", "body": b"hers"}), kept, scope=by_key)
+    scope: Scope = {**SCOPE, "headers": [(b"x-api-key", b"ada")]}
+    anyio.run(app, scope, receive, send)
+    said = [value for name, value in got[0]["headers"] if name.lower() == b"cache-control"]
+    assert said == [sent or b"max-age=60, no-transform, private"]
+    assert (b"set-cookie", b"session=ada") in got[0]["headers"]
+
+
+by_key = RequestHeader("X-API-Key")
+
+
+def test_with_a_store_that_cannot_be_read_a_response_is_not_held() -> None:
+    # Nothing can be kept without the store, so there is nothing to hold a response for:
+    # held, every client would wait for the last byte of every response while it is down.
+    watching = Watching()
+    pages = Cache(Down(), ttl=60, observers=[watching]).namespace("page")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - a double
+    sent, send, receive = record()
+    seen: list[int] = []
+    first: Message = {"type": "http.response.body", "body": b"some ", "more_body": True}
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send(first)
+        seen.append(len(sent))  # how much had reached the client while more was to come
+        await send({"type": "http.response.body", "body": b"more"})
+
+    kept_by = ResponseCacheMiddleware(app, namespace=pages, resource="raw")
+    anyio.run(kept_by, SCOPE, receive, send)
+    anyio.run(kept_by, {**SCOPE, "headers": [(b"cache-control", b"no-cache")]}, receive, send)
+    assert seen == [2, 5]
+    assert sent[1] == first
+    assert (b"cache-status", MADE.encode()) in sent[0]["headers"]
+    assert (b"cache-status", b"paceapi; fwd=request") in sent[3]["headers"]
+    assert {told.operation for told in watching.errors} == {"get"}

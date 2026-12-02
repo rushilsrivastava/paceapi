@@ -12,7 +12,7 @@ from paceapi.cache.namespace import Namespace
 from paceapi.integrations._held import Held, saying
 from paceapi.integrations._kept_responses import all_of, may_be_kept
 from paceapi.integrations._responses import route_of
-from paceapi.keys import ClientIP, Key, resolve, takes_connection
+from paceapi.keys import Key, address_alone, resolve, takes_connection
 
 _EVENTS = "text/event-stream"
 """The content type of a response that is sent a piece at a time for as long as it lasts."""
@@ -44,6 +44,16 @@ class ResponseCacheMiddleware:
     with `Cache-Control: private`. The key decides alone then: the
     headers above are no longer looked at, so it must name the user, as a
     token or an API key does, and never an address many users share.
+
+    **The key is taken at its word, and the app is not asked again.**
+    Whoever sends what the key reads is sent what is kept under it. So
+    read something only that caller can send, a token or a session
+    cookie, and never a name anyone can claim, such as a user id in a
+    header. And a kept response is sent without your app's own checks: a
+    token that has been revoked since is still answered until what is
+    kept for it runs out. Keep `ttl` short, or keep such routes on the
+    endpoint, where a response is looked for after the route's
+    dependencies have run.
 
     Only GET is kept. A response is told by the host and path that were
     asked for, the query, and the request headers named in `vary`. It is
@@ -137,23 +147,39 @@ class ResponseCacheMiddleware:
             whose = named if named and named.strip() else None
         elif any(name in request.headers for name in self._credentials):
             # Made for whoever it names, perhaps. Kept, it would be sent to everyone.
-            await self._app(scope, receive, _marking(send, "bypass"))
+            await self._app(scope, receive, _marking(send, self._passed("bypass")))
             return
         kept, asking = await self._route.look(request, None, {"request": request, "whose": whose})
         if asking is None:
             await cast("Response", kept)(scope, receive, send)
             return
-        if asking.target is None:
-            await self._app(scope, receive, _marking(send, asking.come))
+        if asking.target is None or asking.seen is None:
+            # Nothing is kept for this request, or the store could not be read and nothing
+            # can be: there is nothing to hold its response for.
+            await self._app(scope, receive, _marking(send, self._passed(asking.come)))
             return
 
         async def whole(response: Response) -> None:
             answer = await self._route.keep(asking, response, request, None, ())
             await cast("Response", answer)(scope, receive, send)
 
-        held = Held(send, self._most, asking.come, self._worth_holding(whose), whole)
+        passed = self._passed(asking.come)
+        held = Held(send, self._most, passed, self._worth_holding(whose), whole)
         await self._app(scope, receive, held.send)
         await held.over()
+
+    def _passed(self, come: Come) -> Callable[[Message], Message]:
+        """Make what marks the start of a response that is passed on and not kept.
+
+        It says how the response was come by. With a `scope` it also says the
+        response is for one caller, as a kept one does: it was made for
+        whoever the key names, whether or not it could be kept.
+        """
+
+        def marked(start: Message) -> Message:
+            return saying(start, cache_status(come), private=self._key is not None)
+
+        return marked
 
     def _worth_holding(
         self, whose: str | None
@@ -191,12 +217,12 @@ def _asked_for(request: Request) -> list[str]:
     ]
 
 
-def _marking(send: Send, come: Come) -> Send:
-    """Make what sends an app's response on, saying in `Cache-Status` how it was come by."""
+def _marking(send: Send, passed: Callable[[Message], Message]) -> Send:
+    """Make what sends an app's response on, with its start marked as one passed on."""
 
     async def marked(message: Message) -> None:
         if message["type"] == "http.response.start":
-            message = saying(message, cache_status(come))
+            message = passed(message)
         await send(message)
 
     return marked
@@ -219,11 +245,12 @@ def _a_key(given: object) -> Key | None:
         msg = f"scope must be a key, something to call with the request; got {given!r}."
         raise TypeError(msg)
     key = cast("Key", given)
-    if isinstance(key, ClientIP):
+    if address_alone(key):
         msg = (
             "scope must say whose a response is, and an address does not say whose a response "
             "is: everyone behind it would be sent the first one's. Use a key that names the "
-            "user, such as RequestHeader('X-API-Key')."
+            "user, such as RequestHeader('X-API-Key'), and does not fall back to an address "
+            "for whoever it names nobody for, as first_of(..., client_ip) does."
         )
         raise TypeError(msg)
     if not takes_connection(key):

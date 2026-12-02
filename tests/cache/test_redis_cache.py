@@ -13,8 +13,7 @@ from paceapi import Cache, Limiter
 from paceapi.cache.serializers import PickleSerializer
 from paceapi.observe import CacheErrorEvent, CacheEvent
 from paceapi.stores.redis import RedisStore
-from tests.stores.conftest import cluster_client, prefix, redis_client
-from tests.stores.servers import SERVERS, address
+from tests.stores.conftest import cluster_client, decoding, prefix, redis_client
 
 pytestmark = pytest.mark.anyio
 
@@ -221,7 +220,6 @@ async def test_through_a_client_that_decodes_replies_a_pickle_is_made_each_time_
     prefix: str,
 ) -> None:
     # Such a client could never hand the pickle back. Kept, it would only take up room.
-    client = Redis.from_url(address("redis8", SERVERS["redis8"]), decode_responses=True)  # pyright: ignore[reportUnknownMemberType]
     told: list[CacheErrorEvent] = []
 
     class Listening:
@@ -230,7 +228,7 @@ async def test_through_a_client_that_decodes_replies_a_pickle_is_made_each_time_
         def on_cache_error(self, event: CacheErrorEvent) -> None:
             told.append(event)
 
-    try:
+    async with decoding() as client:
         cache = Cache(
             RedisStore(client),
             prefix=prefix,
@@ -250,5 +248,3 @@ async def test_through_a_client_that_decodes_replies_a_pickle_is_made_each_time_
         assert [(event.operation, type(event.error)) for event in told] == [("set", ValueError)] * 2
         with pytest.raises(ValueError, match="decode_responses=True"):
             await points.set("origin", Point(0, 0))  # asked for outright, it is refused out loud
-    finally:
-        await client.aclose()

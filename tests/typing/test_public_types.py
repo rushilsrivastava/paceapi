@@ -45,7 +45,7 @@ from paceapi.clock import Clock
 from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
 from paceapi.integrations.otel import OTelObserver
 from paceapi.integrations.starlette import PaceMiddleware, ResponseCacheMiddleware, limited
-from paceapi.keys import ConnectionKey, Key, resolve, takes_connection
+from paceapi.keys import ConnectionKey, Key, address_alone, resolve, takes_connection
 from paceapi.observe import (
     CacheErrorEvent,
     CacheEvent,
@@ -370,6 +370,7 @@ async def test_keys_have_the_documented_types() -> None:
     assert_type(await paceapi.authenticated_user(connection), str | None)
     assert_type(await resolve(first_of(tenant, client_ip), connection), str | None)
     assert_type(takes_connection(client_ip), bool)
+    assert_type(address_alone(first_of(tenant, client_ip)), bool)
 
 
 def test_limits_have_the_documented_types() -> None:

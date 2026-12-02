@@ -240,6 +240,33 @@ def takes_connection(key: Key) -> bool:
     return takes_one_connection(key)
 
 
+def address_alone(key: Key) -> bool:
+    """Whether a key can name a caller by nothing but an address.
+
+    [`client_ip`][paceapi.keys.client_ip] does. So does
+    `first_of(user_key, client_ip)`, for every caller that `user_key`
+    names nobody for. `combine(user_key, client_ip)` does not: it names
+    nobody unless `user_key` does.
+
+    An address is enough to count requests by. It does not say whose a
+    response is, since many callers can share one, and what keeps a
+    response for each caller asks this of its key.
+
+    Args:
+        key: The key to look at.
+
+    Returns:
+        `True` if some caller could be named by an address and nothing
+        more. A function of your own is taken not to.
+    """
+    if isinstance(key, ClientIP):
+        return True
+    if isinstance(key, _Composed):
+        alone = [address_alone(part) for part in key.keys]
+        return any(alone) if key.verb == "first_of" else all(alone)
+    return False
+
+
 def first_of(*keys: Key) -> Key:
     """Use the first of several keys that names the caller.
 
@@ -311,7 +338,7 @@ class _Composed:
             msg = "Composing keys needs at least two keys."
             raise TypeError(msg)
         self.keys = keys
-        self._verb = verb
+        self.verb = verb
         self._choose = choose
 
     def __repr__(self) -> str:
@@ -322,7 +349,7 @@ class _Composed:
             else getattr(key, "__name__", type(key).__name__)
             for key in self.keys
         ]
-        return f"{self._verb}({', '.join(names)})"
+        return f"{self.verb}({', '.join(names)})"
 
     @property
     def __signature__(self) -> inspect.Signature:

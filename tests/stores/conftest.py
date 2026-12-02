@@ -5,7 +5,8 @@ then fails.
 """
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 
 import pytest
 from redis.asyncio import Redis, RedisCluster
@@ -43,3 +44,25 @@ async def cluster_client(anyio_backend: str) -> AsyncIterator[RedisCluster]:
         pytest.skip("the cluster is not running; start it with `just services`")
     yield client
     await client.aclose()
+
+
+@asynccontextmanager
+async def decoding(
+    where: str = "redis8", *, encoding: str = "utf-8"
+) -> AsyncGenerator[Redis | RedisCluster]:
+    """A client that decodes replies. A server that is not running skips the test, as above."""
+    client: Redis | RedisCluster
+    if where == "cluster":
+        client = RedisCluster.from_url(address("cluster", CLUSTER), decode_responses=True)
+    else:
+        client = Redis.from_url(  # pyright: ignore[reportUnknownMemberType]
+            address(where, SERVERS[where]), decode_responses=True, encoding=encoding
+        )
+    try:
+        try:
+            await client.get("paceapi:is-anyone-there")
+        except (RedisError, RedisClusterException, OSError):
+            pytest.skip(f"{where} is not running; start it with `just services`")
+        yield client
+    finally:
+        await client.aclose()
