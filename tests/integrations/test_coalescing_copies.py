@@ -436,8 +436,9 @@ async def test_a_body_in_pieces_is_kept_back_until_it_is_whole_and_then_sent_to_
 
 
 async def test_a_response_with_something_in_it_that_cannot_be_copied_is_not_shared() -> None:
+    # Every byte it said it had, and then a file for the server to send as well.
     file: Message = {"type": "http.response.pathsend", "path": "/srv/report.pdf"}
-    inner = InPieces(START, piece(b"made", more=True), file)
+    inner = InPieces(START, piece(b"made now", more=True), file)
     first, second = Recorded(), Recorded()
     app = CoalescingMiddleware(inner)
     one = asyncio.create_task(app(request_for(), nothing_more, first.take))
@@ -448,7 +449,7 @@ async def test_a_response_with_something_in_it_that_cannot_be_copied_is_not_shar
     await asyncio.gather(one, other)
     assert inner.calls == 2  # the one that waited asked for itself
     for sent in (first, second):  # and each was sent what the app sent, in its order
-        assert sent.messages == [START, piece(b"made", more=True), file]
+        assert sent.messages == [START, piece(b"made now", more=True), file]
 
 
 async def test_what_an_app_sends_before_its_response_is_passed_on_and_is_no_part_of_it() -> None:
@@ -483,3 +484,53 @@ async def test_what_was_kept_back_of_a_body_that_never_ended_is_sent_to_its_call
     await asyncio.gather(one, other)
     assert inner.calls == 2
     assert first.messages == [START, piece(b"made", more=True)]
+
+
+async def test_a_body_that_outgrows_what_it_said_is_let_go_at_once() -> None:
+    inner = InPieces(START, piece(b"x" * 11, more=True), piece(b"y", more=False))
+    first, second = Recorded(), Recorded()
+    app = CoalescingMiddleware(inner)
+    one = asyncio.create_task(app(request_for(), nothing_more, first.take))
+    other = asyncio.create_task(app(request_for(), nothing_more, second.take))
+    await asyncio.sleep(0.01)
+    inner.steps[0].set()
+    inner.steps[1].set()
+    # Eleven bytes where eight were promised: it is no longer kept back, for anyone.
+    await until(lambda: first.messages == [START, piece(b"x" * 11, more=True)])
+    await until(lambda: inner.calls == 2)
+    inner.steps[2].set()
+    await asyncio.gather(one, other)
+
+
+async def test_with_nobody_waiting_a_body_goes_out_a_piece_at_a_time() -> None:
+    inner, first = (
+        InPieces(START, piece(b"made", more=True), piece(b" now", more=False)),
+        Recorded(),
+    )
+    app = CoalescingMiddleware(inner)
+    alone = asyncio.create_task(app(request_for(), nothing_more, first.take))
+    inner.steps[0].set()
+    inner.steps[1].set()
+    await until(lambda: first.messages == [START, piece(b"made", more=True)])  # nothing kept back
+    inner.steps[2].set()
+    await alone
+
+
+async def test_once_whoever_waited_has_gone_a_body_goes_out_a_piece_at_a_time() -> None:
+    inner, first = (
+        InPieces(START, piece(b"made", more=True), piece(b" now", more=False)),
+        Recorded(),
+    )
+    app = CoalescingMiddleware(inner)
+    one = asyncio.create_task(app(request_for(), nothing_more, first.take))
+    gives_up = asyncio.create_task(app(request_for(), nothing_more, Recorded().take))
+    await asyncio.sleep(0.01)
+    gives_up.cancel()
+    await asyncio.sleep(0.01)
+    inner.steps[0].set()
+    inner.steps[1].set()
+    await until(lambda: first.messages == [START, piece(b"made", more=True)])  # nothing kept back
+    inner.steps[2].set()
+    await one
+    with pytest.raises(asyncio.CancelledError):
+        await gives_up
