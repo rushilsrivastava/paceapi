@@ -22,7 +22,8 @@ from paceapi import Cache
 from paceapi.integrations.starlette import ResponseCacheMiddleware
 from paceapi.observe import CacheErrorEvent, CacheEvent
 
-USERS = 1000
+USERS = 100
+"""How many users a value is read for in turn: no more than a case's first run, which loads them."""
 PROFILE = {"name": "Ada", "plan": "free", "teams": ["compilers", "engines"]}
 
 
@@ -44,13 +45,26 @@ async def load() -> dict[str, object]:
     return dict(PROFILE)
 
 
-def hits(cache: Cache) -> Case:
-    """Read what is already kept, for one of a thousand users in turn."""
+def hits(cache: Cache, loaded: list[int]) -> Case:
+    """Read what is already kept, for one of a hundred users in turn.
+
+    Each run adds to `loaded` how many values it had to load. The first run,
+    which is not measured, loads them all. A later one that loads any is a
+    miss measured under the name of a hit.
+    """
     users = cache.namespace("user", ttl=600)
+    turn = itertools.count()
+    made: list[None] = []
+
+    async def make() -> dict[str, object]:
+        made.append(None)
+        return await load()
 
     async def run(count: int) -> None:
-        for index in range(count):
-            await users.scope(index % USERS).get_or_set("profile", load)
+        before = len(made)
+        for _ in range(count):
+            await users.scope(next(turn) % USERS).get_or_set("profile", make)
+        loaded.append(len(made) - before)
 
     return run
 
@@ -93,8 +107,10 @@ def route(cache: Cache | None, ran: list[None], *, in_front: bool = False) -> Fa
 async def main(*, quick: bool, redis_url: str | None) -> None:
     calls, rounds = (200, 2) if quick else (20_000, 7)
     fewer = max(calls // 10, 100)
+    in_memory: list[int] = []
+    in_redis: list[int] = []
     cases: list[tuple[str, Case, int]] = [
-        ("a value, memory, kept", hits(Cache()), calls),
+        ("a value, memory, kept", hits(Cache(), in_memory), calls),
         ("a value, memory, loaded and kept", misses(Cache()), calls),
     ]
     versions = ["paceapi", "fastapi", "starlette"]
@@ -111,7 +127,7 @@ async def main(*, quick: bool, redis_url: str | None) -> None:
         # measured as a fast one. Its failures are kept, and fail the run below.
         shared = Cache(RedisStore(client), prefix=f"benchmark-{os.getpid()}", observers=[failures])
         cases += [
-            ("a value, Redis, kept", hits(shared), fewer),
+            ("a value, Redis, kept", hits(shared, in_redis), fewer),
             ("a value, Redis, loaded and kept", misses(shared), fewer),
         ]
     on_the_route: list[None] = []
@@ -139,6 +155,9 @@ async def main(*, quick: bool, redis_url: str | None) -> None:
         await client.aclose()
     if failures.seen:
         sys.exit(f"The store failed {len(failures.seen)} times: {failures.seen[0]!r}")
+    late = sum(in_memory[1:]) + sum(in_redis[1:])  # but for the first run of each, which loads
+    if late:
+        sys.exit(f"A value that was to be read where it is kept was loaded {late} times.")
     if len(on_the_route) != 1 or len(in_front) != 1:
         # Measured all the same, it would be the price of a miss under the name of a hit.
         sys.exit("A response that was to be kept was made more than once.")

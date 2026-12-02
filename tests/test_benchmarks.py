@@ -111,6 +111,38 @@ def test_the_cache_benchmark_measures_every_case_it_publishes() -> None:
     assert "paceapi " in done.stdout
 
 
+TURNED_AWAY = """
+import asyncio
+
+from measuring import requests
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
+
+
+async def busy(request: Request) -> PlainTextResponse:
+    return PlainTextResponse("not now", status_code=503)
+
+
+asyncio.run(requests(Starlette(routes=[Route("/", busy)]))(3))
+"""
+
+
+def test_a_request_that_is_turned_away_fails_a_benchmark() -> None:
+    # Measured all the same, it would be how fast a request is turned away. That was
+    # published once, of a route that shed every request it was sent.
+    done = subprocess.run(  # noqa: S603 - our own interpreter, running our own helper
+        [sys.executable, "-c", TURNED_AWAY],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=ROOT / "benchmarks",
+    )
+    assert done.returncode != 0
+    assert "/ was answered 503, not 200: not now" in done.stderr
+
+
 def test_without_a_redis_url_the_cache_benchmark_leaves_redis_out() -> None:
     done = ran("cache.py")
     assert done.returncode == 0, done.stderr
