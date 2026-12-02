@@ -173,7 +173,13 @@ class Passing:
         if self._asking.decided.done():
             await self._send(message)
         elif self._copy is not None:
-            if self._copy.over_with(message):
+            if not self._asking.waiting:
+                # Whoever was waiting has gone. Nothing is kept back from this caller
+                # for a copy that nobody is there to be sent.
+                self._decide(None)
+                await self.over()
+                await self._send(message)
+            elif self._copy.over_with(message):
                 # Decided before any of it is sent on: whoever waits does not wait on
                 # how fast the first caller takes its own.
                 self._decide(self._copy.shared(self._asked))

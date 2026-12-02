@@ -101,7 +101,9 @@ class CoalescingMiddleware:
     is waiting. With nobody waiting at that moment, the rest goes out as
     it comes, untouched. With someone waiting, the body is kept back
     until it is whole, so that the app is never held up by how fast one
-    caller reads while others wait on the app.
+    caller reads while others wait on the app. If they have all gone by
+    the time the app sends its next piece, what was kept back goes out
+    with it, and the rest as it comes.
 
     **Where it goes among your middleware.** What is outside this sees
     every request. What is inside sees one of those that asked together.

@@ -534,3 +534,34 @@ async def test_once_whoever_waited_has_gone_a_body_goes_out_a_piece_at_a_time() 
     await one
     with pytest.raises(asyncio.CancelledError):
         await gives_up
+
+
+async def test_a_copy_nobody_waits_for_any_more_is_given_up_at_the_next_piece() -> None:
+    # Someone was waiting when the response started, so its body is being kept back for
+    # a copy. They have gone since. The first caller is not kept from its own response
+    # for a copy nobody is there to be sent.
+    inner = InPieces(
+        START, piece(b"ma", more=True), piece(b"de", more=True), piece(b" now", more=False)
+    )
+    first = Recorded()
+    app = CoalescingMiddleware(inner)
+    one = asyncio.create_task(app(request_for(), nothing_more, first.take))
+    gives_up = asyncio.create_task(app(request_for(), nothing_more, Recorded().take))
+    await asyncio.sleep(0.01)
+    inner.steps[0].set()
+    inner.steps[1].set()
+    await asyncio.sleep(0.01)
+    assert [message.get("body") for message in first.messages] == [None]  # kept back
+    gives_up.cancel()
+    await asyncio.sleep(0.01)
+    inner.steps[2].set()
+    await until(lambda: [message.get("body") for message in first.messages] == [None, b"ma", b"de"])
+    # And whoever asks from here on asks the app, as for any response that is not shared.
+    late = Recorded()
+    await app(request_for(), nothing_more, late.take)
+    assert inner.calls == 2
+    inner.steps[3].set()
+    await one
+    assert [message.get("body") for message in first.messages] == [None, b"ma", b"de", b" now"]
+    with pytest.raises(asyncio.CancelledError):
+        await gives_up
