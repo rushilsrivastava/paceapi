@@ -163,6 +163,9 @@ And for caching:
   raised, since a lost invalidation would leave stale data behind.
 - **Tests without sleeping:** `cache.disabled()` and a clock you control.
 
+The [caching guide](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/)
+starts from the beginning.
+
 And for traffic:
 
 - **Concurrency limits:** only so many requests at work at once, for a route,
@@ -178,8 +181,10 @@ And for traffic:
 - **Coalescing:** requests for the same thing at the same moment are
   answered by one call to the app.
 
-The [caching guide](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/)
-starts from the beginning.
+The [traffic guide](https://rushilsrivastava.github.io/paceapi/learn/traffic/concurrency/)
+takes them one at a time, and
+[Putting them together](https://rushilsrivastava.github.io/paceapi/learn/traffic/together/)
+says in which order they go.
 
 ## Coming from slowapi
 
