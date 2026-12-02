@@ -8,6 +8,7 @@ from typing import Final, final
 
 from paceapi.cache._names import Place
 from paceapi.clock import Clock
+from paceapi.flight import Flight
 from paceapi.observe import (
     CacheErrorEvent,
     CacheEvent,
@@ -39,6 +40,8 @@ class Backend:
     Attributes:
         prefix: What every name this cache uses in the store starts with,
             already escaped.
+        flight: What makes a missing value be loaded once for everyone who
+            asks for it at the same moment.
     """
 
     def __init__(
@@ -53,6 +56,8 @@ class Backend:
         self.prefix = prefix
         self._observers = tuple(observers)
         self._logged = -math.inf
+        # Loads in flight, by the value's key, its stamp and the tokens its caller saw.
+        self.flight: Flight[tuple[str, bytes, tuple[str, ...] | None], bytes] = Flight()
         self._failure_logged = -math.inf
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:

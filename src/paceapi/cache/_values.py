@@ -16,13 +16,16 @@ class Codec:
     the type's fingerprint and the schema number. It reads nothing that
     begins with another, so a value kept by other code, for another shape
     or with another meaning is never taken for one of its own.
+
+    Attributes:
+        stamp: The line that everything it writes begins with.
     """
 
     def __init__(self, serializer: Serializer, kind: type[object] | None, schema: int) -> None:
         self._serializer = serializer
         self._kind = kind
         stamp = [serializer.name, serializer.fingerprint(kind), schema]
-        self._stamp = json.dumps(stamp, separators=(",", ":")).encode() + b"\n"
+        self.stamp: bytes = json.dumps(stamp, separators=(",", ":")).encode() + b"\n"
 
     def pack(self, value: object) -> bytes:
         """Write a value as it will be kept.
@@ -30,7 +33,7 @@ class Codec:
         Raises:
             TypeError: If the serializer cannot write it.
         """
-        return self._stamp + self._serializer.dumps(value, self._kind)
+        return self.stamp + self._serializer.dumps(value, self._kind)
 
     def unpack(self, data: bytes) -> object:
         """Read a value back.
@@ -39,10 +42,10 @@ class Codec:
             ValueError: If it was kept under another stamp, or the
                 serializer cannot read it.
         """
-        if not data.startswith(self._stamp):
+        if not data.startswith(self.stamp):
             msg = "kept under another stamp"
             raise ValueError(msg)
-        return self._serializer.loads(data[len(self._stamp) :], self._kind)
+        return self._serializer.loads(data[len(self.stamp) :], self._kind)
 
 
 @final

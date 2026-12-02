@@ -1,0 +1,174 @@
+"""Single-flight: one load at a time for each key."""
+
+import asyncio
+import contextvars
+import gc
+import logging
+
+import pytest
+
+from paceapi.flight import Flight
+
+pytestmark = pytest.mark.anyio
+
+
+class Loader:
+    """A load that waits to be let go, and counts how often it was begun."""
+
+    def __init__(self, result: object = "loaded") -> None:
+        self.begun = 0
+        self.cancelled = 0
+        self.go = asyncio.Event()
+        self.result = result
+
+    async def __call__(self) -> object:
+        self.begun += 1
+        try:
+            await self.go.wait()
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+async def started(count: int = 3) -> None:
+    for _ in range(count):
+        await asyncio.sleep(0)
+
+
+async def test_everyone_who_asks_while_a_load_is_in_flight_gets_its_result() -> None:
+    flight: Flight[str, object] = Flight()
+    load = Loader()
+    asking = [asyncio.create_task(flight.run("k", load)) for _ in range(10)]
+    await started()
+    assert len(flight) == 1
+    load.go.set()
+    results = await asyncio.gather(*asking)
+    assert [value for value, _ in results] == ["loaded"] * 10
+    assert [led for _, led in results] == [True] + [False] * 9
+    assert load.begun == 1
+    assert len(flight) == 0
+
+
+async def test_each_key_has_a_load_of_its_own() -> None:
+    flight: Flight[str, object] = Flight()
+    one, other = Loader("one"), Loader("other")
+    first = asyncio.create_task(flight.run("a", one))
+    second = asyncio.create_task(flight.run("b", other))
+    await started()
+    assert len(flight) == 2
+    one.go.set()
+    other.go.set()
+    assert await first == ("one", True)
+    assert await second == ("other", True)
+
+
+async def test_once_a_load_is_over_the_next_caller_loads_again() -> None:
+    flight: Flight[str, object] = Flight()
+    load = Loader()
+    load.go.set()
+    assert await flight.run("k", load) == ("loaded", True)
+    assert await flight.run("k", load) == ("loaded", True)
+    assert load.begun == 2
+
+
+async def test_a_load_that_raises_is_raised_to_everyone_and_not_remembered() -> None:
+    flight: Flight[str, object] = Flight()
+    load = Loader(LookupError("no such row"))
+    asking = [asyncio.create_task(flight.run("k", load)) for _ in range(3)]
+    await started()
+    load.go.set()
+    results = await asyncio.gather(*asking, return_exceptions=True)
+    assert [type(result) for result in results] == [LookupError] * 3
+    assert load.begun == 1
+    assert len(flight) == 0
+    load.result = "loaded"
+    assert await flight.run("k", load) == ("loaded", True)
+
+
+async def test_a_caller_that_is_cancelled_leaves_the_others_their_result() -> None:
+    flight: Flight[str, object] = Flight()
+    load = Loader()
+    first = asyncio.create_task(flight.run("k", load))
+    await started()
+    others = [asyncio.create_task(flight.run("k", load)) for _ in range(2)]
+    await started()
+    first.cancel()  # the one that began the load
+    await started()
+    assert load.cancelled == 0
+    load.go.set()
+    assert await asyncio.gather(*others) == [("loaded", False)] * 2
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+
+async def test_when_everyone_is_cancelled_the_load_is_cancelled_too() -> None:
+    flight: Flight[str, object] = Flight()
+    load = Loader()
+    asking = [asyncio.create_task(flight.run("k", load)) for _ in range(3)]
+    await started()
+    for task in asking:
+        task.cancel()
+    await asyncio.gather(*asking, return_exceptions=True)
+    await started()
+    assert load.cancelled == 1
+    assert len(flight) == 0
+    load.go.set()
+    assert await flight.run("k", load) == ("loaded", True)  # and the key is free again
+
+
+async def test_a_load_nobody_waited_for_to_fail_leaves_nothing_unretrieved(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A load that swallows its cancellation and then raises: nobody is left to be told.
+    flight: Flight[str, object] = Flight()
+    reached = asyncio.Event()
+
+    async def stubborn() -> object:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            reached.set()
+        msg = "failed after everyone had gone"
+        raise RuntimeError(msg)
+
+    asking = asyncio.create_task(flight.run("k", stubborn))
+    await started()
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    await reached.wait()
+    await started()
+    assert len(flight) == 0
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        del asking
+        gc.collect()
+    assert caplog.records == []
+
+
+async def test_a_load_that_fails_before_it_can_be_awaited_is_raised_to_its_caller() -> None:
+    flight: Flight[str, object] = Flight()
+
+    def broken() -> asyncio.Future[object]:
+        msg = "could not even begin"
+        raise RuntimeError(msg)
+
+    with pytest.raises(RuntimeError, match="could not even begin"):
+        await flight.run("k", broken)
+    assert len(flight) == 0
+
+
+WHO: contextvars.ContextVar[str] = contextvars.ContextVar("who", default="nobody")
+
+
+async def test_a_load_runs_with_what_its_first_caller_had_set() -> None:
+    who = WHO
+    flight: Flight[str, object] = Flight()
+
+    async def load() -> object:
+        return who.get()
+
+    who.set("the first caller")
+    assert await flight.run("k", load) == ("the first caller", True)

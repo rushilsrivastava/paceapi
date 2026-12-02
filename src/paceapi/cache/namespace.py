@@ -157,8 +157,12 @@ class Namespace:
         Args:
             resource: The value's name within this namespace or entity.
             make: An async function of no arguments that makes the value.
-                It is called only when nothing is cached. If it raises,
-                nothing is kept and the error is the caller's.
+                It is called only when nothing is cached, and once however
+                many callers ask for the same missing value at that
+                moment: the others wait, and get what it made. It runs in a
+                task of its own, which is cancelled when nobody is left
+                waiting for it. If it raises, nothing is kept and the error
+                goes to everyone who waited.
             ttl: How many seconds to keep a value that had to be made.
             type: The type `make` returns, which the value is kept and
                 comes back as.
@@ -180,13 +184,20 @@ class Namespace:
         found, value, seen = await self._look(where, codec)
         if found:
             return value
-        made = codec.pack(await make())
-        if seen is not None:
-            # Written under the tokens seen before the value was made, so
-            # that an invalidation in the meantime leaves it stale from the
-            # start. If the store could not be read there are none to go
-            # by, and the value is not kept.
-            await self._backend.write(where, made, seen=seen, ttl=keep, must=False)
+
+        async def load() -> bytes:
+            made = codec.pack(await make())
+            if seen is not None:
+                # Written under the tokens seen before the value was made, so that an
+                # invalidation in the meantime leaves it stale from the start. If the
+                # store could not be read there are none to go by, and it is not kept.
+                await self._backend.write(where, made, seen=seen, ttl=keep, must=False)
+            return made
+
+        # Whoever asks for the same value before this load is over waits for it. The
+        # tokens are part of what "the same" means: someone who asks after an
+        # invalidation saw other tokens, and is not handed what was loading before it.
+        made, _ = await self._backend.flight.run((where.key, codec.stamp, seen), load)
         return codec.unpack(made)
 
     async def invalidate(self, resource: str | None = None) -> None:
