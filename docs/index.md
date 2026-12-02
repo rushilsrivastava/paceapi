@@ -5,8 +5,8 @@ Async-native, strictly typed, and built on one dependency: Starlette.
 
 !!! warning "Alpha"
 
-    Rate limiting and caching are ready to try. Traffic management is
-    planned. The API may change without notice until `1.0`.
+    Rate limiting, caching and traffic management are ready to try. The API
+    may change without notice until `1.0`.
 
 ## A limit in a few lines
 
@@ -75,15 +75,27 @@ And for caching:
   one served while the next is made. See
   [Stampedes and stale values](learn/caching/stampedes.md).
 
+## Traffic
+
+A rate limit says how often. These four are for what it cannot say:
+
+- **Only so many at once**, for a route, for each caller or for the whole
+  app. See [Concurrency limits](learn/traffic/concurrency.md).
+- **Only so long**, and then the work is cancelled and the caller answered
+  504. See [Deadlines](learn/traffic/deadlines.md).
+- **The least important first**, when a process has more to do than it can.
+  See [Load shedding](learn/traffic/load-shedding.md).
+- **The same thing at the same moment, made once.** See
+  [Coalescing](learn/traffic/coalescing.md).
+
+[Putting them together](learn/traffic/together.md) says in which order they
+go.
+
 ## Coming from another library
 
 [Migrating from slowapi](migrating/slowapi.md) and
 [Migrating from fastapi-cache2](migrating/fastapi-cache2.md) say what each
 thing you wrote becomes, and what behaves differently.
-
-## What is planned
-
-- **Traffic management:** concurrency limits, deadlines and load shedding.
 
 ## Design goals
 

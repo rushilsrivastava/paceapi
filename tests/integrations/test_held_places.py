@@ -16,6 +16,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Scope
 from starlette.websockets import WebSocket
 
+from paceapi import Cache
 from paceapi.errors import MissingKeyError
 from paceapi.traffic.concurrency import ConcurrencyLimit
 from tests.integrations import postponed_places
@@ -477,3 +478,31 @@ def test_what_cannot_hold_a_place_is_refused_when_it_is_decorated(
 ) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
         ConcurrencyLimit(1).held(**options)(endpoint)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+async def test_a_kept_response_takes_no_place_where_the_cache_is_written_above_the_limit() -> None:
+    # The decorator written above is the one a request meets first.
+    limit, app = ConcurrencyLimit(1), FastAPI()
+    pages = Cache(ttl=60).namespace("pages")
+
+    @app.get("/above")
+    @pages.response("above")
+    @limit.held()
+    async def above() -> str:
+        return "made"
+
+    @app.get("/below")
+    @limit.held()
+    @pages.response("below")
+    async def below() -> str:
+        return "made"
+
+    assert [reply.status_code for reply in await asking(app, "/above", "/below")] == [200, 200]
+    held = await limit.take()  # every place is held from here on
+    assert held is not None
+    try:
+        kept, turned_away = await asking(app, "/above", "/below")
+    finally:
+        held.release()
+    assert (kept.status_code, kept.json()) == (200, "made")  # answered before a place is asked for
+    assert turned_away.status_code == 503  # a place first, and there is none

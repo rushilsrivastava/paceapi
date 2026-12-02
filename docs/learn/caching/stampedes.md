@@ -105,4 +105,7 @@ still made once.
 [`@ns.response`](responses.md) does not share a call between requests that
 arrive together while nothing is kept: each calls its endpoint. Cache the
 costly part of such an endpoint with `@ns.cached`, where all of the above
-applies.
+applies. Or put [`CoalescingMiddleware`](../traffic/coalescing.md) in front,
+which answers requests for the same thing at the same moment with one call,
+kept or not: [Putting them together](../traffic/together.md#with-a-response-cache)
+has where it goes.

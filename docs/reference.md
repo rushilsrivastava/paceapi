@@ -1,9 +1,11 @@
 # API reference
 
 Everything most code needs is importable from `paceapi` itself: `Limiter`,
-`Cache`, `Rate`, the unit constants, the keys, `Decision`, the three
-algorithms, `MemoryStore`, `TieredStore` and the errors. The sections below document those
-names where they are defined, along with the extension points.
+`Cache`, `ConcurrencyLimit`, `Deadline`, `LoadShedder`, `Rate`, the unit
+constants, the keys, `Decision`, the three algorithms, `MemoryStore`,
+`TieredStore` and the errors. The middleware is in
+`paceapi.integrations.starlette`. The sections below document those names
+where they are defined, along with the extension points.
 
 ## Limiter
 

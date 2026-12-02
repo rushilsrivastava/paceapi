@@ -59,15 +59,24 @@ async def test_a_deadline_does_not_let_a_burst_past_a_limit_whose_store_is_answe
     # at the store, a moment into its call. Held against the store, three of those leave
     # it alone, and whoever is behind is let through uncounted: a burst would only have
     # to be large to get past a limit.
+    #
+    # All of them ask at once, and each has two milliseconds longer than the one before:
+    # a store that takes five to answer falls behind them, whatever the machine is
+    # doing, and from then on the one at the front is the one whose time is nearly up.
+    # The first has three hundred milliseconds, so a call is held against the store only
+    # if it takes thirty times its usual: a machine that stalls is not taken for the store.
     seen = Seen()
-    limiter = Limiter(Queued(Steady(0.01), room=1), observers=[seen])  # "allow", the default
+    limiter = Limiter(Queued(Steady(0.005), room=1), observers=[seen])  # "allow", the default
 
-    asked: list[asyncio.Future[bool | None]] = []
-    for _ in range(150):  # five times as fast as the store counts
-        asked.append(asyncio.ensure_future(under_a_deadline(limiter, 0.1)))
-        await asyncio.sleep(0.002)
+    asked = [
+        asyncio.ensure_future(under_a_deadline(limiter, 0.3 + 0.002 * later))
+        for later in range(250)
+    ]
     answers = await asyncio.gather(*asked)
     assert answers.count(True) == 5
+    # Two hundred and fifty calls of five milliseconds do not fit in the time the last
+    # of them has: some ran out of time in line, or as they reached the front.
+    assert None in answers
     assert seen.errors == []  # the store answered every call it was given time for
 
 
@@ -117,14 +126,14 @@ async def test_a_task_begun_under_a_deadline_is_under_it_all_the_same() -> None:
 
 
 async def test_a_store_that_had_most_of_a_requests_time_is_held_to_account() -> None:
-    # A third of its time on work of its own, and the rest at a store that never answered.
+    # A sixth of its time on work of its own, and the rest at a store that never answered.
     store, seen = HungStore(), Seen()
     limiter = Limiter(store, store_timeout=30, observers=[seen])
 
     async def request() -> None:
-        async with asyncio.timeout(0.09) as running:
+        async with asyncio.timeout(0.3) as running:
             with under(running):
-                await asyncio.sleep(0.03)
+                await asyncio.sleep(0.05)
                 await limiter.hit("user:1", "5/minute")
 
     with pytest.raises(TimeoutError):
@@ -154,10 +163,10 @@ async def test_a_store_that_had_its_time_and_is_a_moment_letting_go_is_held_to_a
     # A moment: within the tenth of a second in which a cancellation is still taken to
     # be the deadline's doing.
     seen = Seen()
-    limiter = Limiter(SlowToLetGo(0.05), store_timeout=30, observers=[seen])
+    limiter = Limiter(SlowToLetGo(0.03), store_timeout=30, observers=[seen])
 
     async def request() -> None:
-        async with asyncio.timeout(0.06) as running:
+        async with asyncio.timeout(0.04) as running:
             with under(running):
                 await limiter.hit("user:1", "5/minute")
 
