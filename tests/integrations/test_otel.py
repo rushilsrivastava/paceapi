@@ -125,9 +125,12 @@ async def test_a_store_failure_is_counted_by_what_became_of_the_request(*, deny:
         await limiter.hit(CALLER, "2/minute", scope="search")
     found = points(reader)
     outcome = "deny" if deny else "allow"
-    assert found[ERRORS] == [
-        ({"paceapi.rate_limit.store.outcome": outcome, "error.type": "ConnectionError"}, 2)
-    ]
+    told = {
+        "paceapi.rate_limit.store.outcome": outcome,
+        "paceapi.rate_limit.store.asked": True,
+        "error.type": "ConnectionError",
+    }
+    assert found[ERRORS] == [(told, 2)]
     # The store never answered, so there was no decision to count.
     assert DECISIONS not in found
 
@@ -155,15 +158,19 @@ async def test_an_error_is_named_by_its_class_in_full_unless_it_is_built_in() ->
     assert attributes["error.type"] == f"{__name__}.StoreDownError"
 
 
-async def test_requests_that_go_past_a_store_left_alone_are_counted_nowhere() -> None:
+async def test_requests_that_go_past_a_store_left_alone_are_counted_as_not_asking_it() -> None:
     # After a few failures in a row a store is left alone for a moment, and requests are
-    # answered by the policy without asking it. Those tell no event, so what is counted
-    # is the calls to the store that failed, not the requests an outage touched.
+    # answered by the policy without asking it. Each says so: every request an outage
+    # touched is counted, and the calls that failed can be told from the rest.
     limiter, reader = watched(store=ExplodingStore(), left_alone=True)
     for _ in range(50):
         await limiter.hit(CALLER, "2/minute", scope="search")
     found = points(reader)
-    assert 3 <= count(found[ERRORS]) < 50
+    asked = {
+        attributes["paceapi.rate_limit.store.asked"]: number for attributes, number in found[ERRORS]
+    }
+    assert asked[True] + asked[False] == 50
+    assert 3 <= asked[True] < 50
     assert DECISIONS not in found
 
 

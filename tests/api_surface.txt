@@ -328,7 +328,8 @@ paceapi.observe
     on_decision(self, event)
     on_store_error(self, event)
   class StoreErrorEvent
-    __init__(self, error, outcome)
+    __init__(self, error, outcome, asked=…)
+    asked: a field
     error: a field
     outcome: a field
   StoreErrorOutcome: a type

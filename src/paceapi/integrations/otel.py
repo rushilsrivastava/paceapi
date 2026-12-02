@@ -45,9 +45,12 @@ class OTelObserver:
       only if it fits, as a request is on its way in, `"look"` for a cost
       of zero, which counts nothing, and `"charge"` for a cost counted
       whether or not it fitted.
-    - `paceapi.rate_limit.store.errors`, the calls to the store that failed,
-      with the attributes `paceapi.rate_limit.store.outcome`, which is what
-      became of the request that made the call, and `error.type`.
+    - `paceapi.rate_limit.store.errors`, the requests a store could not
+      count because it failed, with the attributes
+      `paceapi.rate_limit.store.outcome`, which is what became of the
+      request, `error.type`, and `paceapi.rate_limit.store.asked`. That
+      one is false for a request answered while the store was being left
+      alone: count those where it is true for the calls that failed.
 
     A request that is turned away also marks the span it happened in, if
     one is being recorded, with `paceapi.rate_limit.result`, and the scope
@@ -93,10 +96,15 @@ class OTelObserver:
                 span.set_attributes(told)
 
     def on_store_error(self, event: StoreErrorEvent) -> None:
-        """Count a call to the store that failed."""
+        """Count a request that a store could not count."""
         kind = type(event.error)
         # As OpenTelemetry names an exception: the class in full, but for a built-in.
         name = kind.__qualname__
         if kind.__module__ != "builtins":
             name = f"{kind.__module__}.{name}"
-        self._errors.add(1, {"paceapi.rate_limit.store.outcome": event.outcome, "error.type": name})
+        told = {
+            "paceapi.rate_limit.store.outcome": event.outcome,
+            "paceapi.rate_limit.store.asked": event.asked,
+            "error.type": name,
+        }
+        self._errors.add(1, told)

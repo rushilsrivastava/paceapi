@@ -53,17 +53,19 @@ whichever kind of limit turned it away. Three things to know about that count:
 - A limiter that is switched off, and a request whose key named nobody and was
   skipped, tell no event at all.
 
-A [`StoreErrorEvent`][paceapi.observe.StoreErrorEvent] is told for each call
-to the store that fails. It carries the error as the store raised it, and the
-`outcome`: what became of the request that made the call. With the outcome
-`"fallback"` the fallback store counted the request, and its decision follows
-as an event of its own. Otherwise there is no decision to tell.
+A [`StoreErrorEvent`][paceapi.observe.StoreErrorEvent] is told for each
+request that a store could not count because it failed. It carries the error
+as the store raised it, and the `outcome`: what became of the request. With
+the outcome `"fallback"` the fallback store counted the request, and its
+decision follows as an event of its own. Otherwise there is no decision to
+tell.
 
-**These events count failed calls, not the requests an outage touched.** After
-a few failures in a row a store is left alone for a moment, and requests are
-answered by the limiter's policy without asking it. Those requests tell no
-event at all, so during an outage most requests show up nowhere. See
-[Failure modes](rate-limiting/failure-modes.md).
+**Its `asked` says whether the store was asked at all.** After a few failures
+in a row a store is left alone for a moment, and requests are answered by the
+limiter's policy without asking it. Each of those tells an event too, with
+`asked` false and the error the store last raised. So all the events together
+are the requests an outage touched, and those with `asked` true are the calls
+to the store that failed. See [Failure modes](rate-limiting/failure-modes.md).
 
 ## OpenTelemetry
 
@@ -90,7 +92,7 @@ limiter you have.
 | Counter | Attributes |
 |---|---|
 | `paceapi.rate_limit.decisions` | `paceapi.rate_limit.scope`, `paceapi.rate_limit.rate` (such as `100/60s`), `paceapi.rate_limit.result` (`allowed` or `denied`), and `paceapi.rate_limit.kind`: `count`, `look` or `charge`, the three kinds above |
-| `paceapi.rate_limit.store.errors` | `paceapi.rate_limit.store.outcome` (`allow`, `deny`, `raise` or `fallback`) and `error.type`, the exception's class, with its module unless it is built in |
+| `paceapi.rate_limit.store.errors` | `paceapi.rate_limit.store.outcome` (`allow`, `deny`, `raise` or `fallback`), `paceapi.rate_limit.store.asked` (false for a request answered while the store was being left alone) and `error.type`, the exception's class, with its module unless it is built in |
 
 Requests turned away are the decisions with a kind of `count` and a result of
 `denied`.

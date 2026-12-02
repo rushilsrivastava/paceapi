@@ -110,6 +110,11 @@ class Seen:
     def outcomes(self) -> list[str]:
         return [event.outcome for event in self.errors]
 
+    @property
+    def failed(self) -> list[StoreErrorEvent]:
+        """What was told of calls to a store that failed, and not of requests that did not ask."""
+        return [event for event in self.errors if event.asked]
+
 
 class Hands:
     """A clock a test can set to any time, even an earlier one."""

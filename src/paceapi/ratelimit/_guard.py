@@ -89,44 +89,54 @@ class Guard:
             up to suit the policy, when no store could count.
         """
         # What each store raised on this request, and what was already known
-        # about the first of the stores that this request left alone.
+        # of each store that this request left alone.
         raised: list[Exception | None] = [None, None]
-        known: Exception | None = None
+        left: list[Exception | None] = [None, None]
         for index, store in enumerate((self._first, self._second)):
             if store is None:
                 break
             try:
                 decisions = await store.apply(buckets, cost=cost, force=force, now=now)
             except LeftAlone as skipped:
-                known = known or skipped.failure
+                left[index] = skipped.failure
             except Exception as error:  # noqa: BLE001 - any store failure follows the policy
                 raised[index] = error
             except asyncio.CancelledError:
-                self._cut_short(raised[0])
+                # At the fallback, or there is nothing of the first store's to tell yet.
+                # The request goes no further, so nothing is done about what the first
+                # store did. It is still told, or nobody would hear why the fallback
+                # was asked at all.
+                self._did_not_count(0, raised, left, "raise")
                 raise
             else:
                 if index == 0:
                     self._report.store_worked()
-                elif raised[0] is not None:
-                    self._heard(raised[0], "fallback", fallback=False)
+                else:
+                    self._did_not_count(0, raised, left, "fallback")
                 return decisions
-        self._heard_each(raised)
-        return self._instead(raised, known, buckets[0].rate)
+        for index in range(2):  # the policy answers: each store that did not count is told of
+            self._did_not_count(index, raised, left, self._on_error)
+        return self._instead(raised, left[0] or left[1], buckets[0].rate)
 
-    def _heard_each(self, raised: Sequence[Exception | None]) -> None:
-        """Tell what each store raised, for a request the policy then answers."""
-        for index, failure in enumerate(raised):
-            if failure is not None:
-                self._heard(failure, self._on_error, fallback=index == 1)
+    def _did_not_count(
+        self,
+        index: int,
+        raised: Sequence[Exception | None],
+        left: Sequence[Exception | None],
+        outcome: StoreErrorOutcome,
+    ) -> None:
+        """Tell of a store that did not count a request, and what became of the request.
 
-    def _cut_short(self, first: Exception | None) -> None:
-        """Tell what the first store raised, for a request cancelled at the fallback.
-
-        The request goes no further, so nothing is done about the failure. It
-        is still told, or nobody would hear why the fallback was asked at all.
+        One that failed when it was asked is told to the log as well. One
+        that was left alone is not: the log has heard of the failures that
+        put it in doubt, and observers alone are told of each request that
+        was answered without it.
         """
-        if first is not None:
-            self._heard(first, "raise", fallback=False)
+        failure, known = raised[index], left[index]
+        if failure is not None:
+            self._heard(failure, outcome, fallback=index == 1)
+        elif known is not None:
+            self._tell(StoreErrorEvent(known, outcome, asked=False))
 
     def _stopped(self, error: Exception, *, fallback: bool) -> None:
         """Tell the observers and the log of a request whose deadline passed at a store."""

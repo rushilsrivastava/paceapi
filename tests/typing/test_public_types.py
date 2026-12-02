@@ -139,6 +139,8 @@ def test_events_have_the_documented_types() -> None:
     failed = StoreErrorEvent(RuntimeError("down"), "allow")
     assert_type(failed.error, Exception)
     assert_type(failed.outcome, Literal["allow", "deny", "raise", "fallback"])
+    assert_type(failed.asked, bool)
+    assert_type(StoreErrorEvent(RuntimeError("down"), "allow", asked=False), StoreErrorEvent)
 
 
 def _name_of(algorithm: Algorithm) -> str:

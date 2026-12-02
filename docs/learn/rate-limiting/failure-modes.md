@@ -144,4 +144,7 @@ handle. One that the fallback made up for is logged like any other.
 happens, through `on_store_error`. The event carries the error as the store
 raised it and what happened to the request: `"allow"`, `"deny"`, `"raise"`, or
 `"fallback"` when it was counted in the fallback store. A request that goes
-past a store in doubt is not a new failure, and raises no event.
+past a store in doubt is not a new failure, and is told as well, with `asked`
+false: the event carries what the store last raised, so that every request an
+outage touched shows up somewhere. Count the events whose `asked` is true for
+the calls to the store that failed.

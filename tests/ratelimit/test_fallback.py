@@ -30,7 +30,7 @@ async def test_a_fallback_store_keeps_limiting_while_the_first_is_down() -> None
     taken = await hit(limiter, 6, "5/minute")
     assert [decision.allowed for decision in taken] == [True] * 5 + [False]
     assert store.calls == 4  # three failures and one finding out; then it is left alone
-    assert [(type(event.error), event.outcome) for event in seen.errors] == [
+    assert [(type(event.error), event.outcome) for event in seen.failed] == [
         (RuntimeError, "fallback")
     ] * 4
     assert len(seen.decisions) == 6  # counted for real, so observers hear of each
@@ -59,8 +59,10 @@ async def test_a_fallback_that_fails_too_leaves_it_to_the_policy(
     taken = await hit(limiter, 7, "2/minute")
     assert [decision.allowed for decision in taken] == [allowed] * 7
     assert (store.calls, second.calls) == (4, 4)  # each is left alone in its own right
-    # No request was counted anywhere, and no event says that one was.
-    assert seen.outcomes == [policy] * 8
+    # No request was counted anywhere, and no event says that one was. Four requests
+    # asked both stores, and three asked neither.
+    assert seen.outcomes == [policy] * 14
+    assert len(seen.failed) == 8
 
 
 async def test_with_raise_and_both_stores_down_the_fallbacks_error_is_raised() -> None:
@@ -103,7 +105,11 @@ async def test_with_raise_a_fallback_that_fails_later_raises_its_own_error() -> 
     with pytest.raises(RuntimeError, match="store is down") as caught:
         await limiter.hit("user:1", "5/minute")
     assert not hasattr(caught.value, "__notes__")  # the first store did not fail just now
-    assert seen.outcomes == ["fallback"] * 4 + ["raise"]
+    # The first store was not asked by then, and the fallback failed when it was.
+    assert [(event.asked, event.outcome) for event in seen.errors] == [(True, "fallback")] * 4 + [
+        (False, "raise"),
+        (True, "raise"),
+    ]
 
 
 async def test_with_raise_and_both_stores_left_alone_the_cause_is_the_first_stores_failure() -> (

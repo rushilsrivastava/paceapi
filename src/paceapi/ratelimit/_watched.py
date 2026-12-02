@@ -3,7 +3,7 @@
 import asyncio
 import time
 from collections.abc import Callable, Sequence
-from typing import Final, final
+from typing import Final, cast, final
 
 from paceapi._deadlines import given
 from paceapi.clock import Clock
@@ -25,9 +25,12 @@ _FIRST_REST: Final = 1 / 32
 
 
 class LeftAlone(Exception):  # noqa: N818 - a signal to the guard, never raised to a caller
-    """The store was not tried, because it is in doubt and this request is not finding out."""
+    """The store was not tried, because it is in doubt and this request is not finding out.
 
-    def __init__(self, failure: Exception | None) -> None:
+    It carries the failure that was last seen of the store.
+    """
+
+    def __init__(self, failure: Exception) -> None:
         super().__init__()
         self.failure = failure
 
@@ -212,7 +215,8 @@ class Watched:
         resting = 0 <= now - self._rested_at < self._rest
         claimed = self._finder is not None and 0 <= now - self._claimed_at < self._claim_lasts
         if resting or claimed:
-            raise LeftAlone(self._failure)
+            # In doubt, so it has failed, and this is the last it raised.
+            raise LeftAlone(cast("Exception", self._failure))
         if only_look:
             return None
         self._finder, self._claimed_at = object(), now

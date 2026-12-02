@@ -348,7 +348,8 @@ async def test_requests_in_line_for_a_store_that_goes_down_do_not_each_wait_thei
     # Had each waited out a timeout of its own, this would have taken a second.
     assert hung.calls == 5
     assert took < 0.5
-    assert len(seen.errors) == 5
+    assert len(seen.failed) == 5
+    assert len(seen.errors) == 40  # and the other thirty-five say they did not ask it
     # While the store is being left alone, a new request does not even join the line.
     late = asyncio.ensure_future(limiter.hit("user:late", "5/minute"))
     await asyncio.sleep(0)

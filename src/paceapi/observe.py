@@ -50,16 +50,24 @@ class DecisionEvent:
 
 @dataclass(frozen=True, slots=True)
 class StoreErrorEvent:
-    """A store failed while a limiter was using it.
+    """A request that a store could not count, because the store failed.
 
     Attributes:
-        error: What the store raised.
+        error: What the store raised. For a request the store was not
+            asked about, what it last raised.
         outcome: What happened to the request. `"fallback"` means it was
             counted in the limiter's fallback store.
+        asked: Whether the store was asked about this request. After a few
+            failures in a row a store is left alone for a moment, and the
+            requests that come meanwhile are answered without it: those
+            say `False`. Count the events that say `True` for the calls
+            that failed, and all of them for the requests an outage
+            touched.
     """
 
     error: Exception
     outcome: StoreErrorOutcome
+    asked: bool = True
 
 
 class Observer(Protocol):
