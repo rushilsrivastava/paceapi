@@ -1,5 +1,6 @@
 """Reading a function's signature to see how it means to be called."""
 
+import importlib
 import inspect
 from collections.abc import Callable
 from types import UnionType
@@ -48,7 +49,7 @@ def evaluated(function: Callable[..., object]) -> inspect.Signature:
     try:
         return inspect.signature(function, eval_str=True)
     except Exception:  # noqa: BLE001 - an annotation is code, and can fail as any code can
-        signature = inspect.signature(function)
+        signature = unread(function)
     # One of them could not be read: most often a name that exists only for the type
     # checker. Each of the others is still read, where it was written.
     names: dict[str, object] = getattr(inspect.unwrap(function), "__globals__", {})
@@ -61,14 +62,38 @@ def evaluated(function: Callable[..., object]) -> inspect.Signature:
     )
 
 
+def unread(function: Callable[..., object]) -> inspect.Signature:
+    """A function's signature, with each annotation that cannot be read left as it is.
+
+    For whatever needs a function's parameters and not what they are
+    annotated with. `inspect.signature` alone is not enough for that.
+
+    Since Python 3.14 an annotation is read when it is asked for, and not
+    where its function is defined. One that names something only the type
+    checker has fails then. Asked for in this way, it comes back as a
+    reference to that name instead.
+    """
+    # Typed loosely: only the newer `inspect.signature` takes `annotation_format`.
+    read: Callable[..., inspect.Signature] = inspect.signature
+    try:
+        # One line, so that the module that is missing before 3.14 is found missing here.
+        return read(
+            function, annotation_format=importlib.import_module("annotationlib").Format.FORWARDREF
+        )
+    except ModuleNotFoundError:  # before 3.14, where what cannot be read is text already
+        return read(function)
+
+
 def _read(annotation: object, names: dict[str, object]) -> object:
-    """One annotation as an object, or as it was if it cannot be read."""
-    if not isinstance(annotation, str):
+    """One annotation as an object, or as its text if it cannot be read."""
+    # A reference to a name that was not there, as Python 3.14 leaves it, is that name.
+    text: object = getattr(annotation, "__forward_arg__", annotation)
+    if not isinstance(text, str):
         return annotation
     try:
-        return cast("object", eval(annotation, names))  # noqa: S307 - the module's own text
+        return cast("object", eval(text, names))  # noqa: S307 - the module's own text
     except Exception:  # noqa: BLE001 - as above
-        return annotation
+        return text
 
 
 def _is_injected(parameter: inspect.Parameter) -> bool:

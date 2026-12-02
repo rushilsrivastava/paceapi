@@ -7,11 +7,10 @@ worked out from them and from nothing else.
 """
 
 import functools
-import inspect
 from collections.abc import Callable, Coroutine
 from typing import Protocol, cast, overload
 
-from paceapi._signatures import evaluated
+from paceapi._signatures import evaluated, unread
 from paceapi.cache._checks import entity_text, named, yes_or_no
 from paceapi.cache._declared import (
     Key,
@@ -68,7 +67,7 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
 
     def decorate(function: AsyncFunction[P, T]) -> AsyncFunction[P, T]:
         owner = async_function("cached", function)
-        signature = inspect.signature(function)
+        signature = unread(function)
         entity_of = None if scope is None else chosen("scope", scope, signature, owner)
         key_of = keyed(key, signature, owner)
         codec = codec_for(handle, function, owner, kind)

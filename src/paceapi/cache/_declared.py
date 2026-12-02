@@ -10,7 +10,7 @@ import typing
 from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
-from paceapi._signatures import evaluated
+from paceapi._signatures import evaluated, unread
 from paceapi.cache._handle import Handle
 from paceapi.cache._keys import encoded
 from paceapi.cache._values import Codec
@@ -69,7 +69,7 @@ def chosen(what: str, given: object, signature: inspect.Signature, owner: str) -
         an_argument(what, "names", given, signature, owner)
         return lambda arguments: arguments[given]
     if callable(given):
-        wanted = tuple(inspect.signature(given).parameters)
+        wanted = tuple(unread(given).parameters)
         for name in wanted:
             an_argument(what, "takes", name, signature, owner)
         return lambda arguments: given(**{name: arguments[name] for name in wanted})
