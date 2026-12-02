@@ -91,7 +91,10 @@ And a coder becomes a serializer, on the namespace that needs it:
 - **The browser is told nothing unless you say so.** fastapi-cache2 sends
   `Cache-Control: max-age=` with every response, so a browser keeps it for as
   long as the server does. paceapi sends it only with `client_ttl=`, which is
-  apart from `ttl=`, and `private=True` adds `private`.
+  apart from `ttl=`, and `private=True` adds `private`. Either way, a
+  browser that was told it may keep a response does not ask again until that
+  time is up, whatever is cleared on the server meanwhile: in the app above,
+  a list that was just saved to can look unchanged for half a minute.
 - **An `ETag` is the same in every process.** fastapi-cache2 makes its `ETag`
   with Python's `hash()`, which differs from one process to the next, so a
   client's `If-None-Match` matches only when the same worker answers. paceapi's

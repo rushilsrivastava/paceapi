@@ -116,3 +116,6 @@ With a [`TieredStore`](first-steps.md#memory-in-front-of-redis) there is a
 moment to wait out. Every other process may go on answering from the copy in
 its own memory for up to `local_ttl` seconds, two by default, after the call
 has returned.
+
+And what a browser was told it may keep, with `client_ttl`, it keeps until
+that time is up. Nothing done on the server reaches it.

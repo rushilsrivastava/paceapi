@@ -104,7 +104,10 @@ happen for every request.
   response by its address unless `Vary` says more. So where a response that
   is one user's has a `client_ttl`, name the header that says who is asking
   in `vary=`, as the example above does. Without it, the next person to sign
-  in on that browser within that time is shown the last one's.
+  in on that browser within that time is shown the last one's. And nothing
+  you invalidate reaches what a browser has kept: until `client_ttl` is up it
+  shows what it has, without asking. Give one only to what may be that much
+  out of date.
 - **`Vary`**, with the headers named in `vary=` added to any the response has.
 - **`Cache-Status`**, which says what the cache did:
 
