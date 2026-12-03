@@ -14,6 +14,18 @@ Use `limiter.disabled()` in tests that aren't exercising rate limiting:
 
 All requests pass without incrementing counters or emitting rate limit headers. The previous enabled state is always restored on exit. (The same context manager exists on `Cache`, `ConcurrencyLimit`, `Deadline`, and `LoadShedder`.)
 
+To switch limiting off for a whole environment, pass `enabled=` when creating the limiter:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:enabled"
+```
+
+`limiter.enabled` can also be set while the app is running:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:enabled-setter"
+```
+
 ## Controlling time with `FrozenClock`
 
 Avoid real sleeps by injecting a [`FrozenClock`][paceapi.testing.FrozenClock]:

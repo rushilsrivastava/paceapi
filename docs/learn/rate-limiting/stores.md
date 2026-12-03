@@ -36,6 +36,12 @@ Key properties (shared by both `Limiter` and `Cache` unless noted):
 
 ### Key prefixes and clusters
 
+Give each app that shares a Redis instance its own `prefix`:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:prefix"
+```
+
 - **Shared Redis instance:** Default prefix is `pace`. Give separate apps distinct prefixes: `Limiter(store, prefix="billing")`.
 - **Redis Cluster:** Pass `redis.asyncio.RedisCluster`. Keys for a single limit use hash tags so they land on the same slot automatically. CI runs against a single-node cluster that owns every slot, which validates key layout and scripts but not redis-py's behavior during slot migration.
 - **Sentinel and replicas:** Untested. A limiter writes on every check, so always point it at the primary: replica reads lag, and replica writes fail.

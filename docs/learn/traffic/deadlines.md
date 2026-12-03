@@ -24,6 +24,12 @@ Place `@deadline.enforced()` below the route decorator. The timer spans endpoint
 
 Full example: [`examples/deadline.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/deadline.py).
 
+Code that enforces a time limit itself can raise `DeadlineExceeded` directly, adding response headers with `headers=`:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:deadline-exceeded"
+```
+
 ## App-wide deadline middleware
 
 ```python
@@ -51,3 +57,9 @@ When `DeadlineMiddleware` wraps a rate limit and cancels a request while it is w
 ## Testing and debugging
 
 Use `with deadline.disabled():` in tests or debugger sessions, or construct `Deadline(5, enabled=False)`.
+
+`enabled=` can be set from configuration:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:deadline-enabled"
+```

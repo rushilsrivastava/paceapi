@@ -31,6 +31,12 @@ If `entity=` evaluates to `None`, the cache is bypassed (neither read nor writte
 
 `@ns.cached` infers the cache type from the function's return annotation (e.g., `-> list[Order]`). Pass `type=` to override it, or omit annotations for plain JSON.
 
+For example, when wrapping a client method whose annotation does not name the type:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:cached-type"
+```
+
 Values must match the declared type strictly and round-trip equal to themselves—subclasses, raw dicts where a Pydantic model is declared, or models containing `SecretStr` raise `TypeError` rather than silently corrupting cached values.
 
 Decorated functions must be `async def`; decorating a synchronous function raises an error immediately to avoid blocking the event loop.

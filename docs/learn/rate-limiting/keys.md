@@ -41,6 +41,10 @@ Connections over a Unix domain socket have no peer IP, so `client_ip` returns `N
 
 Set `key=ClientIP(trust_unix_socket=True)` to treat the local proxy on the socket as trusted and read the client IP from `X-Forwarded-For` (adding `trusted_proxies` for any upstream proxies in front of it).
 
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:unix-socket"
+```
+
 Only enable `trust_unix_socket=True` when:
 
 - Socket file permissions restrict access exclusively to your proxy.
@@ -49,6 +53,10 @@ Only enable `trust_unix_socket=True` when:
 ## IPv6 grouping
 
 Because IPv6 clients typically control an entire `/64` prefix, `client_ip` and `ClientIP` group IPv6 addresses by `/64` by default. Adjust with `ClientIP(ipv6_prefix=56)` or `ipv6_prefix=128` for exact addresses.
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:ipv6-prefix"
+```
 
 ## Request headers
 
@@ -76,3 +84,9 @@ To handle missing keys explicitly:
 
 - **Fallback key:** `first_of(user_key, client_ip)` uses the first key that returns a value (see [Limiting by user](by-user.md#signed-in-and-anonymous-callers)).
 - **Skip the limit:** `limiter.limit("5/minute", key=..., on_missing_key="skip")` bypasses the limit when the key returns `None` or `""`.
+
+For example, with a key read from a header that only a gateway sets:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:limit-skip"
+```

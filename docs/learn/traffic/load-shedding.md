@@ -51,6 +51,18 @@ Shed requests receive HTTP 503 with `Retry-After` (configurable via `retry_after
 {"detail": "The server is busy. Try again in 1 second."}
 ```
 
+Set `retry_after=` on the shedder to change the wait:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:shed-retry-after"
+```
+
+Code that calls `shedder.admit()` itself can raise [`Overloaded`][paceapi.traffic.exceeded.Overloaded] for the same response, adding response headers with `headers=`:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:overloaded"
+```
+
 ## Tuning thresholds
 
 - Set `max_in_flight` to the maximum concurrency a single worker handles comfortably (e.g., `200`). A threshold of `0.5` starts shedding `"anonymous"` at 100 in-flight requests, reserving half of worker capacity for higher-priority traffic.
@@ -69,3 +81,9 @@ Place `LoadSheddingMiddleware` outermost (inside only `CORSMiddleware` and any a
 ## Testing
 
 Disable with `with shedder.disabled():` or `LoadShedder(..., enabled=False)`.
+
+`enabled=` can be set from configuration:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:shed-enabled"
+```

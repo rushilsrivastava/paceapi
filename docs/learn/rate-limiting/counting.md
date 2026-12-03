@@ -27,7 +27,19 @@ Key budgets on verified identities—never on unvalidated headers:
 --8<-- "examples/token_budget.py:key"
 ```
 
+With `on_missing_key="skip"`, a caller whose key returns `None` gets a meter that counts nothing:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:meter-skip"
+```
+
 Outside HTTP handlers, instantiate a meter directly: `Meter(limiter, "user:42", "100000/day", scope="batch")`.
+
+For example, in a nightly job:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:meter-direct"
+```
 
 For streaming responses and client-disconnect handling, see the [LLM token budget recipe](../../recipes/token-budget.md).
 

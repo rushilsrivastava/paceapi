@@ -58,6 +58,12 @@ Register an exception handler on `RateLimitExceeded` (note: handlers registered 
 
 Preserve `error.headers` so clients receive `Retry-After`. Inspect `error.decision` for structured rate limit metadata.
 
+Code that calls [`limiter.hit()`][paceapi.ratelimit.limiter.Limiter.hit] itself can raise the same error, passing the headers to send:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:raise-exceeded"
+```
+
 ## OpenAPI documentation
 
 FastAPI dependencies cannot declare OpenAPI responses automatically. Use [`too_many_requests`][paceapi.integrations.fastapi.too_many_requests] with FastAPI's `responses=` argument on a route, router, or app:
