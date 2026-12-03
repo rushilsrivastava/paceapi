@@ -3,6 +3,17 @@
 paceapi provides rate limiting, caching and traffic management for Starlette
 and FastAPI. It is async-native, strictly typed, and depends only on Starlette.
 
+## Design
+
+paceapi is opinionated, and its public API is the product.
+
+- If a combination of options is unsafe or has no legitimate use, make it
+  impossible. Do not add a flag, a warning or an escape hatch for it.
+- Prefer one app-level setting to an option repeated on every route.
+- Reject a misconfiguration at startup or decoration time, not on a request.
+- Make the smallest change that solves the problem. Open an issue for
+  anything else you find.
+
 ## Commands
 
 - `just install` installs every dependency group.
@@ -20,6 +31,8 @@ and FastAPI. It is async-native, strictly typed, and depends only on Starlette.
 - Both pyright and mypy run in strict mode. No `Any` in public signatures, and
   no `# type: ignore` without an error code and a reason.
 - A change to a public signature needs a case in `tests/typing/`.
+- `tests/api_surface.txt` records every public name and signature. After an
+  intentional change, run `just api-surface` and commit the diff.
 - Public names need Google-style docstrings.
 - Do not add a required runtime dependency. Starlette is the only one.
   Anything else is an optional extra, imported only by the one module that
@@ -36,4 +49,5 @@ and FastAPI. It is async-native, strictly typed, and depends only on Starlette.
   where a test runs it. Never write Python straight into a page under `docs/`.
 - The README's examples are run by `tests/test_docs.py`, and its quickstart is
   `examples/quickstart.py` copied exactly. Change them together.
-- Use Conventional Commits for commit messages and pull request titles.
+- Use Conventional Commits for commit messages and pull request titles. The
+  changelog is generated from them.
