@@ -55,6 +55,8 @@ Add `AuthenticationMiddleware` after `CoalescingMiddleware`, so that it runs fir
 --8<-- "tests/examples/test_traffic_options.py:coalescing-authentication"
 ```
 
+If the authentication backend reads `request.session`, `SessionMiddleware` must run before it. Add `SessionMiddleware` last, so the order is sessions, authentication, coalescing. A coalesced request does not run the endpoint, so do not coalesce a `GET` route that writes to the session ([Middleware order](together.md#rationale-for-each-layer)).
+
 The user's `identity` must be a string, an integer or a UUID, and the scopes must be strings. A request with any other user or scopes always reaches the app. Users of two classes are two callers, even with the same `identity`. Starlette's `SimpleUser` has no `identity`, so give your user class one:
 
 ```python
