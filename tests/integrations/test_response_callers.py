@@ -230,7 +230,7 @@ def test_a_request_starlette_has_authenticated_is_signed_in_whatever_headers_it_
         assert client.get("/me").json() == {"secret_of": None, "made": 1}
         mine = client.get("/me", headers={"X-User": "ada"})
         assert mine.json() == {"secret_of": "ada", "made": 2}  # not what is kept for anyone
-        assert said(mine) == ["private"]
+        assert said(mine) == ["private", "no-store"]  # no header names her to a browser
         assert said(mine, "vary") == ["authorization", "cookie"]
         assert client.get("/me", headers={"X-User": "ada"}).json()["made"] == 2
         assert client.get("/me").json() == {"secret_of": None, "made": 1}
@@ -247,14 +247,15 @@ def test_a_user_is_told_from_another_by_identity_and_by_what_they_signed_in_with
         assert client.get("/me", headers=full).json()["made"] == 1
 
 
-def test_a_user_known_by_identity_alone_is_not_told_how_long_to_keep_a_response() -> None:
+def test_a_response_for_a_user_known_by_identity_alone_is_not_one_a_browser_may_keep() -> None:
     # A browser's cache tells requests apart by their headers, and no header names this
-    # user. Told to keep the response, it would show it to the next user of the browser.
+    # user. Whatever it kept of the response, it could show to the next user of the
+    # browser: for as long as it was told to, or for as long as it guessed.
     kept = Kept()
     with TestClient(behind_a_gateway(kept)) as client:
         for _ in range(2):  # as it is made, and as it is sent from what is kept
             alone = client.get("/timed", headers={"X-User": "ada"})
-            assert said(alone) == ["private"]
+            assert said(alone) == ["private", "no-store"]
             assert said(alone, "vary") == ["authorization", "cookie"]
             carrying = client.get("/timed", headers={**GATEWAY, "X-User": "ada"})
             assert said(carrying) == ["private", "max-age=30"]
@@ -276,7 +277,7 @@ def test_a_user_with_no_identity_is_not_one_the_cache_can_tell_from_another(
         theirs = client.get("/me", headers={"X-User": "grace"})
     assert made == [1, 2]
     assert theirs.json() == {"secret_of": "grace", "made": 3}
-    assert said(theirs) == ["private"]
+    assert said(theirs) == ["private", "no-store"]
     assert kept.watching.told == ["skip", "skip", "skip"]
     assert ["identity" in record.getMessage() for record in caplog.records] == [True]
 
@@ -319,7 +320,7 @@ def test_a_user_that_does_not_say_whether_it_is_signed_in_is_taken_to_be() -> No
         assert client.get("/me").json() == {"user": None, "made": 1}
         hers = client.get("/me", headers={"X-User": "ada"})
         assert hers.json() == {"user": {"name": "ada"}, "made": 2}
-        assert said(hers) == ["private"]
+        assert said(hers) == ["private", "no-store"]
         assert client.get("/me", headers={"X-User": "grace"}).json()["made"] == 3
         assert client.get("/me").json() == {"user": None, "made": 1}
 

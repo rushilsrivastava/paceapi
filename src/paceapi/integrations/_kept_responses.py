@@ -192,7 +192,7 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
     tag: str | None,
     *,
     signed: bool = False,
-    timed: bool = True,
+    storable: bool = True,
 ) -> Response:
     """Put on a response what the route says of it, and how this cache came by it.
 
@@ -202,8 +202,8 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
     is from. On a route whose every response is for one caller, `private`
     is added and nothing is taken out.
     A response that is not kept is not said to be good for any length of
-    time, and neither is one that is not `timed`. What the response varies
-    by already is added to, never replaced:
+    time. One that is not `storable` is said not to be stored at all. What
+    the response varies by already is added to, never replaced:
     by the headers that tell the route's responses apart, and for a signed
     request by the headers that say who it is from, so that a browser does
     not hand what it kept to a request that carries none.
@@ -214,16 +214,19 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
         status: Its `Cache-Status`, as far as this cache goes.
         tag: Its entity tag, or `None` for a response that is not kept.
         signed: Whether its request said who it was from.
-        timed: Whether whoever receives it may be told how long to keep
-            it. Not a response for one caller whose request carries
-            nothing a cache further on could tell from the next caller's.
+        storable: Whether whoever receives it may store it. Not a
+            response for one caller whose request carries nothing a cache
+            further on could tell from the next caller's: given no length
+            of time, a browser may still store it and guess one.
     """
     have = headers_of(response)
     controls = all_of(have, "cache-control")
     private = said.private or signed
     if not controls:
-        ours = said.cache_control if tag is not None and timed else None
-        if private:
+        ours = said.cache_control if tag is not None else None
+        if not storable:
+            ours = "private, no-store"
+        elif private:
             ours = "private" if ours is None else f"private, {ours}"
         if ours is not None:
             response.headers["cache-control"] = ours

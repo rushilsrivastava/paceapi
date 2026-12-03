@@ -236,9 +236,9 @@ class KeptRoute:
                 self._owner,
             )
         # Known by the app's own user alone, a request carries no header a browser's cache
-        # could tell from the next user's: told to keep the response, it would show it to them.
-        timed = self._said.shared or not signed or who.by_header
-        return dressed(response, self._said, status, tag, signed=signed, timed=timed)
+        # could tell from the next user's: what it stored, it could show to them.
+        storable = self._said.shared or not signed or who.by_header
+        return dressed(response, self._said, status, tag, signed=signed, storable=storable)
 
     def _told_by(self, request: Request, given: dict[str, object]) -> str:
         """What tells one kept response of a route from another, in a few characters.
