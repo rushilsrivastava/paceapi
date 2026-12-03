@@ -1,4 +1,4 @@
-"""A namespace of a cache, or one entity within it: where values are got, set and invalidated."""
+"""A handle to one namespace of a cache, or to one entity within it: `Namespace`."""
 
 import uuid
 from collections.abc import Awaitable, Callable
@@ -12,12 +12,13 @@ from paceapi.cache._handle import Handle
 
 @final
 class Namespace(Decorating):
-    """The values of one namespace, or of one entity within it.
+    """A handle to the values of one namespace, or of one entity within it.
 
-    Made by [`Cache.namespace`][paceapi.cache.cache.Cache.namespace], and
-    narrowed to one entity by [`entity`][paceapi.cache.namespace.Namespace.entity].
-    A handle holds nothing itself, so it can be made once and shared, or
-    made each time it is needed.
+    Returned by [`Cache.namespace`][paceapi.cache.cache.Cache.namespace],
+    and narrowed to one entity by
+    [`entity`][paceapi.cache.namespace.Namespace.entity]. A handle holds
+    no state of its own, so it can be created once and shared, or created
+    each time it is needed.
     """
 
     def __init__(self, handle: Handle) -> None:
@@ -28,16 +29,16 @@ class Namespace(Decorating):
         return f"Namespace({self._handle.name!r}{entity})"
 
     def entity(self, entity: str | int | uuid.UUID) -> "Namespace":
-        """Narrow the handle to one entity, such as one user.
+        """Return a handle narrowed to one entity, such as one user.
 
         Args:
-            entity: Which one, as text, a whole number or a UUID: a
-                user's id, say. A UUID is kept as its text, so it and
-                that text are one entity.
+            entity: The entity's ID, as a string, an integer or a UUID: a
+                user's ID, for example. A UUID is stored as its string
+                form, so a UUID and that string are the same entity.
 
         Raises:
-            TypeError: If the entity is none of these, or this handle
-                already has an entity.
+            TypeError: If the entity is none of these types, or this
+                handle already has an entity.
             ValueError: If the entity is empty.
         """
         if self._handle.entity is not None:
@@ -54,20 +55,22 @@ class Namespace(Decorating):
     async def get(
         self, resource: str, default: object = None, *, type: type[object] | None = None
     ) -> object:
-        """Get a value, or `default` if there is none.
+        """Return a cached value, or `default` on a miss.
 
         Args:
             resource: The value's name within this namespace or entity.
-            default: What to return when nothing is cached under that name.
-            type: The type the value was set with, which it comes back as.
-                A value set with another type, or with none, is not found.
+            default: The value to return when nothing is cached under
+                that name.
+            type: The type the value was stored with, which it is returned
+                as. A value stored with another type, or with none, is a
+                miss.
 
         Returns:
-            The value, as a copy of its own: changing it changes nothing in
-            the cache.
+            The value, as a copy: mutating it changes nothing in the
+            cache.
 
         Raises:
-            TypeError: If the serializer cannot keep values of that type.
+            TypeError: If the serializer cannot store values of that type.
         """
         here = self._handle
         found = await here.look(here.place(resource), here.how.codec(type))
@@ -81,43 +84,46 @@ class Namespace(Decorating):
         ttl: float | None = None,
         type: type[object] | None = None,
     ) -> None:
-        """Keep a value, replacing what was under that name.
+        """Store a value, replacing any value under that name.
 
-        A value that `get_or_set` is making for the same name at that moment
-        is not kept: it was worked out before this one was known.
+        A value that `get_or_set` is computing for the same name at that
+        moment is not stored: it was computed before this one was known.
 
         Args:
             resource: The value's name within this namespace or entity.
-            value: The value: something the namespace's serializer can
-                write. For JSON with no type, that is text, numbers, true
-                and false, `None`, and lists and dictionaries of those.
-            ttl: How many seconds to keep it. Defaults to the namespace's,
-                and then to the cache's.
-            type: The type to keep the value as, such as `Profile` or
-                `list[Profile]`. It is then got with the same type, and
-                comes back as it: with none, a dictionary's whole-number
-                keys come back as text and a tuple as a list.
+            value: The value, which the namespace's serializer must be
+                able to serialize. For JSON with no type, that is strings,
+                numbers, booleans, `None`, and lists and dictionaries of
+                those.
+            ttl: The TTL in seconds. Defaults to the namespace's, and then
+                to the cache's.
+            type: The type to store the value as, such as `Profile` or
+                `list[Profile]`. Read it with the same type, and it is
+                returned as that type. With no type, a dictionary's
+                integer keys are returned as strings and a tuple as a
+                list.
 
         Raises:
-            TypeError: If no time to live was given anywhere, it is not a
-                number, or the serializer cannot write the value or it is
-                not of the type given.
-            ValueError: If the time to live is not more than zero and finite.
-            Exception: Whatever the store raised, if it could not keep the
-                value. What was there before may then still be served.
+            TypeError: If no TTL is set anywhere, the TTL is not a number,
+                the serializer cannot serialize the value, or the value
+                is not of the given type.
+            ValueError: If the TTL is not greater than zero and finite.
+            Exception: The store's error, if the value could not be
+                stored. The previous value may then still be served.
         """
         here = self._handle
         where, keep = here.place(resource), here.keep("set", ttl)
         await here.put(where, here.how.codec(type).pack(value), keep)
 
     async def delete(self, resource: str) -> None:
-        """Remove one value, if it is there.
+        """Remove one value, if present.
 
-        A value that `get_or_set` is making for the same name at that moment
-        is not kept either.
+        A value that `get_or_set` is computing for the same name at that
+        moment is not stored either.
 
         Raises:
-            Exception: Whatever the store raised, if it could not remove it.
+            Exception: The store's error, if the value could not be
+                removed.
         """
         await self._handle.remove(self._handle.place(resource))
 
@@ -149,76 +155,83 @@ class Namespace(Decorating):
         type: type[object] | None = None,
         lock: bool = False,
     ) -> object:
-        """Get a value, making and keeping it first if there is none.
+        """Return a cached value, computing and storing it first on a miss.
 
         Args:
             resource: The value's name within this namespace or entity.
-            make: An async function of no arguments that makes the value.
-                It is called only when nothing is cached, and once however
-                many callers ask for the same missing value at that
-                moment: the others wait, and get what it made. It runs in a
-                task of its own, which is cancelled when nobody is left
-                waiting for it. If it raises, nothing is kept and the error
-                goes to everyone who waited.
-            ttl: How many seconds to keep a value that had to be made.
-            type: The type `make` returns, which the value is kept and
-                comes back as.
-            lock: Whether to make the value once across every process that
-                shares the store, and not once in each: the store's lock
-                is taken before `make` is called, and a process that does
-                not get it waits up to the cache's `lock_wait` seconds for
-                the value to appear before making it as well. For a value
-                that is costly to make: on every miss it costs three more
-                calls to the store, to take the lock, look again for the
-                value, and let go.
+            make: An async function with no arguments that computes the
+                value. It is called only on a miss, and once for all the
+                callers that request the same missing value at that
+                moment: the others wait and receive its result. Callers
+                whose reads an invalidation lands between may each call
+                it. If the store cannot be read, or the cache is
+                disabled, each caller calls it itself. It runs
+                in its own task, which is cancelled when no caller is
+                still waiting for it. If it raises, nothing is stored and
+                the error propagates to every caller that waited.
+            ttl: The TTL in seconds for a value that was computed.
+            type: The type `make` returns, which the value is stored and
+                returned as.
+            lock: Whether to compute the value once across every process
+                that shares the store, instead of once in each. The
+                store's lock is acquired before `make` is called, and a
+                process that does not acquire it waits up to the cache's
+                `lock_wait` seconds for the value to appear before
+                computing it as well. Use it for a value that is expensive
+                to compute: every miss costs three more store calls, to
+                acquire the lock, read the value again, and release the
+                lock.
 
         Returns:
-            The value as the cache keeps it, whether it was found or made:
-            a copy of the declared type, or with JSON and no type, a list
-            where a tuple was made. A store that fails changes nothing
-            here: the value is made and returned.
+            The value as the cache stores it, whether it was cached or
+            computed: a copy of the declared type or, with JSON and no
+            type, a list where `make` returned a tuple. A store failure
+            changes nothing here: the value is computed and returned.
 
         Raises:
-            TypeError: If no time to live was given anywhere, it is not a
-                number, or the serializer cannot write what `make`
-                returned or it is not of the type given.
-            ValueError: If the time to live is not more than zero and finite.
+            TypeError: If no TTL is set anywhere, the TTL is not a number,
+                the serializer cannot serialize what `make` returned, or
+                that value is not of the given type.
+            ValueError: If the TTL is not greater than zero and finite.
         """
         here = self._handle
         times = decorators.times(here, here.keep("get_or_set", ttl), lock=lock)
         return await here.get_or_make(here.place(resource), here.how.codec(type), times, make)
 
     async def invalidate(self, resource: str | None = None) -> None:
-        """Make what is cached here stale, in one step.
+        """Invalidate what this handle covers, in a single step.
 
-        On a namespace that is everything in it, for every entity and for
-        none. On a handle with an entity it is everything of that entity.
-        With a resource it is that one resource: on a handle without a
-        entity, the one that belongs to no entity, and not every entity's
-        resource of that name. Nothing is removed from the store: what was
-        cached can no longer be read.
+        - **Namespace handle:** Everything in the namespace, with or
+          without an entity.
+        - **Entity handle:** Everything of that entity.
+        - **With `resource`:** That one resource. On a handle without an
+          entity, that is the resource that belongs to no entity, not
+          every entity's resource of that name.
+
+        Nothing is removed from the store: existing entries can no longer
+        be read.
 
         Args:
             resource: One resource to invalidate, or `None` for everything
                 this handle covers.
 
         Raises:
-            TypeError: If the resource is not text.
+            TypeError: If the resource is not a string.
             ValueError: If the resource is empty.
-            Exception: Whatever the store raised, if it could not do it.
+            Exception: The store's error, if the invalidation failed.
         """
         await self._handle.invalidate(resource)
 
     async def purge(self) -> int:
-        """Invalidate everything this handle covers, and remove it from the store.
+        """Invalidate everything this handle covers and remove it from the store.
 
-        The removing is housekeeping, for when the room is wanted back:
-        after `invalidate()` alone nothing stale can be read.
+        Removal only reclaims store memory: after `invalidate()` alone, no
+        stale value can be read.
 
         Returns:
-            How many values were removed.
+            The number of values removed.
 
         Raises:
-            Exception: Whatever the store raised, if it could not do it.
+            Exception: The store's error, if the purge failed.
         """
         return await self._handle.purge()

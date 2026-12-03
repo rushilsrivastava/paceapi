@@ -1,4 +1,4 @@
-"""So many requests in flight at once, and no more."""
+"""Concurrency limits: a bound on how many requests run at the same time."""
 
 import asyncio
 import functools
@@ -16,14 +16,14 @@ __all__ = [
 ]
 
 type Key = str | Callable[..., str | int | None]
-"""Whose place a request takes: the name of an argument of its endpoint, or a function of some."""
+"""The per-caller key: an endpoint parameter name, or a callable over endpoint parameters."""
 
 
 class HeldEndpoint(Protocol):
-    """What [`ConcurrencyLimit.held`][paceapi.traffic.concurrency.ConcurrencyLimit.held] returns.
+    """Return type of [`ConcurrencyLimit.held`][paceapi.traffic.concurrency.ConcurrencyLimit.held].
 
-    It takes an endpoint, async or not, and gives back an async function
-    that takes what the endpoint took.
+    A decorator that accepts a sync or async endpoint and returns an async
+    function with the same parameters.
     """
 
     @overload
@@ -38,12 +38,13 @@ class HeldEndpoint(Protocol):
 
 @final
 class Slot:
-    """A place among the requests in flight, held until it is let go.
+    """A slot among the in-flight requests, held until it is released.
 
+    Returned by
     [`ConcurrencyLimit.acquire`][paceapi.traffic.concurrency.ConcurrencyLimit.acquire]
-    gives one, and so does
-    [`LoadShedder.admit`][paceapi.traffic.shed.LoadShedder.admit]. Let it
-    go in a `finally`, so that it is let go however the work ends.
+    and [`LoadShedder.admit`][paceapi.traffic.shed.LoadShedder.admit].
+    Release it in a `finally` block, so that it is released however the
+    work ends.
     """
 
     __slots__ = ("_let_go",)
@@ -52,7 +53,7 @@ class Slot:
         self._let_go = let_go
 
     def release(self) -> None:
-        """Let the place go. Letting it go a second time does nothing."""
+        """Release the slot. Releasing it a second time does nothing."""
         let_go, self._let_go = self._let_go, None
         if let_go is not None:
             let_go()
@@ -72,57 +73,55 @@ class _Pool:
 
 @final
 class ConcurrencyLimit:
-    """Allow only so many requests in flight at once.
+    """Limit how many requests run at the same time.
 
     ```python
     reports = ConcurrencyLimit(10, wait=0.5)
 
-    place = await reports.acquire()
-    if place is None:
-        # Busy: all ten places are held, and none came free in half a second.
+    slot = await reports.acquire()
+    if slot is None:
+        # Saturated: all 10 slots are held, and none was released within 0.5 seconds.
         raise ConcurrencyLimitExceeded(reports)
     try:
         ...  # the work
     finally:
-        place.release()
+        slot.release()
     ```
 
-    A rate limit says how often. This says how many at the same moment,
-    which is what protects something with only so much room: a pool of
-    database connections, a slow service behind your app, the process's
-    own memory.
+    A rate limit bounds frequency. A concurrency limit bounds in-flight
+    parallelism, which protects a finite resource such as a database
+    connection pool, a slow upstream, or worker memory.
 
-    With a key each caller has places of their own:
-    `await limit.acquire("user:42")`. Nothing is remembered of a key that
-    nobody holds a place for or waits on, so the keys cost nothing to keep.
-
-    The places are this process's own. With several worker processes each
-    has its own, so a limit of ten allows ten in each.
+    - **Per-key limits:** `await limit.acquire("user:42")` gives each key
+      its own slots. State exists only while a key has active or queued
+      requests, so idle keys use no memory.
+    - **Per process:** Slots are local to the process. With several
+      workers, a limit of 10 allows 10 in each.
 
     Args:
-        limit: How many places there are, for each key. At least 1.
-        wait: How many seconds a request waits for a place when all are
-            held. Whoever waits is given the next place that is let go, in
-            the order they came. With 0, the default, nobody waits.
-            Nothing bounds how many may wait at once, only how long each
-            does: keep it short, and leave the number of requests a
-            process holds open to what serves it.
-        retry_after: How many seconds a request that got no place is told
-            to wait before it tries again.
-        enabled: Whether to limit at all. When false everyone is given a
-            place, and nothing is counted. It can be changed at any time,
-            as `limit.enabled = False`.
+        limit: The number of slots for each key. At least 1.
+        wait: How many seconds a request queues for a slot when all are
+            held. Queued requests receive released slots in FIFO order.
+            With 0, the default, requests are not queued. The queue
+            length is unbounded; only each request's wait is bounded.
+            Keep `wait` short, and let the server bound how many requests
+            a process holds open.
+        retry_after: How many seconds a rejected request is asked to wait
+            before retrying.
+        enabled: Whether the limit is enforced. When false, every request
+            gets a slot and nothing is counted. It can be changed at any
+            time with `limit.enabled = False`.
 
     Raises:
-        TypeError: If an option is of the wrong kind.
-        ValueError: If `limit` is less than 1, `wait` is less than zero or
-            not finite, or `retry_after` is not more than zero and finite.
+        TypeError: If an option has the wrong type.
+        ValueError: If `limit` is less than 1, `wait` is negative or not
+            finite, or `retry_after` is not positive and finite.
 
     Attributes:
-        limit: How many places there are, for each key.
-        wait: How many seconds a request waits for a place.
-        retry_after: How many seconds a request that got no place is told
-            to wait.
+        limit: The number of slots for each key.
+        wait: How many seconds a request queues for a slot.
+        retry_after: How many seconds a rejected request is asked to
+            wait.
     """
 
     def __init__(
@@ -142,17 +141,17 @@ class ConcurrencyLimit:
 
     @property
     def in_flight(self) -> int:
-        """How many places are held at this moment, by everyone together."""
+        """The number of slots currently held, across all keys."""
         return self._in_flight
 
     @property
     def enabled(self) -> bool:
-        """Whether the limit is limiting at this moment.
+        """Whether the limit is currently enforced.
 
-        False while it is switched off, and inside a
+        False while the limit is switched off, and inside a
         [`disabled`][paceapi.traffic.concurrency.ConcurrencyLimit.disabled]
         block. Setting it inside such a block takes effect when the block
-        is over.
+        exits.
         """
         return self._on and not self._blocks
 
@@ -162,12 +161,13 @@ class ConcurrencyLimit:
 
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
-        """Switch the limit off for the length of a `with` block.
+        """Disable the limit for the duration of a `with` block.
 
-        Meant for tests that are not about it. The limit is off for the
-        whole process, and not only for the task that opened the block.
-        Blocks can be nested and can overlap, and the limit is on again
-        when the last of them is over, if it was on before.
+        Intended for tests that do not exercise the limit. The limit is
+        disabled for every task in the process, not only for the one that opened
+        the block. Blocks can be nested and can overlap. The limit is
+        enforced again when the last block exits, if it was enabled
+        before.
         """
         self._blocks += 1
         try:
@@ -178,7 +178,7 @@ class ConcurrencyLimit:
     def held(
         self, *, key: Key | None = None, on_missing_key: MissingKeyPolicy = "raise"
     ) -> HeldEndpoint:
-        """Hold a place for each request to an endpoint.
+        """Hold a slot for each request to an endpoint.
 
         ```python
         @app.get("/reports/{month}")
@@ -186,71 +186,76 @@ class ConcurrencyLimit:
         async def report(month: str) -> Report: ...
         ```
 
-        It goes on the endpoint itself, under the route decorator. A place
-        is taken before the endpoint is called, and a request there is no
-        place for is answered 503 with `Retry-After`, as a
+        Place it on the endpoint itself, below the route decorator. A slot
+        is acquired before the endpoint is called. When no slot is
+        available, the request is rejected with `503` and `Retry-After`,
+        raised as a
         [`ConcurrencyLimitExceeded`][paceapi.traffic.exceeded.ConcurrencyLimitExceeded].
 
-        The place is let go when the work is over. For an endpoint that
-        returns a `Response`, that is when the response has been sent: the
-        last piece of a streamed one, a background task that goes with it,
-        or the client going away. For one that returns a value, which
-        FastAPI makes a response of afterwards, it is when the endpoint
-        returns. A response that is never sent, because something after
-        the endpoint failed or answered in its place, lets its place go no
-        later than the end of the request. That is the end of the task the
-        endpoint was called in, which Starlette and FastAPI send the
-        response in as well: code of your own that calls a decorated
-        endpoint in a task of its own, and sends what it returns from
-        another, has the place only until that task is over.
+        The slot is released when the work completes:
 
-        An endpoint that is not `async` is run in a thread, as FastAPI
-        runs it. What FastAPI does with its result afterwards, checking it
-        against a response model for one, then happens on the event loop
-        and not in that thread.
+        - **Endpoints returning a `Response`:** Released once the response
+          has been sent: after the last chunk of a streamed body and any
+          background task attached to it, or when the client disconnects.
+        - **Endpoints returning a value:** Released when the endpoint
+          returns. FastAPI builds the response from the value afterwards.
+        - **Responses that are never sent:** When something after the
+          endpoint fails or responds instead, the slot is released no
+          later than the end of the request. That is the end of the task
+          the endpoint was called in, which is also the task Starlette and
+          FastAPI send the response in. Code of your own that calls a
+          decorated endpoint in one task and sends its return value from
+          another holds the slot only until the first task ends.
 
-        Under a decorator that answers without calling the endpoint, as
+        A sync `def` endpoint runs in a worker thread, as it does under
+        FastAPI. FastAPI's handling of its result afterwards, such as
+        response model validation, then runs on the event loop and not in
+        that thread.
+
+        Under a decorator that responds without calling the endpoint, as
         [`Namespace.response`][paceapi.cache.namespace.Namespace.response]
-        does on a hit, a request that is answered that way takes no place.
+        does on a cache hit, a request served that way acquires no slot.
 
         Args:
-            key: Whose place a request takes, where each caller has places
-                of their own: the name of an argument of the endpoint, or
-                a function of some, giving text or a whole number.
-            on_missing_key: What to do with a request the key gives `None`
-                or blank text for, which is about nobody. `"raise"` fails
-                it with [`MissingKeyError`][paceapi.errors.MissingKeyError],
-                so that a key which names nobody cannot switch the limit
-                off unnoticed. `"skip"` lets it by, with no place taken.
+            key: The key that gives each caller its own slots: the name of
+                an endpoint parameter, or a callable over endpoint
+                parameters that returns a `str` or an `int`.
+            on_missing_key: What to do when the key returns `None` or a
+                blank string, which means the request has no key.
+                `"raise"` fails the request with
+                [`MissingKeyError`][paceapi.errors.MissingKeyError], so
+                that a key that returns nothing cannot disable the limit
+                unnoticed. `"skip"` allows the request without acquiring a
+                slot.
 
         Returns:
-            A decorator for an endpoint, async or not. What it gives back
-            is async.
+            A decorator for a sync or async endpoint. The decorated
+            endpoint is async.
 
         Raises:
-            TypeError: If `key` is neither a name nor a function; and, when
-                the endpoint is decorated, if `key` names something that is
-                not one of its arguments, or the endpoint yields its
-                response or is a WebSocket endpoint.
-            ValueError: If `on_missing_key` is not a known choice.
+            TypeError: If `key` is neither a name nor a callable. At
+                decoration time, if `key` names something that is not a
+                parameter of the endpoint, or the endpoint is a generator
+                function or a WebSocket endpoint.
+            ValueError: If `on_missing_key` is not a recognized value.
         """
         from paceapi.integrations import _places  # noqa: PLC0415 - only this needs a response
 
         return _places.held(self, key=key, on_missing_key=on_missing_key)
 
     async def acquire(self, key: str | None = None) -> Slot | None:
-        """Take a place, waiting for one if the limit says to.
+        """Acquire a slot, queueing for one if `wait` is set.
 
         Args:
-            key: Whose place it is, where each caller has places of their
-                own. `None` is the places that are nobody's in particular.
+            key: The key whose slots to acquire from, for per-key limits.
+                `None` uses the slots that belong to no key.
 
         Returns:
-            The place, to let go when the work is done, or `None` if all
-            were held and none came free in time.
+            The slot, to release when the work is done, or `None` if all
+            slots were held and none was released in time.
 
         Raises:
-            TypeError: If the key is neither text nor `None`.
+            TypeError: If the key is neither a `str` nor `None`.
         """
         _text_or_none(key)
         if not self.enabled:

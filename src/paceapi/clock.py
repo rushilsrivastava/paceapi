@@ -1,12 +1,12 @@
-"""Clocks: where the limiter gets the time from."""
+"""Clocks: the time source a limiter reads."""
 
 from typing import Protocol
 
 
 class Clock(Protocol):
-    """Something that knows what time it is.
+    """A source of the current time.
 
-    Give a limiter a clock to control time yourself, as tests do with
+    Pass a clock to a limiter to control time yourself, as tests do with
     [`FrozenClock`][paceapi.testing.FrozenClock]. Without one, each store uses its own
     clock, which for a shared store is the same for every process.
     """

@@ -1,15 +1,21 @@
-"""The choices a limit is given by name: what it does when a key or a store is missing."""
+"""The policies a limit takes by name: how it handles a missing key or a failing store."""
 
 from typing import Literal
 
 type MissingKeyPolicy = Literal["raise", "skip"]
-"""What a limit does when its key returns `None`: `"raise"` fails the request
-with [`MissingKeyError`][paceapi.errors.MissingKeyError], and `"skip"` means the
-limit does not apply to it."""
+"""How a limit handles a key that returns `None` or blank text.
+
+`"raise"` fails the request with
+[`MissingKeyError`][paceapi.errors.MissingKeyError]. `"skip"` exempts the
+request from the limit.
+"""
 
 type StoreErrorPolicy = Literal["allow", "deny", "raise"]
-"""What a limiter does when its store fails: let the request through, turn it
-away, or raise the store's error."""
+"""How a limiter handles a store failure.
+
+`"allow"` allows the request, `"deny"` rejects it, and `"raise"` raises the
+store's error.
+"""
 
 type CountPolicy = Literal["all", "failures"]
-"""Which requests a limit counts: every one, or only those that end in an error."""
+"""Which requests a limit counts: all of them, or only those that end in an error."""

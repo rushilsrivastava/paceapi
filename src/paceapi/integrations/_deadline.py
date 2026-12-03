@@ -1,4 +1,7 @@
-"""A deadline held over an endpoint: what `Deadline.enforced` does. Nothing here needs FastAPI."""
+"""Deadline enforcement on an endpoint: the implementation of `Deadline.enforced`.
+
+Nothing here depends on FastAPI.
+"""
 
 import asyncio
 import functools
@@ -89,34 +92,37 @@ def _beneath(endpoint: object) -> object:
 
 @final
 class DeadlineMiddleware:
-    """Give every HTTP request of an app only so long before its response starts.
+    """Bound the time until the response starts for every HTTP request of an app.
 
     ```python
     app.add_middleware(DeadlineMiddleware, deadline=Deadline(10))
     ```
 
-    The time runs from when the request reaches the app to when the app
-    starts its response. An app that has not started by then is cancelled,
-    and the caller is answered 504 with a JSON body. That is everything
-    the app does for the request, the dependencies of its route included:
-    a limit whose store has hung is stopped as well, and the stop counts
-    against that store.
+    The timer runs from when the request reaches the app until the app
+    starts its response. An app that has not started by the deadline is
+    cancelled, and the caller receives `504` with a JSON body. The
+    deadline covers everything the app does for the request, including
+    the route's dependencies: a limit waiting on a hung store is cancelled
+    as well, and the cancellation counts against that store if the store
+    had most of the deadline's time.
 
-    Once a response has started, its status has gone out and nothing can
-    take it back, so the deadline is over: a streamed body takes as long
-    as it takes. WebSockets pass straight through, and so does the app's
-    lifespan.
+    Once a response has started, its status has been sent and cannot be
+    changed, so the deadline ends: a streamed body is not cut off, however
+    long it takes. WebSockets and the app's lifespan pass through
+    untouched.
 
-    An app that catches the cancellation and answers all the same is not
-    heard: its caller is told 504 once the app has let go, and what it
-    sent is dropped. And on Starlette before 1.0, with this outside a
-    `BaseHTTPMiddleware`, a dependency that yields has its exit cancelled
-    at its first `await` when a request is stopped: put this inside such
-    middleware, or keep what must finish out of a dependency's exit.
+    - **Uncancellable apps:** An app that catches the cancellation and
+      responds anyway is ignored: the caller receives `504` once the app
+      returns, and what the app sent is discarded.
+    - **Starlette before 1.0:** With this middleware outside a
+      `BaseHTTPMiddleware`, a `yield` dependency's exit code is cancelled
+      at its first `await` when the deadline cancels a request. Place
+      this middleware inside `BaseHTTPMiddleware`, or keep work that must
+      finish out of a dependency's exit code.
 
     Args:
         app: The app to wrap. Starlette passes this itself.
-        deadline: How long a request has.
+        deadline: The deadline each request runs under.
 
     Raises:
         TypeError: If `deadline` is not a `Deadline`.

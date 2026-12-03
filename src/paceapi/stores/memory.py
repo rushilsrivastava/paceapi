@@ -1,4 +1,4 @@
-"""A store that keeps everything in this process's memory."""
+"""A store that keeps everything in process memory."""
 
 import asyncio
 import heapq
@@ -20,28 +20,29 @@ _SWEEP_STEP = 1000
 
 @final
 class MemoryStore:
-    """Keep a limiter's counts, a cache's values, or both, in this process.
+    """Store a limiter's counts, a cache's values, or both, in process memory.
 
     It needs no setup, which makes it the default and the natural choice for
-    tests and single-process apps. Nothing is shared: with several worker
-    processes each one keeps its own counts and its own cache, so a limit
-    applies per worker. Use a shared store when that matters.
+    tests and single-process apps.
 
-    Memory is bounded. A limiter's counts and a cache's values are kept
-    apart, each with a bound of its own, so neither can push the other out.
-
-    - Counts are removed as they expire. If `max_entries` live keys are held
-      all the same, the key written longest ago is dropped to make room, so
-      a flood of distinct keys cannot grow the store without limit. Keep
+    - **Per process:** Nothing is shared. With several worker processes,
+      each keeps its own counts and its own cache, so a limit applies per
+      worker. Use a shared store when that matters.
+    - **Bounded memory:** A limiter's counts and a cache's values are stored
+      separately, each with its own bound, so neither can evict the other.
+    - **Counts:** Counts are removed as they expire. If `max_entries` live
+      keys are still held, the least recently written key is evicted, so a
+      flood of distinct keys cannot grow the store without bound. Keep
       `max_entries` well above the number of rates used in one call, or a
-      call can drop its own buckets.
-    - Cached values are bounded by number and not by size. At `max_cached`,
-      the value used longest ago makes room. A value past its time is
-      removed when it is next asked for, or when room is needed.
+      call can evict its own buckets.
+    - **Cached values:** Cached values are bounded by count, not by size.
+      At `max_cached`, the least recently used value is evicted. An expired
+      value is removed when it is next read, or when space is needed.
 
     Args:
-        max_entries: The most counts to hold at once. At least 1.
-        max_cached: The most cached values to hold at once. At least 1.
+        max_entries: The maximum number of counts held at once. At least 1.
+        max_cached: The maximum number of cached values held at once. At
+            least 1.
 
     Raises:
         ValueError: If either bound is less than 1.
@@ -69,10 +70,9 @@ class MemoryStore:
     ) -> list[Decision]:
         """Apply one cost to several buckets as a single atomic step.
 
-        The rules are set out on
-        [`LimiterStore`][paceapi.stores.limiting.LimiterStore]. There is no
-        `await` in here, so on one event loop nothing else can run between
-        reading the state and writing it back.
+        See [`LimiterStore`][paceapi.stores.limiting.LimiterStore] for the
+        contract. The method contains no `await`, so on one event loop
+        nothing else can run between reading the state and writing it back.
         """
         moment = time.time() if now is None else now
         self._expire(moment)
@@ -89,9 +89,9 @@ class MemoryStore:
     async def read(
         self, key: str, tokens: Sequence[str], *, now: float | None = None
     ) -> tuple[Entry | None, tuple[str, ...]]:
-        """Read a cached value and the tokens that say whether it is still good.
+        """Read a cached value and the current tokens that determine whether it is fresh.
 
-        The rules are set out on [`CacheStore`][paceapi.stores.caching.CacheStore].
+        See [`CacheStore`][paceapi.stores.caching.CacheStore] for the contract.
         """
         return self._cached.read(key, tokens, time.time() if now is None else now)
 
@@ -106,36 +106,36 @@ class MemoryStore:
         now: float | None = None,
         renew: str | None = None,
     ) -> bool:
-        """Store a cached value, unless it was worked out under tokens that have changed."""
+        """Store a cached value, unless the tokens it was computed under have changed."""
         moment = time.time() if now is None else now
         return self._cached.write(
             key, value, tokens=tokens, seen=seen, ttl=ttl, moment=moment, renew=renew
         )
 
     async def remove(self, key: str, *, renew: str | None = None) -> None:
-        """Remove a cached value, if it is there."""
+        """Remove a cached value, if present."""
         self._cached.remove(key, renew)
 
     async def replace(self, token: str) -> None:
-        """Give a token a new value, which makes everything written under it stale."""
+        """Rotate a token, which makes every value written under it stale."""
         self._cached.replace(token)
 
     async def acquire(self, name: str, *, ttl: float) -> str | None:
-        """Take a lock for a cache, if nobody in this process holds it.
+        """Acquire a cache lock, if it is not held in this process.
 
-        The rules are set out on [`LockingStore`][paceapi.stores.caching.LockingStore].
+        See [`LockingStore`][paceapi.stores.caching.LockingStore] for the contract.
         """
         return self._locks.acquire(name, ttl, time.monotonic())
 
     async def release(self, name: str, held: str) -> None:
-        """Let go of a lock, if it is still the holding that `held` proves."""
+        """Release a lock, if `held` still matches its current holder."""
         self._locks.release(name, held)
 
     async def sweep(self, prefix: str) -> int:
         """Remove every cached value whose key starts with `prefix`.
 
-        It looks at the values there were when it began, a thousand at a
-        time, and lets other work go on in between.
+        It scans the values that existed when it started, 1,000 at a time,
+        and yields to the event loop between batches.
         """
         keys = self._cached.keys()
         removed = 0

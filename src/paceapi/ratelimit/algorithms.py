@@ -1,7 +1,7 @@
-"""The rate-limiting algorithms.
+"""The rate limiting algorithms.
 
-Each one is a small, pure state machine that follows the rules set out on
-[`Algorithm`][paceapi.stores.limiting.Algorithm].
+Each algorithm is a small, pure state machine that follows the contract
+defined on [`Algorithm`][paceapi.stores.limiting.Algorithm].
 """
 
 import math
@@ -30,12 +30,12 @@ def _retry_after(*, fits: bool, cost: int, rate: Rate, wait: float) -> float:
 @final
 @dataclass(frozen=True, slots=True)
 class FixedWindow:
-    """Count what is used in fixed windows that all callers share.
+    """Count usage in fixed windows that all callers share.
 
-    Time is cut into windows one period long, aligned to the clock, and each
-    window allows the limit. It is exact per window and needs two numbers of
-    state, but a burst at the end of one window and the start of the next can
-    add up to twice the limit in a short time.
+    Time is divided into windows one period long, aligned to the clock, and
+    each window allows the limit. The count is exact per window and needs
+    two numbers of state, but a burst at the end of one window and the
+    start of the next can reach twice the limit in a short time.
     """
 
     @property
@@ -72,10 +72,11 @@ class FixedWindow:
 class TokenBucket:
     """Allow a burst up to the limit, then refill at a steady rate.
 
-    The bucket starts full with `limit` tokens and gains `limit / period`
-    tokens a second. Each unit of cost takes one token. It smooths traffic to
-    the rate and needs two numbers of state. A forced cost can take the bucket
-    below zero, and that debt is repaid by the refill before anything else fits.
+    The bucket starts full with `limit` tokens and refills at
+    `limit / period` tokens per second. Each unit of cost consumes one
+    token. It smooths traffic to the rate and needs two numbers of state. A
+    forced cost can take the bucket below zero, and the refill repays that
+    debt before any other cost fits.
     """
 
     @property
@@ -118,14 +119,15 @@ class TokenBucket:
 @final
 @dataclass(frozen=True, slots=True)
 class SlidingWindow:
-    """Approximate a window that ends now with two counters.
+    """Approximate a rolling window that ends now with two counters.
 
-    It keeps the count for the current fixed window and for the one before,
-    and weighs the earlier one by how much of it still overlaps a window ending
-    now. That removes most of the fixed window's burst at the boundary for
-    three numbers of state. It is exact per aligned window. Because it assumes
-    the earlier window's requests were evenly spread, it can admit up to twice
-    the limit across a boundary when they were not.
+    It tracks the count for the current fixed window and for the previous
+    one, and weights the previous count by how much of that window still
+    overlaps a window ending now. This removes most of the fixed window's
+    boundary burst, at the cost of three numbers of state. The count is
+    exact per aligned window. Because it assumes the previous window's
+    requests were evenly distributed, it can allow up to twice the limit
+    across a boundary when they were not.
     """
 
     @property

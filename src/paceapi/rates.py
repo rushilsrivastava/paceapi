@@ -1,4 +1,4 @@
-"""Rates: how much is allowed, over how long."""
+"""Rates: a limit and the period it applies to."""
 
 import math
 import re
@@ -42,14 +42,14 @@ _PATTERN: Final = re.compile(
 @final
 @dataclass(frozen=True, slots=True)
 class Rate:
-    """At most `limit` units of cost every `period` seconds.
+    """Allow at most `limit` units of cost every `period` seconds.
 
-    Write the period with the unit constants, for example `Rate(100, MINUTE)`
-    or `Rate(10, 30 * SECOND)`.
+    Build the period from the unit constants, for example
+    `Rate(100, MINUTE)` or `Rate(10, 30 * SECOND)`.
 
     Attributes:
-        limit: How much is allowed in one period. A whole number, at least 1
-            and at most 9,223,372,036,854,775,807.
+        limit: The cost allowed in one period. An integer, at least 1 and
+            at most 9,223,372,036,854,775,807.
         period: The length of the period in seconds. Positive and finite.
 
     Raises:
@@ -79,18 +79,18 @@ class Rate:
 
     @classmethod
     def parse(cls, text: str) -> "Rate":
-        """Read a rate from text.
+        """Parse a rate from a string.
 
         The accepted forms are `"100/minute"`, `"100 per minute"` and, with a
         count before the unit, `"10/30 seconds"`. The units are `second`,
-        `minute`, `hour` and `day`, with or without a trailing `s`, in
-        any case.
+        `minute`, `hour` and `day`, with or without a trailing `s`, and are
+        case-insensitive.
 
         Args:
-            text: The rate as text.
+            text: The rate as a string.
 
         Returns:
-            The rate the text describes.
+            The parsed rate.
 
         Raises:
             InvalidRateError: If the text is not in one of the accepted forms.
@@ -99,11 +99,11 @@ class Rate:
 
 
 type RateLike = Rate | str
-"""A [`Rate`][paceapi.rates.Rate], or text that [`Rate.parse`][paceapi.rates.Rate.parse] accepts."""
+"""A [`Rate`][paceapi.rates.Rate], or a string [`Rate.parse`][paceapi.rates.Rate.parse] accepts."""
 
 
 def as_rate(value: RateLike) -> Rate:
-    """Return `value` as a [`Rate`][paceapi.rates.Rate], parsing it when it is text."""
+    """Return `value` as a [`Rate`][paceapi.rates.Rate], parsing it if it is a string."""
     return value if isinstance(value, Rate) else _parse(value)
 
 

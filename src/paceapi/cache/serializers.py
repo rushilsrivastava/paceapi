@@ -1,4 +1,4 @@
-"""How a cache turns a value into bytes to keep, and the bytes back into the value."""
+"""Serializers that convert a cache's values to bytes and back."""
 
 import json
 import pickle
@@ -12,59 +12,58 @@ _REMEMBERED = 256
 
 
 class Serializer(Protocol):
-    """Turns a cache's values into bytes, and back.
+    """Converts a cache's values to bytes and back.
 
-    Write one of your own to keep values in another format, and give it to
-    a [`Cache`][paceapi.cache.cache.Cache] or to one namespace.
+    Implement one to store values in another format, and pass it to a
+    [`Cache`][paceapi.cache.cache.Cache] or to a single namespace.
 
-    With every value a cache keeps the serializer's name, the fingerprint
-    of the type the value was declared with, and the namespace's schema
-    number. A value is read back only by a serializer of the same name,
-    for a type with the same fingerprint, under the same number. Anything
-    else is a miss, and is replaced by the next value that is kept.
+    With every value, a cache stores the serializer's name, the fingerprint
+    of the value's declared type, and the namespace's `schema` number. A
+    value is read back only by a serializer with the same name, for a type
+    with the same fingerprint, under the same `schema` number. Anything
+    else is a miss, and is replaced by the next value that is stored.
     """
 
     @property
     def name(self) -> str:
-        """A short name of its own, such as `"json"`."""
+        """A short, unique name, such as `"json"`."""
         ...
 
     def fingerprint(self, kind: type[object] | None) -> str:
-        """Say how values of a type are written, in a few characters.
+        """Return a short string that identifies how values of a type are serialized.
 
-        Two fingerprints are the same only if what was written for one
-        type can be read back as the other. A serializer that cannot tell
-        types apart gives the same text for all of them.
+        Two fingerprints are equal only if bytes written for one type can
+        be read back as the other. A serializer that cannot tell types
+        apart returns the same string for all of them.
 
-        It is asked for on every read and every write, so it should cost
-        little: work it out once for each type and remember it.
+        It is called on every read and every write, so it should be cheap:
+        compute it once per type and memoize it.
 
         Args:
-            kind: The type the value was declared with, or `None` if it
-                was declared with none. It is whatever was given as
-                `type=`: a class, or something like `list[Profile]`, which
-                is not one.
+            kind: The value's declared type, or `None` if none was
+                declared. It is whatever was passed as `type=`: a class,
+                or something like `list[Profile]`, which is not one.
 
         Raises:
-            TypeError: If the serializer cannot keep values of that type.
+            TypeError: If the serializer cannot store values of that type.
         """
         ...
 
     def dumps(self, value: object, kind: type[object] | None) -> bytes:
-        """Write a value as bytes.
+        """Serialize a value to bytes.
 
         Args:
             value: The value.
-            kind: The type it was declared with, or `None`.
+            kind: The value's declared type, or `None`.
 
         Raises:
-            TypeError: If the value cannot be written, or is not of the
+            TypeError: If the value cannot be serialized, or is not of the
                 declared type.
         """
         ...
 
     def loads(self, data: bytes, kind: type[object] | None) -> object:
-        """Read back a value that `dumps` wrote.
+        """Deserialize a value that `dumps` wrote.
 
         Args:
             data: The bytes.
@@ -72,37 +71,41 @@ class Serializer(Protocol):
 
         Raises:
             ValueError: If the bytes are not a value of that type. The
-                cache takes this for a miss, as the ordinary thing it is
-                when a type has changed. Anything else that is raised is
-                a miss as well, and is told to the cache's observers as
-                an error and logged.
+                cache treats this as an ordinary miss, which is what it is
+                when a type has changed. Any other exception is a miss as
+                well, and is reported to the cache's observers as an error
+                and logged.
         """
         ...
 
 
 @final
 class JSONSerializer:
-    """Keeps values as JSON. It is what a cache uses unless it is given another.
+    """Serializes values as JSON.
 
-    A value declared with a type is written and read back through
-    [Pydantic](https://docs.pydantic.dev), and comes back as that type: a
-    model as the model, a dataclass as the dataclass, a `dict[int, str]`
-    with its keys as numbers. Its fingerprint is taken from the type's JSON
-    schema, so a model that gains, loses or changes a field no longer reads
-    what the old one kept. Pydantic 2.7 or newer is imported when a type is
-    first declared; a recent FastAPI installs it, and so does
-    `pip install "paceapi[pydantic]"`.
+    This is the serializer a cache uses unless it is given another.
 
-    A value is kept only if it reads back equal to itself, which is checked
-    when it is set. One that would not is refused there: a model with a
-    `SecretStr`, which is written masked; a field with `exclude=True` that
-    holds something; a model with a private attribute set, which is not
-    written; an instance of a subclass of the declared type; a class with
-    no `__eq__` of its own.
-
-    A value declared with no type is plain JSON: text, numbers, true and
-    false, `None`, and lists and dictionaries of those. A tuple comes back
-    as a list, and a dictionary's keys come back as text.
+    - **Typed values:** A value declared with a type is serialized and
+      deserialized through [Pydantic](https://docs.pydantic.dev), and is
+      returned as that type: a model as the model, a dataclass as the
+      dataclass, a `dict[int, str]` with its keys as integers.
+    - **Fingerprint:** A typed value's fingerprint is derived from the
+      type's JSON schema, so a model that gains, loses or changes a field
+      no longer reads what the old one stored.
+    - **Pydantic:** Pydantic 2.7 or newer is imported when a type is first
+      declared. A recent FastAPI installs it, and so does
+      `pip install "paceapi[pydantic]"`.
+    - **Round-trip check:** A value with a declared type is stored only if
+      it deserializes equal to itself, which is checked when it is written. A value that would
+      not is rejected there: a model with a `SecretStr`, which is
+      serialized masked; a field with `exclude=True` that holds a value; a
+      model with a private attribute set, which is not serialized; an
+      instance of a subclass of the declared type; a class with no `__eq__`
+      of its own.
+    - **Untyped values:** A value declared with no type is plain JSON:
+      strings, numbers, booleans, `None`, and lists and dictionaries of
+      those. A tuple is returned as a list, and a dictionary's keys are
+      returned as strings.
     """
 
     def __init__(self) -> None:
@@ -110,15 +113,15 @@ class JSONSerializer:
 
     @property
     def name(self) -> str:
-        """The name kept with every value this wrote: `"json"`."""
+        """The name stored with every value this serializer writes: `"json"`."""
         return "json"
 
     def fingerprint(self, kind: type[object] | None) -> str:
-        """Say how values of a type are written.
+        """Return the fingerprint of a declared type.
 
         Returns:
-            Sixteen characters taken from the type's JSON schema, or `"-"`
-            for no type.
+            Sixteen characters derived from the type's JSON schema, or
+            `"-"` for no type.
 
         Raises:
             TypeError: If Pydantic has no schema for the type.
@@ -127,11 +130,12 @@ class JSONSerializer:
         return "-" if kind is None else self._for(kind).fingerprint
 
     def dumps(self, value: object, kind: type[object] | None) -> bytes:
-        """Write a value as JSON.
+        """Serialize a value as JSON.
 
         Raises:
-            TypeError: If JSON cannot write it, it is not of the declared
-                type, or it would not read back equal to itself.
+            TypeError: If the value cannot be serialized as JSON, or, where
+                a type is declared, is not of that type or would not
+                deserialize equal to itself.
         """
         if kind is not None:
             return self._for(kind).dump(value)
@@ -149,7 +153,7 @@ class JSONSerializer:
             raise TypeError(msg) from None
 
     def loads(self, data: bytes, kind: type[object] | None) -> object:
-        """Read a value back from JSON, as the declared type if there is one.
+        """Deserialize a value from JSON, as the declared type if there is one.
 
         Raises:
             ValueError: If the bytes are not JSON, or not a value of that type.
@@ -173,31 +177,33 @@ class JSONSerializer:
 
 @final
 class PickleSerializer:
-    """Keeps values with pickle: anything Python can pickle, back exactly as it was.
+    """Serializes values with pickle: any picklable object, restored exactly as it was.
 
     ```python
     blobs = cache.namespace("blob", serializer=PickleSerializer())
     ```
 
-    Pickle cannot tell that a class has changed since a value was kept.
-    When one does, raise the namespace's `schema` number. A value whose
-    class is gone, or that cannot be unpickled, is a miss. A declared type
-    is not checked: `type=` tells a type checker what comes back, and
-    nothing makes it so.
+    - **Changed classes:** Pickle cannot detect that a class has changed
+      since a value was stored. When one does, increase the namespace's
+      `schema` number.
+    - **Unreadable values:** A value whose class no longer exists, or that
+      cannot be unpickled, is a miss.
+    - **Declared types:** A declared type is not checked. `type=` tells a
+      type checker what is returned, and nothing enforces it.
 
     Warning:
-        Unpickling runs code. Whoever can write to the cache's store can
-        run code in every process that reads from it. Use this only with
-        a store that nothing you do not trust can write to.
+        Unpickling executes code. Anyone who can write to the cache's store
+        can run code in every process that reads from it. Use this only
+        with a store that untrusted parties cannot write to.
     """
 
     @property
     def name(self) -> str:
-        """The name kept with every value this wrote: `"pickle"`."""
+        """The name stored with every value this serializer writes: `"pickle"`."""
         return "pickle"
 
     def fingerprint(self, kind: type[object] | None) -> str:  # noqa: ARG002 - one way for every type
-        """Say how values of a type are written: all in the same way."""
+        """Return the fingerprint of a declared type: the same for every type."""
         return "-"
 
     def dumps(self, value: object, kind: type[object] | None) -> bytes:  # noqa: ARG002 - as above

@@ -1,4 +1,4 @@
-"""A store that keeps what it read from another in this process's memory for a moment."""
+"""A cache store that briefly keeps values read from another store in process memory."""
 
 import math
 import time
@@ -26,59 +26,63 @@ class _Copy(NamedTuple):
 
 @final
 class TieredStore:
-    """Keep a cache's values in another store, with a copy of what was read in memory.
+    """Store a cache's values in another store, with a local copy of recent reads in memory.
 
     ```python
     cache = Cache(TieredStore(RedisStore(client), local_ttl=2.0))
     ```
 
-    A value in steady demand is read from the store behind once, and for
-    the next `local_ttl` seconds from this process's memory, with no
-    round trip. Writes and invalidations go to the store behind as ever.
+    A frequently read value is read from the backing store once, and for
+    the next `local_ttl` seconds from this process's memory, with no round
+    trip. Writes and invalidations still go to the backing store.
 
-    What it gives up is exactly this: for up to `local_ttl` seconds after
-    *anyone else* changes something, this store can still serve the copy
-    it has. Anyone else is another process, another `TieredStore` over the
-    same store in this one, and whatever writes to the store behind
-    without going through this. A change made through this store is seen
-    through it at once: from the moment it is asked for, no copy it could
-    touch is gone by. A change this store stopped waiting for, because it
-    timed out or was cancelled, may still reach the store behind
-    afterwards, and is then as a change by anyone else.
+    - **Bounded staleness:** For up to `local_ttl` seconds after *another
+      writer* changes something, this store can still serve its local copy.
+      That is the whole trade-off. Another writer is another process,
+      another `TieredStore` over the same backing store in this process, or
+      anything that writes to the backing store without going through this
+      store.
+    - **Own changes are visible immediately:** A change made through this
+      store is seen through it at once. From the moment the change is
+      requested, no local copy it could affect is served.
+    - **Abandoned changes:** A change this store stopped waiting for,
+      because it timed out or was cancelled, may still reach the backing
+      store afterwards. It is then the same as a change by another writer.
+    - **No stale write-backs:** A value computed from a stale copy is still
+      not stored: the write goes to the backing store, which reports that
+      the tokens have changed.
+    - **When to use it:** It suits data that is read far more often than it
+      changes, not data that every worker must read as last written. Use it
+      for one cache, and give another cache the backing store directly.
+    - **Bounded memory:** Memory is bounded by count, not by size. At
+      `max_entries` copies, the least recently read copy is evicted. An
+      expired copy stays in memory until it is read again or evicted to
+      make room for another.
+    - **Cache only:** It is a cache store only, and a limiter rejects it.
+    - **Locks:** Locks are the backing store's, where it supports them.
 
-    A value made from a copy that was out of date is still not kept: the
-    store behind is asked, and says the tokens no longer stand. So it
-    suits what is read much more than it is changed, and not what must be
-    read as written by every worker. Choose it for one cache, and give
-    another cache the store itself.
+    Two more things follow from a copy being local to the process:
 
-    Two more things follow from a copy being this process's own. With
-    `stale=` or `refresh_after=`, and `lock=True`, a value is made again
-    once by each process that holds a copy of it, and not once among them
-    all: after taking the lock, a process looks at its own copy, which is
-    still due.
-    And a copy is timed by the clock its cache was given: one read at a
-    later time than now, as when a clock is put back, is not gone by.
-
-    Memory is bounded by number and not by size: at `max_entries` copies,
-    the one read longest ago makes room. A copy whose time is up stays in
-    memory until it is asked for again or makes room for another.
-
-    It is a cache's store only, and a limiter refuses it. A lock is the
-    store's behind, where it has them.
+    - **Refresh under a lock:** With `stale=` or `refresh_after=`, and
+      `lock=True`, a value is refreshed once by each process that holds a
+      copy of it, not once across all of them: after acquiring the lock, a
+      process checks its own copy, which is still due for refresh.
+    - **Clock:** A copy is timed by the clock its cache was given. A copy
+      read at a later time than the current one, as when a clock is set
+      back, is not served.
 
     Args:
-        store: The store behind: any cache store, in practice a
+        store: The backing store: any cache store, in practice a
             [`RedisStore`][paceapi.stores.redis.RedisStore].
-        local_ttl: How many seconds a copy is gone by before the store
-            behind is asked again. The longest another process's change
+        local_ttl: Seconds a local copy is served before the backing store
+            is read again. This is the longest another process's change
             can go unseen.
-        max_entries: The most copies to hold at once. At least 1.
+        max_entries: The maximum number of copies held at once. At least 1.
 
     Raises:
-        TypeError: If the store is a class, a `TieredStore` itself, or
-            not a cache's store, or `local_ttl` is not a number.
-        ValueError: If `local_ttl` is not more than zero and finite, or
+        TypeError: If `store` is a class, is itself a `TieredStore`, or is
+            not a cache store, or if `local_ttl` is not a number.
+        ValueError: If `local_ttl` is not positive and finite, or
             `max_entries` is less than 1.
     """
 
@@ -105,7 +109,7 @@ class TieredStore:
     else:
 
         def __getattr__(self, name: str) -> object:
-            """Hold a lock in the store behind, if it can hold one."""
+            """Delegate `acquire` and `release` to the backing store, if it has them."""
             if name in {"acquire", "release"}:
                 return cast("object", getattr(self._store, name))
             raise AttributeError(name)
@@ -113,7 +117,7 @@ class TieredStore:
     async def read(
         self, key: str, tokens: Sequence[str], *, now: float | None
     ) -> tuple[Entry | None, tuple[str, ...]]:
-        """Read a value: from memory if it was read a moment ago, else from the store behind."""
+        """Read a value from its local copy if one is current, else from the backing store."""
         at = time.monotonic() if now is None else now
         names = tuple(tokens)
         copy = self._copies.get(key)
@@ -143,7 +147,7 @@ class TieredStore:
         now: float | None,
         renew: str | None = None,
     ) -> bool:
-        """Write to the store behind, and remember a value it kept under tokens that were seen."""
+        """Write to the backing store, and keep a local copy of a value stored under `seen`."""
         at = time.monotonic() if now is None else now
         self._asked(key, renew)
         born = self._changes
@@ -164,7 +168,7 @@ class TieredStore:
         return kept
 
     async def remove(self, key: str, *, renew: str | None = None) -> None:
-        """Remove a value from the store behind, and its copy from memory."""
+        """Remove a value from the backing store, and its local copy from memory."""
         self._asked(key, renew)
         try:
             await self._store.remove(key, renew=renew)
@@ -172,7 +176,7 @@ class TieredStore:
             self._answered(key, renew)
 
     async def replace(self, token: str) -> None:
-        """Give a token a new value in the store behind. Every copy under it is gone by no more."""
+        """Rotate a token in the backing store, and stop serving every local copy under it."""
         self._asked(token)
         try:
             await self._store.replace(token)
@@ -180,7 +184,7 @@ class TieredStore:
             self._answered(token)
 
     async def sweep(self, prefix: str) -> int:
-        """Remove every value under a prefix from the store behind, and every copy from memory."""
+        """Remove every value under a prefix from the backing store, and every local copy."""
         self._swept()
         self._sweeping += 1
         try:

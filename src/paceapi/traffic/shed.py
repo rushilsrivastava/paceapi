@@ -1,4 +1,4 @@
-"""Turning away what matters least when there is more to do than can be done."""
+"""Load shedding: reject lower-priority requests while a process is overloaded."""
 
 import math
 from collections.abc import Generator, Mapping
@@ -11,64 +11,62 @@ from paceapi.traffic.concurrency import Slot
 
 @final
 class LoadShedder:
-    """Turn away the requests that matter least while a process has too much to do.
+    """Reject lower-priority requests while a process is overloaded.
 
     ```python
     shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, max_in_flight=200, max_lag=0.25)
 
-    place = shedder.admit("anonymous")
-    if place is None:
-        # Turned away: the process is at half of what it can do, or more.
+    slot = shedder.admit("anonymous")
+    if slot is None:
+        # Shed: the process is at half of its capacity, or more.
         raise Overloaded(shedder)
     try:
         ...  # the work
     finally:
-        place.release()
+        slot.release()
     ```
 
-    Load is one number. It is the requests in flight as a share of
-    `max_in_flight`, or how late the event loop is running as a share of
-    `max_lag`,
-    whichever is the greater. Each class is turned away once load reaches
-    its share: above, the anonymous at half, those on the free plan at
-    four fifths. A request of a class that is not named is never turned
-    away by this, so the ones that matter most are still answered when the
-    rest are not.
+    Load is a single number: the in-flight requests divided by
+    `max_in_flight`, or the event-loop lag divided by `max_lag`, whichever
+    is greater. Each class is shed once load reaches its threshold: above,
+    `"anonymous"` at 0.5 and `"free"` at 0.8. A request whose class is not
+    listed is never shed, so the highest-priority requests are still
+    served while the rest are rejected.
 
     A [`ConcurrencyLimit`][paceapi.traffic.concurrency.ConcurrencyLimit]
-    protects one thing with only so much room, and treats every request
-    alike. This protects the process, and chooses.
+    protects one finite resource and treats every request alike. A load
+    shedder protects the process and selects which requests to reject.
 
-    The count and the lag are this process's own.
+    The in-flight count and the lag are local to the process.
 
     Args:
-        priorities: The classes that can be turned away, and the share of load
-            at which each is: more than 0, and no more than 1.
-        max_in_flight: How many requests in flight is all the process can do.
-        max_lag: How many seconds late the event loop runs when the process has
-            all it can do. It is measured only while requests come, and
-            not at all without this. A healthy loop reads a few
-            milliseconds, so less than about a hundredth of a second here
-            is noise. It takes a loop that runs without pause, as a
-            server's does: under an adapter that runs the loop one
-            request at a time, the time between requests reads as lag,
-            and `max_in_flight` is the measure to give.
-        retry_after: How many seconds a request that was turned away is
-            told to wait before it tries again.
-        enabled: Whether to turn anything away. When false every request
-            is admitted, and nothing is counted. It can be changed at any
-            time, as `shedder.enabled = False`.
+        priorities: The sheddable classes, each mapped to the load
+            threshold at which it is shed: greater than 0 and at most 1.
+        max_in_flight: The number of in-flight requests at which the
+            process is at full capacity.
+        max_lag: The event-loop lag, in seconds, at which the process is
+            at full capacity. Lag is measured only while requests arrive,
+            and not at all unless this is set. A healthy loop measures a
+            few milliseconds, so a value below about 0.01 is noise. It
+            requires a continuously running event loop, such as a
+            server's: under an adapter that runs the loop one request at
+            a time, the time between requests reads as lag, so use
+            `max_in_flight` instead.
+        retry_after: How many seconds a shed request is asked to wait
+            before retrying.
+        enabled: Whether shedding is active. When false, every request is
+            admitted and nothing is counted. It can be changed at any
+            time with `shedder.enabled = False`.
 
     Raises:
-        TypeError: If an option is of the wrong kind, or neither
+        TypeError: If an option has the wrong type, or neither
             `max_in_flight` nor `max_lag` is given.
-        ValueError: If `priorities` names nothing, a share is not more than 0
-            and no more than 1, `max_in_flight` is less than 1, or a time is
-            not more than zero and finite.
+        ValueError: If `priorities` is empty, a threshold is not greater
+            than 0 and at most 1, `max_in_flight` is less than 1, or a
+            duration is not positive and finite.
 
     Attributes:
-        retry_after: How many seconds a request that was turned away is
-            told to wait.
+        retry_after: How many seconds a shed request is asked to wait.
     """
 
     def __init__(
@@ -102,17 +100,17 @@ class LoadShedder:
 
     @property
     def in_flight(self) -> int:
-        """How many requests that were admitted are still in flight."""
+        """The number of admitted requests that are still in flight."""
         return self._in_flight
 
     @property
     def load(self) -> float:
-        """How much of what it can do the process is doing: 1.0 is all of it.
+        """The current load of the process, where 1.0 is full capacity.
 
-        It can be more, when more is in flight than `max_in_flight` says the
-        process can do. It can be read from another thread, as whatever
-        gathers numbers for a metric reads it: the lag is then what the
-        event loop last measured.
+        It can exceed 1.0, when more requests are in flight than
+        `max_in_flight`. It can be read from another thread, as a metrics
+        exporter does: the lag is then the larger of the value the event
+        loop last measured and how overdue its next measurement is.
         """
         by_count = 0.0 if self._full is None else self._in_flight / self._full
         by_lag = 0.0 if self._lag is None or self._late is None else self._lag.read() / self._late
@@ -120,11 +118,11 @@ class LoadShedder:
 
     @property
     def enabled(self) -> bool:
-        """Whether anything is turned away at this moment.
+        """Whether shedding is currently active.
 
-        False while it is switched off, and inside a
+        False while shedding is switched off, and inside a
         [`disabled`][paceapi.traffic.shed.LoadShedder.disabled] block.
-        Setting it inside such a block takes effect when the block is over.
+        Setting it inside such a block takes effect when the block exits.
         """
         return self._on and not self._blocks
 
@@ -134,11 +132,11 @@ class LoadShedder:
 
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
-        """Switch shedding off for the length of a `with` block.
+        """Disable shedding for the duration of a `with` block.
 
-        Meant for tests that are not about it. It is off for the whole
-        process, and not only for the task that opened the block. Blocks
-        can be nested and can overlap.
+        Intended for tests that do not exercise shedding. Shedding is
+        disabled for every task in the process, not only for the one that opened
+        the block. Blocks can be nested and can overlap.
         """
         self._blocks += 1
         try:
@@ -147,18 +145,18 @@ class LoadShedder:
             self._blocks -= 1
 
     def admit(self, priority: str | None = None) -> Slot | None:
-        """Admit a request, unless its class is being turned away.
+        """Admit a request, unless its class is being shed.
 
         Args:
-            priority: The request's class. One that is not named in
-                `priorities`, `None` among them, is always admitted.
+            priority: The request's class. A class that is not listed in
+                `priorities`, including `None`, is always admitted.
 
         Returns:
-            The request's place among those in flight, to let go when the
-            work is done, or `None` if it is turned away.
+            The request's in-flight slot, to release when the work is
+            done, or `None` if the request is shed.
 
         Raises:
-            TypeError: If the class is neither text nor `None`.
+            TypeError: If the class is neither a `str` nor `None`.
         """
         if priority is not None and not isinstance(cast("object", priority), str):
             msg = f"A class must be text or None; got {priority!r}."

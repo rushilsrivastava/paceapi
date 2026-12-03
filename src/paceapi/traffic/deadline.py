@@ -1,4 +1,4 @@
-"""So long to answer, and no longer."""
+"""Deadlines: a bound on how long an endpoint may run."""
 
 import math
 from collections.abc import Callable, Coroutine, Generator
@@ -8,7 +8,7 @@ from typing import Final, final
 
 @final
 class Deadline:
-    """Give an endpoint only so long to answer.
+    """Bound how long an endpoint may run.
 
     ```python
     quick = Deadline(5)
@@ -19,24 +19,24 @@ class Deadline:
     async def report(month: str) -> Report: ...
     ```
 
-    An endpoint that is still at work when its time is up is cancelled,
-    and its caller is answered 504. Without one, a caller who has given
-    up is still being worked for, and whatever that work holds, a database
-    connection or a place in a
-    [`ConcurrencyLimit`][paceapi.traffic.concurrency.ConcurrencyLimit], is
-    held for nobody.
+    An endpoint that is still running when the deadline expires is
+    cancelled, and the caller receives `504`. Without a deadline, work
+    continues for a caller that has given up, and the resources that work
+    holds, such as a database connection or a slot in a
+    [`ConcurrencyLimit`][paceapi.traffic.concurrency.ConcurrencyLimit],
+    stay held with no caller left to serve.
 
     Args:
-        seconds: How long an endpoint has.
-        enabled: Whether to enforce it at all. It can be changed at any
-            time, as `deadline.enabled = False`.
+        seconds: How many seconds an endpoint may run.
+        enabled: Whether the deadline is enforced. It can be changed at
+            any time with `deadline.enabled = False`.
 
     Raises:
-        TypeError: If an option is of the wrong kind.
-        ValueError: If `seconds` is not more than zero and finite.
+        TypeError: If an option has the wrong type.
+        ValueError: If `seconds` is not positive and finite.
 
     Attributes:
-        seconds: How long an endpoint has.
+        seconds: How many seconds an endpoint may run.
     """
 
     def __init__(self, seconds: float, *, enabled: bool = True) -> None:
@@ -49,11 +49,11 @@ class Deadline:
 
     @property
     def enabled(self) -> bool:
-        """Whether the deadline is enforced at this moment.
+        """Whether the deadline is currently enforced.
 
-        False while it is switched off, and inside a
+        False while the deadline is switched off, and inside a
         [`disabled`][paceapi.traffic.deadline.Deadline.disabled] block.
-        Setting it inside such a block takes effect when the block is over.
+        Setting it inside such a block takes effect when the block exits.
         """
         return self._on and not self._blocks
 
@@ -63,13 +63,14 @@ class Deadline:
 
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
-        """Switch the deadline off for the length of a `with` block.
+        """Disable the deadline for the duration of a `with` block.
 
-        Meant for tests that are not about it, and for stepping through an
-        endpoint in a debugger. It is off for the whole process, and not
-        only for the task that opened the block. Blocks can be nested and
-        can overlap, and the deadline is enforced again when the last of
-        them is over, if it was before.
+        Intended for tests that do not exercise the deadline, and for
+        stepping through an endpoint in a debugger. The deadline is
+        disabled for every task in the process, not only for the one that opened
+        the block. Blocks can be nested and can overlap. The deadline is
+        enforced again when the last block exits, if it was enabled
+        before.
         """
         self._blocks += 1
         try:
@@ -82,38 +83,40 @@ class Deadline:
     ) -> Callable[
         [Callable[P, Coroutine[object, object, T]]], Callable[P, Coroutine[object, object, T]]
     ]:
-        """Hold an endpoint to the deadline.
+        """Enforce the deadline on an endpoint.
 
-        It goes on the endpoint itself, under the route decorator. The
-        time runs from when the endpoint is called to when it returns. An
-        endpoint that has not returned by then is cancelled, and a
+        Place it on the endpoint itself, below the route decorator. The
+        timer runs from when the endpoint is called until it returns. An
+        endpoint that has not returned by the deadline is cancelled, and a
         [`DeadlineExceeded`][paceapi.traffic.exceeded.DeadlineExceeded],
-        an HTTP 504, is raised in its place.
+        an HTTP 504, is raised instead.
 
-        Three things a deadline cannot do:
+        A deadline has three limitations:
 
-        - **Stop an endpoint that will not be stopped.** One that catches
-          the cancellation and carries on answers late, as itself. So
-          does one that holds the event loop until its time is up and
-          returns without waiting for anything: it was never stopped, and
-          its work is done. Work an endpoint shields goes on after the
-          504 has been sent.
-        - **Cut a response short.** An endpoint that returns a streamed
-          response in time has met its deadline, however long the stream
-          then takes.
-        - **Stop a thread.** An endpoint that is not `async` runs in one,
-          and is refused when it is decorated. Work that an async endpoint
-          hands to a thread itself runs on after the 504 in the same way.
+        - **Uncancellable endpoints:** An endpoint that catches the
+          cancellation and continues returns its own response, late. So
+          does one that blocks the event loop until the deadline has
+          passed and returns without awaiting anything: it was never
+          cancelled, and its work is complete. Work an endpoint shields
+          continues after the 504 has been sent.
+        - **Streamed responses:** An endpoint that returns a streaming
+          response before the deadline has met it, however long the
+          stream then takes.
+        - **Threads:** A thread cannot be cancelled. A sync `def` endpoint
+          runs in one, and is rejected at decoration time. Work that an
+          async endpoint offloads to a thread likewise continues after
+          the 504.
 
         Returns:
             A decorator for an async endpoint.
 
         Raises:
-            TypeError: When the endpoint is decorated, if it is not async,
-                yields its response, or is a WebSocket endpoint. An async
-                wrapper around a function that is not async is refused as
-                well, whether it is a decorator's or a `functools.partial`:
-                it may run that function in a thread.
+            TypeError: At decoration time, if the endpoint is not async,
+                is a generator function, or is a WebSocket endpoint. An
+                async wrapper around a sync function is rejected as well,
+                whether the wrapper is a decorator's or a
+                `functools.partial`, because it may run that function in a
+                thread.
         """
         from paceapi.integrations import _deadline  # noqa: PLC0415 - only this needs the web
 

@@ -1,4 +1,4 @@
-"""The error a web integration raises when a request is over its limit."""
+"""The exception a web integration raises when a request exceeds its rate limit."""
 
 import math
 from collections.abc import Mapping
@@ -10,15 +10,16 @@ from paceapi.stores.limiting import Decision
 
 
 class RateLimitExceeded(HTTPException, PaceError):  # noqa: N818 - the name people already know
-    """A request was turned away because it is over a rate limit.
+    """A request was rejected because it exceeded a rate limit.
 
-    It is an HTTP 429 that Starlette and FastAPI already know how to send,
-    with a `Retry-After` header saying how many seconds to wait. To change
+    It is an HTTP 429 that Starlette and FastAPI handle natively, with a
+    `Retry-After` header giving the number of seconds to wait. To customize
     the response, register your own exception handler for this class.
 
-    A request that costs more than a rate allows in all, where the cost
-    or the rate is worked out from the request, is told in its `detail`
-    that waiting will not help. It carries `Retry-After` like any other.
+    A request whose cost exceeds a rate's entire limit, where the cost or
+    the rate is computed from the request, has a `detail` stating that
+    waiting will not help. It still carries `Retry-After`, as every 429
+    does.
 
     Args:
         decision: The decision that denied the request.

@@ -1,12 +1,12 @@
-"""Keys: who a request is counted against.
+"""Keys: the caller a request is counted against.
 
-A key is a callable that returns a string naming the caller, or `None` when
-it cannot tell who that is. What a limit does with `None` is the limit's
-decision: by default it fails the request loudly, so that a key which names
-nobody cannot switch a limit off unnoticed.
+A key is a callable that returns a string identifying the caller, or `None`
+when it cannot identify one. The limit decides how to handle `None`: by
+default it fails the request loudly, so a missing key cannot disable a
+limit unnoticed.
 
-The keys in this module are `async`. FastAPI runs a dependency written with a
-plain `def` on a worker thread, which is far more than reading an address
+The keys in this module are `async`. FastAPI runs a plain `def` dependency
+on a worker thread, which is far more overhead than reading an address
 needs, so write your own keys with `async def` too unless they block.
 """
 
@@ -34,50 +34,50 @@ __all__ = [
 ]
 
 type Key = Callable[..., str | None] | Callable[..., Awaitable[str | None]]
-"""Something that names the caller of a request, or returns `None`.
+"""A callable that returns a string identifying a request's caller, or `None`.
 
-In a FastAPI route a key is resolved as a dependency, so it may be `async`
-and may declare dependencies of its own, such as the current user. Anywhere
-else a key is called with the connection and nothing more.
+In a FastAPI route a key is resolved as a dependency, so it can be `async`
+and can declare its own dependencies, such as the current user. Everywhere
+else a key is called with the connection as its only argument.
 """
 
 type ConnectionKey = Callable[[HTTPConnection], Awaitable[str | None]]
-"""A key that needs nothing but the connection: its address or its headers.
+"""A key that needs only the connection: its address or its headers.
 
-Await it to use it in a key of your own: `await client_ip(request)`.
+Await it to use it inside a custom key: `await client_ip(request)`.
 """
 
 
 @final
 class ClientIP:
-    """Name the caller by network address.
+    """Identify the caller by network address.
 
-    By default this is the address of whoever connected. That is only the real
-    caller when nothing sits in between. Behind a load balancer or reverse
-    proxy, name the proxies in `trusted_proxies`; the caller is then read from
-    `X-Forwarded-For`, taking the last address that is not one of the proxies.
-    The header is ignored unless the connection itself comes from a trusted
-    proxy, because anyone can send it.
+    By default this is the peer address of the connection, which is the real
+    caller only when clients connect directly. Behind a load balancer or
+    reverse proxy, list the proxies in `trusted_proxies`. The caller is then
+    read from `X-Forwarded-For`, taking the last address that is not one of
+    the proxies. The header is ignored unless the connection itself comes
+    from a trusted proxy, because any client can send it.
 
-    A proxy that reaches the app through a Unix socket has no address to
-    name. Say `trust_unix_socket=True` for that.
+    A proxy that connects to the app over a Unix socket has no address to
+    list. Pass `trust_unix_socket=True` for that.
 
     Args:
         trusted_proxies: The addresses or CIDR ranges of your own proxies,
-            and of nothing else. An address named here is skipped when the
+            and of nothing else. An address listed here is skipped when the
             caller is read from the header, so a caller inside a range that
-            is too wide is counted as whoever it says it is.
+            is too wide is keyed by whatever address it sends.
         ipv6_prefix: IPv6 callers are grouped by a prefix of this many bits,
-            since one subscriber controls a whole /64. Use 128 for exact
+            because one subscriber controls a whole /64. Use 128 for exact
             addresses.
-        trust_unix_socket: Treat a connection that has no address for the
-            other end, as one over a Unix socket has not, as coming from a
-            trusted proxy. Only a process on the same machine can open such
-            a connection, and every one that can is believed: say this only
-            where nothing but your proxy can open the socket, and the proxy
-            adds the address it saw to `X-Forwarded-For`. Passed on as the
-            caller wrote it, the header lets the caller choose who it is
-            counted as.
+        trust_unix_socket: Treat a connection with no peer address, such as
+            one over a Unix socket, as coming from a trusted proxy. Only a
+            process on the same machine can open such a connection, and
+            every such connection is trusted. Enable this only when nothing
+            but your proxy can open the socket and the proxy appends the
+            address it saw to `X-Forwarded-For`. If the proxy forwards the
+            header as the caller wrote it, the caller chooses the address
+            it is keyed by.
 
     Raises:
         ValueError: If a trusted proxy is not an address or range, or the
@@ -100,7 +100,11 @@ class ClientIP:
         self._trust_unix_socket = trust_unix_socket
 
     async def __call__(self, connection: HTTPConnection) -> str | None:
-        """Return `"ip:<address>"` for the caller, or `None` if it cannot be told."""
+        """Return `"ip:<address>"` for the caller, or `None` if it cannot be determined.
+
+        An IPv6 address is reported as its network, such as
+        `ip:2001:db8::/64`, unless `ipv6_prefix` is 128.
+        """
         client = connection.client
         if client is None:
             # No address for the other end: in practice, a Unix socket. It can
@@ -137,25 +141,25 @@ class ClientIP:
 
 
 client_ip: Final = ClientIP()
-"""The caller's address as seen by the server, trusting no proxy."""
+"""The caller's address as the server sees it, with no trusted proxies."""
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class RequestHeader:
-    """Name the caller by the value of a request header.
+    """Identify the caller by the value of a request header.
 
     Use this only for a header whose value the caller cannot choose, such as
-    one your own gateway sets. If any value is accepted, each new one is a new
-    caller with a fresh allowance. For credentials, key on what your
-    authentication found instead.
+    one your own gateway sets. If any value is accepted, each new value is a
+    new caller with a fresh allowance. For credentials, key on the
+    authenticated identity instead.
 
-    The key holds a digest of the value exactly as it was sent, never the
-    value itself, so it does not end up in the store or in logs. It gives
-    `"<name>:<digest>"`, or `None` when the header is missing or blank.
-
-    Two of these for the same header are equal, so a test can override one
-    without holding the object the app made.
+    - **Hashed values:** The key contains a digest of the value with
+      surrounding whitespace removed, never the value itself, so the value
+      is not written to the store or to logs. The key is `"<name>:<digest>"`, or `None` when
+      the header is missing or blank.
+    - **Equality:** Two instances for the same header are equal, so a test
+      can override one without a reference to the instance the app created.
 
     Attributes:
         name: The header's name, in lower case.
@@ -182,11 +186,11 @@ class RequestHeader:
 
 
 async def authenticated_user(connection: HTTPConnection) -> str | None:
-    """Name the caller as the user Starlette's authentication found.
+    """Identify the caller as the user set by Starlette's authentication.
 
-    With Starlette's `AuthenticationMiddleware` in the app, this counts a
-    signed-in caller as that user. It returns `None` for anyone else, and
-    when there is no authentication at all, so pair it with another key:
+    With Starlette's `AuthenticationMiddleware` in the app, this identifies
+    a signed-in caller as that user. It returns `None` for any other caller,
+    and when there is no authentication at all, so pair it with another key:
     `first_of(authenticated_user, client_ip)`.
 
     Args:
@@ -194,9 +198,11 @@ async def authenticated_user(connection: HTTPConnection) -> str | None:
 
     Returns:
         `user:` followed by the user's `identity`, or by its `display_name`
-        where the user class has no identity. `None` if nobody is signed in.
-        Counting by `display_name` is only sound if it is unique and the
-        user cannot change it, so give your user class an `identity`.
+        when `identity` raises `NotImplementedError`, as Starlette's
+        `BaseUser` does. `None` if no user is signed in, or the user has
+        neither.
+        Keying on `display_name` is only safe if it is unique and the user
+        cannot change it, so give your user class an `identity`.
     """
     user: object = connection.scope.get("user")
     # Compared with True, because a user class that made this a method would
@@ -211,19 +217,19 @@ async def authenticated_user(connection: HTTPConnection) -> str | None:
 
 
 async def resolve(key: Key, connection: HTTPConnection) -> str | None:
-    """Ask a key who is calling, with only the connection to go on.
+    """Resolve a key by calling it with only the connection.
 
-    This is how a key is resolved where FastAPI is not doing it: in the
+    This is how a key is resolved where FastAPI does not resolve it: in the
     Starlette middleware and decorator, and inside
     [`first_of`][paceapi.keys.first_of] and [`combine`][paceapi.keys.combine]
-    there.
+    when they are used there.
 
     Args:
         key: A key that [takes the connection][paceapi.keys.takes_connection].
         connection: The request or WebSocket being counted.
 
     Returns:
-        What the key returned, awaited if it was awaitable.
+        The key's return value, awaited if it was awaitable.
     """
     found = key(connection)
     if inspect.isawaitable(found):
@@ -232,16 +238,16 @@ async def resolve(key: Key, connection: HTTPConnection) -> str | None:
 
 
 def takes_connection(key: Key) -> bool:
-    """Whether a key can be called with the connection and nothing more.
+    """Return whether a key can be called with the connection alone.
 
-    The keys in this module can, and so can a function of your own that takes
-    the request. A key written for FastAPI to fill in, with a parameter such
+    The keys in this module can, and so can a custom function that takes the
+    request. A key that relies on FastAPI injection, with a parameter such
     as `user: User = Depends(current_user)` or `x_tenant: str = Header()`,
-    cannot: called with the connection alone it would see the marker, not
-    the value.
+    cannot: called with the connection alone, it would receive the marker
+    instead of the value.
 
     Args:
-        key: The key to look at.
+        key: The key to inspect.
 
     Returns:
         `True` if `key(connection)` is a complete call.
@@ -252,23 +258,23 @@ def takes_connection(key: Key) -> bool:
 
 
 def address_alone(key: Key) -> bool:
-    """Whether a key can name a caller by nothing but an address.
+    """Return whether a key can identify a caller by address alone.
 
     [`client_ip`][paceapi.keys.client_ip] does. So does
     `first_of(user_key, client_ip)`, for every caller that `user_key`
-    names nobody for. `combine(user_key, client_ip)` does not: it names
-    nobody unless `user_key` does.
+    returns no key for. `combine(user_key, client_ip)` does not: it returns
+    no key unless `user_key` returns one.
 
-    An address is enough to count requests by. It does not say whose a
-    response is, since many callers can share one, and what keeps a
-    response for each caller asks this of its key.
+    An address is enough to count requests by. It does not identify who a
+    response belongs to, because many callers can share one address, so
+    code that caches a response per caller checks its key with this.
 
     Args:
-        key: The key to look at.
+        key: The key to inspect.
 
     Returns:
-        `True` if some caller could be named by an address and nothing
-        more. A function of your own is taken not to.
+        `True` if some caller could be identified by an address and nothing
+        more. A custom function is assumed not to.
     """
     if isinstance(key, ClientIP):
         return True
@@ -279,20 +285,21 @@ def address_alone(key: Key) -> bool:
 
 
 def first_of(*keys: Key) -> Key:
-    """Use the first of several keys that names the caller.
+    """Use the first of several keys that identifies the caller.
 
-    `first_of(user_key, client_ip)` counts a signed-in caller as that user
-    and everyone else by address.
+    `first_of(user_key, client_ip)` identifies a signed-in caller by user
+    and every other caller by address.
 
-    Every key is resolved on each request, so one that refuses the request
-    outright (an auth dependency that answers 401, say) still does. Give
-    `first_of` keys that return `None` when they have nothing to say.
+    Every key is resolved on each request, so a key that rejects the request
+    itself (such as an auth dependency that responds with 401) still rejects
+    it. Pass `first_of` keys that return `None` when they cannot identify
+    the caller.
 
     Args:
         *keys: The keys to try, in order. At least two.
 
     Returns:
-        A key that gives the first value that is not `None`, or `None`.
+        A key that returns the first value that is not `None`, or `None`.
 
     Raises:
         TypeError: If fewer than two keys are given.
@@ -303,15 +310,15 @@ def first_of(*keys: Key) -> Key:
 def combine(*keys: Key) -> Key:
     """Count each combination of several keys separately.
 
-    `combine(user_key, client_ip)` keeps one bucket per user per address.
+    `combine(user_key, client_ip)` uses one bucket per user per address.
 
     Args:
         *keys: The keys to join. At least two.
 
     Returns:
-        A key that joins the values with `+`, or gives `None` if any of
-        them is `None`. A `+` inside a value is written `%2B`, so two
-        different combinations never make the same key.
+        A key that joins the values with `+`, or returns `None` if any of
+        them is `None`. A `+` inside a value is escaped as `%2B`, so two
+        different combinations never produce the same key.
 
     Raises:
         TypeError: If fewer than two keys are given.

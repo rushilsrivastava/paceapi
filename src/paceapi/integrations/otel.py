@@ -1,8 +1,8 @@
-"""OpenTelemetry integration: a limiter's decisions and store failures as metrics.
+"""OpenTelemetry integration: a limiter's decisions and store errors as metrics.
 
-This module needs OpenTelemetry's API, which a recent FastAPI installs and
-`pip install "paceapi[otel]"` installs otherwise. Nothing else in paceapi
-imports it.
+This module requires the OpenTelemetry API, which a recent FastAPI
+installs and `pip install "paceapi[otel]"` installs otherwise. Nothing
+else in paceapi imports it.
 """
 
 from typing import Final, cast, final
@@ -60,53 +60,56 @@ def _duration(meter: Meter) -> Histogram:
 
 @final
 class OTelObserver:
-    """Count a limiter's decisions and its store's failures with OpenTelemetry.
+    """Record a limiter's decisions and store errors as OpenTelemetry metrics.
 
     ```python
     limiter = Limiter(observers=[OTelObserver()])
     ```
 
-    It needs only OpenTelemetry's API. Until your app sets up an SDK and an
-    exporter, before or after this is made, it counts nothing and costs next
-    to nothing. One observer can be given to every limiter you have.
+    It requires only the OpenTelemetry API. Until your app configures an
+    SDK and an exporter, before or after the observer is created, it
+    records nothing and costs next to nothing. One observer can be shared
+    by every limiter you have.
 
-    Two counters and a histogram are kept:
+    It records two counters and a histogram:
 
     - `paceapi.rate_limit.decisions`, with the attributes
-      `paceapi.rate_limit.scope` (left out for a count with no scope),
+      `paceapi.rate_limit.scope` (omitted for a count with no scope),
       `paceapi.rate_limit.rate`,
       `paceapi.rate_limit.result` (`"allowed"` or `"denied"`) and
       `paceapi.rate_limit.kind`. The kind is `"count"` for a cost counted
-      only if it fits, as a request is on its way in, `"look"` for a cost
-      of zero, which counts nothing, and `"charge"` for a cost counted
-      whether or not it fitted.
-    - `paceapi.rate_limit.store.errors`, each time a store did not count
-      because it has failed, with the attributes
-      `paceapi.rate_limit.store.outcome`, which is what became of the
+      only if it fits, as for an inbound request, `"look"` for a cost of
+      zero, which counts nothing, and `"charge"` for a cost counted
+      whether or not it fits.
+    - `paceapi.rate_limit.store.errors`, incremented each time a store
+      did not count because it has failed, with the attributes
+      `paceapi.rate_limit.store.outcome`, which is what happened to the
       request, `error.type`, and `paceapi.rate_limit.store.asked`. That
-      one is false where the store was being left alone and was not
-      asked: count those where it is true for the calls that failed. It
-      is not a count of requests, which can ask a limiter more than once.
+      attribute is false where the store was being bypassed and was not
+      called: count the errors where it is true for the calls that
+      failed. It is not a count of requests, because one request can call
+      a limiter more than once.
     - `paceapi.rate_limit.store.duration`, a histogram of how long each
-      call to the store took, in seconds, with `error.type` on a call
-      that failed. A store in memory is not timed. Its buckets run from
-      half a millisecond to five seconds. Before OpenTelemetry 1.30 an
-      instrument could not say so, and a view of your own sets them.
+      store call took, in seconds, with `error.type` on a failed call. An
+      in-memory store is not timed. The buckets span 0.5 ms to 5 s.
+      Before OpenTelemetry 1.30 an instrument could not advise its own
+      buckets, so configure them with a view of your own.
 
-    A request that is turned away also marks the span it happened in, if
-    one is being recorded, with `paceapi.rate_limit.result`, and the scope
-    and rate under the names above.
+    A request rejected by a count (not by a zero-cost look) also sets
+    attributes on the span it occurred in, if that span is recording:
+    `paceapi.rate_limit.result`, and the scope and rate under the names
+    above.
 
-    Who the caller was is never an attribute: a metric with a series for
-    each caller is one that grows without end. The scope and the rate are,
-    so keep both to a few values. Where the rate is each customer's own,
-    it has as many values as there are customers: leave it off with
-    `rate=False`.
+    The caller's key is never an attribute: a metric with a series for
+    each caller has unbounded cardinality. The scope and the rate are
+    attributes, so keep both to a few values. Where each customer has its
+    own rate, the rate has as many values as there are customers: omit it
+    with `rate=False`.
 
     Args:
-        meter_provider: Where the counters are made. `None` uses the one
-            your app set up for the whole process.
-        rate: Whether the rate is an attribute of what is recorded.
+        meter_provider: The provider the instruments are created from.
+            `None` uses the one your app configured for the whole process.
+        rate: Whether the rate is recorded as an attribute.
 
     Raises:
         TypeError: If `rate` is not `True` or `False`.
@@ -131,7 +134,7 @@ class OTelObserver:
         self._duration = _duration(meter)
 
     def on_decision(self, event: DecisionEvent) -> None:
-        """Count a decision, and mark the current span if a request was turned away."""
+        """Count a decision, and set attributes on the current span if a request was rejected."""
         decision = event.decision
         kind = "look" if event.cost == 0 else "charge" if event.forced else "count"
         told = {"paceapi.rate_limit.result": "allowed" if decision.allowed else "denied"}
@@ -150,7 +153,7 @@ class OTelObserver:
                 span.set_attributes(told)
 
     def on_store_error(self, event: StoreErrorEvent) -> None:
-        """Count a time that a store did not count."""
+        """Count one store error: a time that a store did not count."""
         kind = type(event.error)
         # As OpenTelemetry names an exception: the class in full, but for a built-in.
         name = kind.__qualname__

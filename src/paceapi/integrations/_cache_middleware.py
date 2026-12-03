@@ -1,4 +1,4 @@
-"""Keeping responses in front of an app: `ResponseCacheMiddleware`."""
+"""An app-wide response cache: `ResponseCacheMiddleware`."""
 
 from collections.abc import Callable, Sequence
 from typing import cast, final
@@ -22,115 +22,123 @@ _EVENTS = "text/event-stream"
 
 @final
 class ResponseCacheMiddleware:
-    """Keep the responses of routes anyone may read, and send them without reaching the app.
+    """Cache the responses of public routes and serve them before the app runs.
 
     ```python
     pages = cache.namespace("pages", ttl=60)
     app.add_middleware(ResponseCacheMiddleware, namespace=pages, resource="public")
     ```
 
-    It answers before the app is reached, and so before anything in the
-    app has asked who the request is from. So it is for what is the same
-    for everyone. A request that carries `Authorization` or a cookie is
-    passed on, and nothing is read or kept for it. Nothing in the app
-    sees a request that is answered from here, a limit on its route
-    included: a limit that is to count every request goes outside this.
+    The middleware answers before the app runs, and so before anything in
+    the app has identified the caller. Use it for responses that are the
+    same for every caller. A request that carries a credential header,
+    `Authorization` or `Cookie` by default, is passed through to the app,
+    and nothing is read or stored for it. A request served from the cache
+    reaches nothing in the app, including a limit on its route: a limit
+    that must count every request goes outside this middleware.
 
-    **It knows a caller only by those two headers.** If your app tells
-    callers apart by anything else, an `X-API-Key` header for one, give
-    `credentials` the whole list, that header and the two: what you give
-    takes the place of the default. Otherwise what is kept for one caller
-    is sent to the next.
-    A caller told apart by address, or by a client certificate, cannot be
-    seen from here at all: keep such routes on the endpoint instead, with
-    [`Namespace.response`][paceapi.cache.namespace.Namespace.response],
-    which runs after the route's dependencies.
+    - **Callers are identified only by the credential headers:** If your
+      app identifies callers by anything else, such as an `X-API-Key`
+      header, pass the complete list in `credentials`, that header and
+      the two defaults: the list replaces the default. Otherwise a
+      response cached for one caller is sent to the next. A caller
+      identified by address, or by a client certificate, cannot be
+      distinguished here at all: cache such routes on the endpoint
+      instead, with
+      [`Namespace.response`][paceapi.cache.namespace.Namespace.response],
+      which runs after the route's dependencies.
+    - **Routes that cache their own responses:** A route behind this
+      middleware that caches its own responses with `Namespace.response`
+      sends `Vary` with the cache's credential headers unless it is
+      `shared=True`. With `entity`, or with `credentials` that differ
+      from the cache's, those headers are not among the ones this
+      middleware tells responses apart by, and such a response is not
+      cached here: list them in `vary`, or cache such a route in one
+      place only.
+    - **Per-caller caching with `entity`:** Each caller the key
+      identifies has their own cached copies, sent with
+      `Cache-Control: private`. The key alone then identifies the caller:
+      the credential headers are no longer checked, so the key must
+      identify the user, as a token or an API key does, and never an
+      address that many users share.
+    - **The key is trusted, and the app is not consulted:** Any request
+      that sends what the key reads is served what is cached under it.
+      The key must therefore read something only that caller can send,
+      such as a token or a session cookie, and never an identifier
+      anyone can claim, such as a user ID in a header. A custom key must
+      return a digest of a secret, as `RequestHeader` does, and never the
+      secret itself: a key's value is written into the names of keys in
+      the store.
+    - **Revoked credentials:** A cached response is sent without your
+      app's own checks. A token revoked in the meantime is still served
+      until what is cached for it expires. Keep `ttl` short, or cache
+      such routes on the endpoint, where the cache is read after the
+      route's dependencies have run.
+    - **Invalidation with `entity`:** Each caller's responses are stored
+      under that caller, so `namespace.invalidate(resource)` does not
+      invalidate them. Invalidate one caller's with
+      `namespace.entity(whose).invalidate(resource)`, where `whose` is
+      the key's value for that caller, and every caller's with
+      `namespace.invalidate()`.
 
-    A route behind this that keeps its own responses with
-    `Namespace.response` sends `Vary` with the cache's credential headers
-    unless it is `shared=True`. What depends on a header that `vary` here
-    does not name is not kept here, so name them, or keep such a route in
-    one place.
-
-    With `entity`, each caller it names has responses of their own, sent
-    with `Cache-Control: private`. The key decides alone then: the
-    headers above are no longer looked at, so it must name the user, as a
-    token or an API key does, and never an address many users share.
-
-    **The key is taken at its word, and the app is not asked again.**
-    Whoever sends what the key reads is sent what is kept under it. So
-    read something only that caller can send, a token or a session
-    cookie, and never a name anyone can claim, such as a user id in a
-    header. A key of your own gives a digest of a secret, as
-    `RequestHeader` does, and never the secret: what a key gives is
-    written into the names of keys in the store.
-
-    A kept response is sent without your app's own checks. A token that
-    has been revoked since is still answered until what is kept for it
-    runs out. Keep `ttl` short, or keep such routes on the endpoint,
-    where a response is looked for after the route's dependencies have
-    run.
-
-    Each caller's responses are filed under that caller, so
-    `namespace.invalidate(resource)` does not reach them. Invalidate one
-    caller's with `namespace.entity(whose).invalidate(resource)`, where
-    `whose` is what the key gives for them, and everyone's with
-    `namespace.invalidate()`.
-
-    Only GET is kept. A response is told by the scheme, host and path that
-    were asked for, the query, and the request headers named in `vary`. It
-    is kept and sent again as
+    Only `GET` requests are cached. The cache key is the requested scheme,
+    host and path, the query, and the request headers listed in `vary`. A
+    response is stored and served as
     [`Namespace.response`][paceapi.cache.namespace.Namespace.response]
-    keeps one that an endpoint built: its status, headers and bytes, with
-    an `ETag`, a 304 for a client that has it, `Cache-Status`, and a
-    request's `no-cache` and `no-store` honoured. A response that did not
-    succeed, sets a cookie or says `no-store` is not kept, and neither is
-    one whose own `Vary` names a header that `vary` does not.
+    stores one that an endpoint built: its status, headers and body
+    bytes, with an `ETag`, a `304` for a client that already has it,
+    `Cache-Status`, and a request's `no-cache` and `no-store` honored. A
+    response that is not successful, sets a cookie or sends `no-store` is
+    not cached, and neither is one whose own `Vary` lists a header that
+    `vary` does not.
 
-    That last rule decides where this goes among your middleware. One
-    that adds `Vary` to every response, as Starlette's `CORSMiddleware`
-    does with `Origin` and `GZipMiddleware` with `Accept-Encoding`, must
-    either be outside this one, or have its header named in `vary`:
-    otherwise nothing is ever kept.
+    **Middleware order:** That last rule determines where this middleware
+    goes among the others. Middleware that adds `Vary` to every response,
+    as Starlette's `CORSMiddleware` does with `Origin` and
+    `GZipMiddleware` with `Accept-Encoding`, must either be outside this
+    one or have its header listed in `vary`: otherwise nothing is ever
+    cached.
 
-    A response that may be kept is held until its last byte, and then
-    kept and sent on at once: what the app does afterwards, a background
-    task for one, is not waited for, and is not done again when the
-    response is sent from here. A response that will not be kept is not
-    held at all: one that says so in its status or headers, an event
-    stream, and one that says it is longer than `max_body`. One that
-    turns out longer is let go as soon as it is.
+    **Buffering:** A response that may be cached is buffered until its
+    last byte, then stored and sent immediately: anything the app does
+    afterwards, such as a background task, is not awaited, and does not
+    run again when the response is served from the cache. A response that
+    will not be cached is not buffered at all: one whose status or
+    headers rule it out, an event stream, and one that declares a length
+    greater than `max_body`. One that turns out to be longer is passed
+    through as soon as it exceeds `max_body`.
 
     Args:
         app: The app to wrap.
-        namespace: Where the responses are kept.
-        resource: What they are filed under, for
+        namespace: The namespace the responses are stored in.
+        resource: The resource they are stored under, for
             [`invalidate`][paceapi.cache.namespace.Namespace.invalidate].
             With `entity`, under each caller: see above.
-        ttl: How many seconds to keep a response, if not the namespace's
-            own.
-        entity: Who a request is from: a key, as a limit's, called with the
-            request alone. Each caller it names has responses of their
-            own, and a request it names nobody for is passed on.
-        client_ttl: How many seconds whoever receives a response may keep
-            it, sent as `Cache-Control: max-age`.
+        ttl: The TTL in seconds for a response. Defaults to the
+            namespace's.
+        entity: The key that identifies a request's caller: a key
+            function, as for a rate limit, called with the request only.
+            Each caller it identifies has their own cached copies, and a
+            request it returns no key for is passed through to the app.
+        client_ttl: Seconds the recipient of a response may cache it, sent
+            as `Cache-Control: max-age`.
         vary: Request headers the responses depend on.
-        credentials: The request headers that say who a request is from,
-            all of them: the list takes the place of the cache's own,
-            which is what is used when none is given.
-            Without `entity`, a request that carries one is passed on. With
-            or without, they are sent as `Vary` on every response, so that
-            a browser or a cache further on does not hand one caller what
-            it kept for another.
-        max_body: The longest body, in bytes, that is held and kept.
+        credentials: The request headers that carry a caller's
+            credentials. Pass all of them: the list replaces the cache's
+            own, which is the default. Without `entity`, a request that
+            carries one is passed through to the app. With or without
+            it, they are sent as `Vary` on every response to a `GET`, so
+            that a browser or a downstream cache does not serve one
+            caller what it stored for another.
+        max_body: The largest body, in bytes, that is buffered and cached.
 
     Raises:
-        TypeError: If an option is of the wrong kind, no time to live is
-            known, or `entity` is a key that needs more than the request,
-            or an address.
-        ValueError: If a time is out of range, `max_body` is less than 1,
-            or `vary` or `credentials` holds what could never be a
-            header's name.
+        TypeError: If an option has the wrong type, no TTL is set
+            anywhere, or `entity` is a key that needs more than the
+            request, or a key that can identify a caller by address alone.
+        ValueError: If a duration is out of range, `max_body` is less than
+            1, or `vary` or `credentials` contains a value that is not a
+            valid header name.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and keyword-only
@@ -173,7 +181,7 @@ class ResponseCacheMiddleware:
         self._route.answers_for(self._varying, private=entity is not None)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Answer a request with what is kept, or pass it on to the app."""
+        """Serve a request from the cache, or pass it through to the app."""
         if scope["type"] != "http" or scope["method"] != "GET":
             await self._app(scope, receive, send)
             return
