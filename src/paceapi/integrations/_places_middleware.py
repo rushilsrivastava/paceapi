@@ -1,4 +1,4 @@
-"""So many requests in flight for a whole app."""
+"""An app-wide concurrency limit: `ConcurrencyLimitMiddleware`."""
 
 from typing import cast, final
 
@@ -16,41 +16,42 @@ from paceapi.traffic.exceeded import ConcurrencyLimitExceeded
 
 @final
 class ConcurrencyLimitMiddleware:
-    """Allow only so many HTTP requests in flight across a whole app.
+    """Limit how many HTTP requests run at the same time across a whole app.
 
     ```python
     busy = ConcurrencyLimit(100, wait=0.5)
     app.add_middleware(ConcurrencyLimitMiddleware, limit=busy)
     ```
 
-    A place is taken before the app is reached and let go when the app is
-    done with the request: after the last byte of its response, and after
-    any background task. A request there is no place for is answered 503
-    with a JSON body and `Retry-After`. WebSockets pass straight through.
+    A slot is acquired before the app runs and released when the app has
+    finished the request: after the last byte of its response, and after
+    any background task. When no slot is available, the request is
+    rejected with `503`, a JSON body and `Retry-After`. WebSockets pass
+    through untouched.
 
-    The places are for the whole app, because the middleware runs before
-    any route is chosen. For one route, put
+    The slots are shared by the whole app, because the middleware runs
+    before routing. To limit one route, put
     [`ConcurrencyLimit.held`][paceapi.traffic.concurrency.ConcurrencyLimit.held]
     on its endpoint.
 
     Args:
         app: The app to wrap. Starlette passes this itself.
-        limit: The limit that hands out the places.
-        key: Whose place a request takes, where each caller has places of
-            their own. It is called with the connection and nothing else,
-            so it cannot be a key that depends on FastAPI's injection.
-            `None` means one lot of places for everyone.
-        on_missing_key: What to do with a request the key names nobody
-            for, as [`client_ip`][paceapi.keys.client_ip] does behind a
-            Unix socket. `"raise"` fails it with
+        limit: The limit that provides the slots.
+        key: The key that gives each caller its own slots. It is called
+            with the connection only, so it cannot be a key that depends
+            on FastAPI's dependency injection. `None` means one set of
+            slots shared by every request.
+        on_missing_key: What to do when a request has no key, as with
+            [`client_ip`][paceapi.keys.client_ip] behind a Unix socket.
+            `"raise"` fails the request with
             [`MissingKeyError`][paceapi.errors.MissingKeyError], so that
-            the limit is never switched off unnoticed. `"skip"` lets it
-            by, with no place taken.
+            the limit is never disabled unnoticed. `"skip"` allows the
+            request without acquiring a slot.
 
     Raises:
-        TypeError: If `limit` is not a `ConcurrencyLimit`, or the key is
-            not one that can be called with the connection alone.
-        ValueError: If `on_missing_key` is not a known choice.
+        TypeError: If `limit` is not a `ConcurrencyLimit`, or the key
+            cannot be called with the connection alone.
+        ValueError: If `on_missing_key` is not a recognized value.
     """
 
     def __init__(

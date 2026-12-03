@@ -1,7 +1,8 @@
-"""Hooks for watching what paceapi does.
+"""Hooks for observing what paceapi does.
 
-An observer is told about each decision and each store failure. That is the
-single place metrics, logs and traces attach, so the core stays free of them.
+An observer is notified of each decision and each store failure. It is the
+single attachment point for metrics, logs and traces, so the core stays free
+of them.
 """
 
 from dataclasses import dataclass
@@ -10,35 +11,38 @@ from typing import Literal, Protocol
 from paceapi.stores.limiting import Decision
 
 type StoreErrorOutcome = Literal["allow", "deny", "raise", "fallback"]
-"""What happened to the request whose store failed: one of the policies, or it
-was counted in the fallback store instead. `raise` is also what is said of a
-request that went no further for a reason of its own, as when its deadline
-passed while the store was being asked."""
+"""The outcome for a request whose store failed.
+
+One of the `on_store_error` policies, or `fallback` when the request was
+counted in the fallback store instead. `raise` is also reported for a
+request that stopped for a reason of its own, as when its deadline passed
+during the store call.
+"""
 
 
 @dataclass(frozen=True, slots=True)
 class DecisionEvent:
-    """A limiter decided whether a request may go ahead.
+    """A limiter decided whether a request is allowed.
 
-    An event is not always a request. A cost of zero is a look, which counts
+    An event is not always a request. A cost of zero is a peek, which counts
     nothing, and a forced count is a charge for work already done. To count
-    the requests a limit turned away, count the events that are neither and
+    the requests a limit rejected, count the events that are neither and
     whose decision was not allowed.
 
     Attributes:
-        key: Who the request was counted against.
-        scope: What the request was counted for. `None` for a count with
-            no scope.
-        cost: How much the request cost. Zero is a look.
+        key: The key the request was counted against.
+        scope: The scope the request was counted in. `None` for a count
+            with no scope.
+        cost: The cost of the request. Zero is a peek.
         decision: The decision the caller received.
         forced: Whether the cost was counted even if it did not fit, as
             [`Meter.charge`][paceapi.ratelimit.meter.Meter.charge] and a
             limit that counts only failures do. The decision of a forced
-            count says whether the cost took the caller over the limit, not
-            whether anyone was turned away.
-        store_seconds: How long the store took over the call that made
-            the decision, in seconds: the call alone, without any wait in
-            line for it. `None` for a store in memory, which waits for
+            count reports whether the cost took the caller over the limit,
+            not whether a request was rejected.
+        store_seconds: The duration of the store call that produced the
+            decision, in seconds: the call alone, excluding any time
+            queued for it. `None` for an in-memory store, which waits for
             nothing and is not timed.
     """
 
@@ -52,26 +56,27 @@ class DecisionEvent:
 
 @dataclass(frozen=True, slots=True)
 class StoreErrorEvent:
-    """A limiter was asked to count, and a store did not, because it has failed.
+    """A store did not count a cost for a limiter, because it has failed.
 
-    One is told for each store that did not count. A request can ask a
-    limiter more than once, as a meter does, so these are not a count of
-    requests.
+    One event is emitted for each store that did not count. A request can
+    call a limiter more than once, as a meter does, so these events are not
+    a count of requests.
 
     Attributes:
-        error: What the store raised. Where the store was not asked, what
-            it last raised.
-        outcome: What happened to the request. `"fallback"` means it was
+        error: The exception the store raised. When the store was not
+            called, the last exception it raised.
+        outcome: The outcome for the request. `"fallback"` means it was
             counted in the limiter's fallback store.
-        asked: Whether the store was asked. After a few failures in a row
-            a store is left alone for a moment, and what comes meanwhile
-            is answered without it: those say `False`. The events that
-            say `True` are the calls to the store that failed.
-        store_seconds: How long the call took before it failed, in
-            seconds. For a call that was given up on, the limiter's
-            `store_timeout` and whatever the call then took to let go.
-            `None` where the store was not asked, and for a store in
-            memory, which is not timed.
+        asked: Whether the store was called. After a few consecutive
+            failures a store is skipped for a short time, and requests
+            that arrive meanwhile are answered without it: those events
+            have `False`. The events with `True` are the store calls that
+            failed.
+        store_seconds: The duration of the call before it failed, in
+            seconds. For a call that timed out, the limiter's
+            `store_timeout` plus the time the call then took to stop.
+            `None` when the store was not called, and for an in-memory
+            store, which is not timed.
     """
 
     error: Exception
@@ -81,7 +86,7 @@ class StoreErrorEvent:
 
 
 class LimiterObserver(Protocol):
-    """Something that wants to know what a limiter is doing.
+    """Receives a limiter's events.
 
     The methods are called inline on the request path, so they should return
     quickly and must not raise.
@@ -99,30 +104,44 @@ class LimiterObserver(Protocol):
 type CacheOutcome = Literal[
     "hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip", "wait"
 ]
-"""What a cache did: found a value, did not, or found one past its time and
-served it while another was loaded; kept one; removed one; made everything
-at some level stale, with or without removing it from the store; left a
-call alone (`skip`), because it had no entity to keep a value for, because
-a request said who it was from on a route that keeps for anyone, or
-because the cache was off; or, asked to make a value under the store's
-lock, found another process holding it and waited."""
+"""What a cache did.
+
+- **`hit`:** It found a value.
+- **`miss`:** It found no value.
+- **`stale`:** It found an expired value and served it while a new one was
+  loaded.
+- **`set`:** It stored a value.
+- **`delete`:** It removed a value.
+- **`invalidate`:** It invalidated everything at some level, without
+  removing it from the store.
+- **`purge`:** It invalidated everything at some level and removed it from
+  the store.
+- **`skip`:** It bypassed a call, because there was no entity to cache a
+  value for, because a request carried a credential on a route that is
+  cached for every caller, or because the cache was disabled.
+- **`wait`:** It was to compute a value under the store's lock, found
+  another process holding the lock, and waited.
+"""
 
 type CacheOperation = Literal["get", "set", "delete", "invalidate", "purge", "refresh", "lock"]
-"""What a cache was doing when its store failed: `lock` when it was taking
-or letting go of the lock a value is made under. Or `refresh`, when a value
-could not be loaded again behind the one being served."""
+"""What a cache was doing when a failure occurred: its store's, a serializer's or a loader's.
+
+`lock` means it was acquiring or releasing the lock a value is computed
+under. `refresh` means a value could not be reloaded in the background
+while the existing one was being served.
+"""
 
 
 @dataclass(frozen=True, slots=True)
 class CacheEvent:
-    """A cache did something.
+    """A cache operation and its outcome.
 
     Attributes:
         namespace: The namespace, or `None` for the whole cache.
         entity: The entity within the namespace, or `None` if there is none
             or the event covers every entity.
         resource: The resource, or `None` for everything at that level.
-        outcome: What happened.
+        outcome: The outcome.
     """
 
     namespace: str | None
@@ -133,22 +152,24 @@ class CacheEvent:
 
 @dataclass(frozen=True, slots=True)
 class CacheErrorEvent:
-    """Something a cache relies on failed: its store, a serializer, or a cached function.
+    """A dependency of a cache failed: its store, a serializer, or a cached function.
 
-    A read that fails is a miss, whether it was the store that failed or
-    the serializer that could not read what was kept, and the miss is told
-    as an event of its own. A change that fails is raised to whoever asked
-    for it as well. With the operation `refresh`, it was a cached function
-    that failed when it was called again behind a value that was running
-    out: nobody was waiting for that call, so this event is where its
-    error goes.
+    - **Reads:** A failed read is a miss, whether the store failed or the
+      serializer could not read the stored value. The miss is reported as
+      an event of its own.
+    - **Changes:** A failed change is also raised to the caller that
+      requested it.
+    - **`refresh`:** With this operation, a cached function failed when it
+      was called again in the background to refresh a value that was
+      expiring. No caller was waiting for that call, so this event is where
+      its error is reported.
 
     Attributes:
         namespace: The namespace, or `None` for the whole cache.
         entity: The entity within the namespace, or `None`.
         resource: The resource, or `None` for everything at that level.
-        operation: What the cache was doing.
-        error: What was raised.
+        operation: The operation the cache was performing.
+        error: The exception that was raised.
     """
 
     namespace: str | None
@@ -159,18 +180,18 @@ class CacheErrorEvent:
 
 
 class CacheObserver(Protocol):
-    """Something that wants to know what a cache is doing.
+    """Receives a cache's events.
 
     The methods are called inline, so they should return quickly and must
-    not raise. Their names differ from an
-    [`LimiterObserver`][paceapi.observe.LimiterObserver]'s, so one object can watch a
-    limiter and a cache.
+    not raise. Their names differ from those of a
+    [`LimiterObserver`][paceapi.observe.LimiterObserver], so one object can
+    observe both a limiter and a cache.
     """
 
     def on_cache(self, event: CacheEvent) -> None:
-        """Handle something a cache did."""
+        """Handle a cache event."""
         ...
 
     def on_cache_error(self, event: CacheErrorEvent) -> None:
-        """Handle a failure of a cache's store."""
+        """Handle a failure of the cache's store, a serializer, or a background reload."""
         ...

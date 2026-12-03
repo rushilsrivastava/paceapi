@@ -1,7 +1,7 @@
-"""A store that keeps bucket state in Redis, so every process shares one count.
+"""A store that keeps bucket state in Redis, so every process shares the same counts.
 
-This module needs redis-py, which comes with the `redis` extra:
-`pip install "paceapi[redis]"`. Nothing else in paceapi imports it.
+This module requires redis-py, which the `redis` extra installs:
+`pip install "paceapi[redis]"`. No other module in paceapi imports it.
 """
 
 import asyncio
@@ -220,7 +220,7 @@ class _Direct:
 
 @final
 class RedisStore:
-    """Keep bucket state in Redis, where every process sees the same counts.
+    """Store bucket state in Redis, where every process sees the same counts.
 
     ```python
     from redis.asyncio import from_url
@@ -228,54 +228,59 @@ class RedisStore:
     limiter = Limiter(RedisStore(from_url("redis://localhost:6379")))
     ```
 
-    A step is atomic across all its buckets, as every store's is. State is
-    kept only for as long as it means something, so idle buckets leave nothing
-    behind. Without an explicit time the server's clock is used, which is the
-    same for every process.
+    - **Atomic:** A step is atomic across all its buckets, as in every
+      store.
+    - **Expiry:** State is stored only until it is equivalent to no state,
+      so idle buckets leave nothing behind.
+    - **Server clock:** Without an explicit time, the server's clock is
+      used, which is the same for every process.
+    - **Built-in algorithms:** The built-in algorithms run inside Redis as
+      one script, so a call is one round trip regardless of the number of
+      rates.
+    - **Custom algorithms:** A custom algorithm works too. Its `step` runs
+      in your process, between a read and a write that succeeds only if
+      nothing changed in between. That costs two round trips, callers in
+      one process are serialized per key, and a call that keeps losing the
+      race to other processes is eventually denied as over the limit, never
+      allowed. A forced cost is the exception: it is retried for as long as
+      its caller waits.
+    - **Bounded in-flight calls:** The store uses at most half of the
+      client's connection pool at once, and never more than 64 calls,
+      counting a limiter's and a cache's together. A burst is queued, where
+      the pool alone would raise once it was exhausted. A limiter does not
+      count the time queued against its `store_timeout`. Each store takes
+      half of its client's pool, so limiters that share a client should
+      share the store as well.
 
-    The built-in algorithms run inside Redis as one script, so a call is one
-    round trip however many rates it has. An algorithm of your own works too:
-    its `step` runs in your process between a read and a write that only goes
-    through if nothing changed. That costs two round trips, callers in one
-    process take turns at a key, and a call that keeps losing to other
-    processes is in the end answered as over the limit, never let through.
-    A forced cost is the exception: it keeps being tried for as long as its
-    caller waits.
+    The same store holds a cache's values: `Cache(RedisStore(client))`.
 
-    The store has at most half of the client's connection pool in use at
-    once, and no more than 64 calls, a limiter's and a cache's together. A
-    burst waits in line, where the pool on its own would raise once it ran
-    out. A limiter does not count that
-    wait against its `store_timeout`. Each store takes half of its client's
-    pool, so limiters that share a client should share the store as well.
-
-    The same store keeps a cache's values:
-    `Cache(RedisStore(client))`. A value is a hash at its key and each of
-    its tokens a small key of its own, and both run out on the server. On
-    one server every call a cache makes is one script. On a cluster the
-    cache's token and the namespace's are in slots of their own and are
-    read by a command each, just before the script that reads the rest. A
-    client made with `decode_responses=True` hands back text, so through
-    one a cache can keep JSON and cannot keep pickles, nor a response
-    whose body is not text: such a value is refused when it is written,
-    with a `ValueError`, and is made again each time it is asked for.
+    - **Layout:** A value is a hash at its key and each of its tokens is a
+      small key of its own. Both expire on the server.
+    - **Round trips:** On a single server every cache call is one script.
+      On a cluster the cache's token and the namespace's token are in
+      separate slots and are each read by a command of their own, just
+      before the script that reads the rest.
+    - **`decode_responses=True`:** A client created with it returns text,
+      so a cache using one can store JSON but not pickles, nor a response
+      whose body is not text. Such a value is rejected with a `ValueError`
+      when it is written, and is recomputed every time it is requested.
 
     Args:
-        client: A redis-py asyncio client, standalone or cluster, that your
-            app created. The store uses it as it is and never closes it.
-        token_ttl: How many seconds a cache's token is kept when nothing is
-            written under it. Asking for a value that is not cached makes
-            its tokens, and this is how long they stay if nothing follows:
-            five minutes, so that requests for things that do not exist
-            leave nothing behind for long. A value that is kept makes its
-            tokens outlive it, whatever this is. It has to be longer than
-            the slowest thing a cache loads, or that value's tokens are
-            gone before it arrives and it is not kept.
+        client: A redis-py asyncio client, standalone or cluster, created
+            by your app. The store uses it as given and never closes it.
+        token_ttl: Seconds a cache token lives when no value is written
+            under it. Reading a value that is not cached creates its
+            tokens, and they live this long if no write follows: five
+            minutes, so that requests for values that do not exist leave
+            nothing behind for long. A stored value makes its tokens
+            outlive it, whatever this is set to. It must be longer than
+            the slowest load a cache performs, or that value's tokens
+            expire before it arrives and it is not stored.
 
     Raises:
         TypeError: If `client` is a URL, or a client from `redis` itself
-            and not from `redis.asyncio`.
-        ValueError: If `token_ttl` is not more than zero and finite.
+            rather than from `redis.asyncio`.
+        ValueError: If `token_ttl` is not positive and finite.
     """
 
     def __init__(self, client: Redis | RedisCluster, *, token_ttl: float = 300.0) -> None:
@@ -290,9 +295,9 @@ class RedisStore:
     async def read(
         self, key: str, tokens: Sequence[str], *, now: float | None = None
     ) -> tuple[Entry | None, tuple[str, ...]]:
-        """Read a cached value and the tokens that say whether it is still good.
+        """Read a cached value and the current tokens that determine whether it is fresh.
 
-        The rules are set out on [`CacheStore`][paceapi.stores.caching.CacheStore].
+        See [`CacheStore`][paceapi.stores.caching.CacheStore] for the contract.
         """
         async with self._room:
             return await self._cached.read(key, tokens, now)
@@ -308,37 +313,37 @@ class RedisStore:
         now: float | None = None,
         renew: str | None = None,
     ) -> bool:
-        """Store a cached value, unless it was worked out under tokens that have changed."""
+        """Store a cached value, unless the tokens it was computed under have changed."""
         async with self._room:
             return await self._cached.write(
                 key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
             )
 
     async def remove(self, key: str, *, renew: str | None = None) -> None:
-        """Remove a cached value, if it is there."""
+        """Remove a cached value, if present."""
         async with self._room:
             await self._cached.remove(key, renew)
 
     async def replace(self, token: str) -> None:
-        """Give a token a new value, which makes everything written under it stale."""
+        """Rotate a token, which makes every value written under it stale."""
         async with self._room:
             await self._cached.replace(token)
 
     async def acquire(self, name: str, *, ttl: float) -> str | None:
-        """Take a lock for a cache, if no process holds it.
+        """Acquire a cache lock, if no process holds it.
 
-        The rules are set out on [`LockingStore`][paceapi.stores.caching.LockingStore].
+        See [`LockingStore`][paceapi.stores.caching.LockingStore] for the contract.
         """
         async with self._room:
             return await self._cached.acquire(name, ttl)
 
     async def release(self, name: str, held: str) -> None:
-        """Let go of a lock, if it is still the holding that `held` proves."""
+        """Release a lock, if `held` still matches its current holder."""
         async with self._room:
             await self._cached.release(name, held)
 
     async def sweep(self, prefix: str) -> int:
-        """Remove every cached value whose key starts with `prefix`, 500 at a time."""
+        """Remove every cached value whose key starts with `prefix`, in batches of 500."""
         async with self._room:
             return await self._cached.sweep(prefix)
 
@@ -347,19 +352,19 @@ class RedisStore:
     ) -> list[Decision]:
         """Apply one cost to several buckets as a single atomic step.
 
-        The rules are set out on
-        [`LimiterStore`][paceapi.stores.limiting.LimiterStore].
+        See [`LimiterStore`][paceapi.stores.limiting.LimiterStore] for the
+        contract.
         """
         async with self.turn(buckets) as ready:
             return await ready.apply(buckets, cost=cost, force=force, now=now)
 
     @asynccontextmanager
     async def turn(self, buckets: Sequence[Bucket]) -> AsyncGenerator[LimiterStore]:
-        """Wait in line for one step on some buckets.
+        """Queue for one step on a set of buckets.
 
-        `apply` does this for you. A limiter does it separately, so that it
-        can tell the wait in line from the wait for the server. See
-        [`QueueingStore`][paceapi.stores.limiting.QueueingStore].
+        `apply` calls this itself. A limiter calls it separately, so that
+        it can distinguish time queued from time waiting for the server.
+        See [`QueueingStore`][paceapi.stores.limiting.QueueingStore].
 
         ```python
         async with store.turn(buckets) as ready:
@@ -367,11 +372,11 @@ class RedisStore:
         ```
 
         Args:
-            buckets: The buckets the step is going to be applied to.
+            buckets: The buckets the step will be applied to.
 
         Yields:
-            The store without its line. Its `apply` takes the same buckets
-            and goes straight to the server.
+            The store without its queue. Its `apply` takes the same buckets
+            and calls the server directly.
         """
         if all(type(bucket.algorithm) in _TWINS for bucket in buckets):
             async with self._room:

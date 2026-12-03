@@ -1,4 +1,4 @@
-"""Turning away what matters least, for a whole app."""
+"""App-wide load shedding: `LoadSheddingMiddleware`."""
 
 from typing import cast, final
 
@@ -13,49 +13,49 @@ from paceapi.traffic.shed import LoadShedder
 
 @final
 class LoadSheddingMiddleware:
-    """Turn away the requests that matter least while an app has too much to do.
+    """Reject lower-priority requests while an app is overloaded.
 
     ```python
     shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, max_in_flight=200, max_lag=0.25)
     app.add_middleware(LoadSheddingMiddleware, shedder=shedder, priority=plan)
     ```
 
-    Every HTTP request is counted as in flight from when it reaches the
-    app to when the app is done with it: after the last byte of its
-    response, and after any background task. A response that never ends,
-    a stream of events for one, is in flight for as long as it lasts.
-    Before the app is reached, `priority` says what class the request is,
-    and a request of a class that is being turned away is answered 503
-    with a JSON body and `Retry-After`. It costs the app nothing, which is
-    the point: what is turned away has to be told so before any work is
-    done for it. WebSockets pass straight through, and are not counted.
+    Every HTTP request counts as in flight from when it reaches the app
+    until the app has finished it: after the last byte of its response,
+    and after any background task. A response that never ends, such as an
+    event stream, is in flight for as long as it lasts. Before the app
+    runs, `priority` classifies the request, and a request whose class is
+    being shed is rejected with `503`, a JSON body and `Retry-After`. The
+    rejection costs the app nothing, by design: a request has to be shed
+    before any work is done for it. WebSockets pass through untouched,
+    and are not counted.
 
-    **Put it outermost**, so that a request is turned away before anything
-    else has worked for it: with `add_middleware`, add it last. Inside
-    `RateLimitMiddleware` a request that is turned away has already been
-    counted against its caller, and where only failures are counted its
-    503 is one. Inside `ConcurrencyLimitMiddleware` it has waited for a place
-    first. Only two things belong outside it. Whatever `priority` reads
-    from: authentication middleware, if the class comes from
-    `scope["user"]`. And CORS middleware, or a browser is not shown the
-    503.
-
-    `priority` is a function of your own that gives the name of a class.
-    The keys this library has for rate limits do not: `client_ip` and
-    `RequestHeader` give what tells one caller from another, never a name
-    you gave a share to. A key that gives anything but text or `None`
-    fails the request with a `TypeError`.
+    - **Place it outermost:** A request is then shed before any other
+      layer has done work for it. With `add_middleware`, add it last.
+      Inside `RateLimitMiddleware`, a shed request has already been
+      counted against its caller, and with `count="failures"` its 503
+      counts as a failure. Inside `ConcurrencyLimitMiddleware`, it has
+      waited for a slot first.
+    - **What goes outside it:** Only two things belong outside it:
+      whatever `priority` reads from, which is authentication middleware
+      if the class comes from `scope["user"]`, and CORS middleware,
+      without which a browser cannot read the 503.
+    - **`priority` returns a class name:** It is a function of your own.
+      The built-in rate limit keys are not suitable: `client_ip` and
+      `RequestHeader` return per-caller identifiers, never a class name
+      you assigned a threshold to. A key that returns anything other than
+      a `str` or `None` fails the request with a `TypeError`.
 
     Args:
         app: The app to wrap. Starlette passes this itself.
-        shedder: What tells load, and which classes are turned away at
-            what share of it.
-        priority: What class a request is: a key, called with the
-            connection and nothing else, that gives the class's name. A
-            request it gives `None` for, or a name the shedder was not
-            given, is never turned away. It is called for every request,
-            before anything is counted or turned away: keep it to what
-            the request carries, and wait for nothing in it.
+        shedder: The shedder that measures load and defines which classes
+            are shed at which threshold.
+        priority: Classifies a request: a key, called with the connection
+            only, that returns the class name. A request it returns `None`
+            for, or a name the shedder does not list, is never shed. It is
+            called for every request, before anything is counted or shed:
+            limit it to what the request carries, and do not wait on
+            anything in it.
 
     Raises:
         TypeError: If `shedder` is not a `LoadShedder`, or `priority` is

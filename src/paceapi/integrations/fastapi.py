@@ -1,7 +1,7 @@
 """FastAPI integration: rate limits as dependencies, and their 429 in OpenAPI.
 
-This module needs FastAPI. It is imported when `Limiter.limit()` is first
-called, so the rest of paceapi works without FastAPI installed.
+This module requires FastAPI. It is imported when `Limiter.limit()` is
+first called, so the rest of paceapi works without FastAPI installed.
 """
 
 import inspect
@@ -123,32 +123,33 @@ def meter(
 
 
 def too_many_requests(*limiters: Limiter) -> dict[int | str, dict[str, object]]:
-    """Describe a rate limit's 429 for the app's OpenAPI document.
+    """Describe a rate limit's 429 response for the app's OpenAPI document.
 
-    FastAPI cannot tell from a dependency that a route may answer 429, so
-    say it where the limit is, with FastAPI's own `responses` argument:
+    FastAPI cannot infer from a dependency that a route may return 429, so
+    declare it where the limit is, with FastAPI's own `responses` argument:
 
     ```python
     limit = Depends(limiter.limit("100/minute"))
     router = APIRouter(dependencies=[limit], responses=too_many_requests(limiter))
     ```
 
-    It works the same on one route and on the app. On the app it documents
-    every route, which is what a limit in
+    It works the same way on one route and on the app. On the app it
+    documents every route, which is what a limit in
     [`RateLimitMiddleware`][paceapi.integrations.starlette.RateLimitMiddleware] needs.
 
     Args:
-        *limiters: The limiters whose limits can turn a request away. The
-            response is described with the headers their header styles
-            send, as well as `Retry-After`. Each style is asked about a
-            made-up request, turned away at a rate of `1/minute`.
+        *limiters: The limiters whose limits can reject a request. The
+            response is documented with the headers their header styles
+            send, as well as `Retry-After`. Each style is called with a
+            sample request, rejected at a rate of `1/minute`.
 
     Returns:
-        A mapping with the one key 429, to pass as `responses` or to merge
-        with the responses a route documents itself.
+        A mapping with the single key 429, to pass as `responses` or to
+        merge with the responses a route documents itself.
 
     Raises:
-        TypeError: If no limiter is given, or something that is not one.
+        TypeError: If no limiter is given, or an argument is not a
+            `Limiter`.
     """
     if not limiters:
         msg = "too_many_requests() needs at least one limiter, to know which headers a 429 has."

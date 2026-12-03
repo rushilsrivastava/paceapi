@@ -1,7 +1,7 @@
-"""Starlette integration: a limit for the whole app as middleware, or for one endpoint.
+"""Starlette integration: a limit on the whole app as middleware, or on one endpoint.
 
-This module needs nothing but Starlette, so it works in an app with no
-FastAPI in it. The middleware is for FastAPI apps as well.
+This module depends only on Starlette, so it works in an app without
+FastAPI. The middleware works in FastAPI apps as well.
 """
 
 from collections.abc import Collection, Sequence
@@ -45,61 +45,67 @@ class RateLimitMiddleware:
     )
     ```
 
-    The limit is one allowance for each caller across the whole app, because
-    the middleware runs before any route is chosen. A request over it gets a
-    429 with a JSON body, `Retry-After`, and the limiter's rate limit headers.
-    WebSockets pass straight through.
+    The limit is a single quota per caller across the whole app, because
+    the middleware runs before routing. A request over the limit is rejected
+    with `429`, a JSON body, `Retry-After`, and the limiter's rate limit
+    headers. WebSockets pass through untouched.
 
-    The middleware also puts the rate limit headers on every response the
-    app sends, including one an endpoint built itself, a streamed one and an
-    error. They describe the limit the caller is closest to, whether it is
-    this one or a limit on the route. A response that already carries rate
-    limit headers keeps its own. With no `rates` that is all the middleware
-    does:
+    The middleware also adds the rate limit headers to the app's responses
+    for requests that a limit counted, including a response an endpoint
+    built itself, a streamed response and an error. The headers describe
+    the limit the caller is closest to exhausting, whether it is this one
+    or a limit on the route. A response that already carries rate limit
+    headers keeps its own. None are added when no limit counted the
+    request, when a failed store allowed it, or when the limiter's
+    `header_style` is `None`.
+    Without `rates`, that is all the middleware does:
 
     ```python
     app.add_middleware(RateLimitMiddleware, limiter=limiter)
     ```
 
-    Starlette makes its middleware when the server first calls the app, so
-    a mistake in the arguments is raised then. A server that waits for the
-    app to start, such as `uvicorn --lifespan on`, refuses to start. With
-    most servers' defaults the app starts and every request fails.
+    Starlette builds its middleware when the server first calls the app, so
+    invalid arguments raise then. A server that waits for the app to start,
+    such as `uvicorn --lifespan on`, refuses to start. With most servers'
+    defaults the app starts and every request fails.
 
     Args:
         app: The app to wrap. Starlette passes this itself.
-        limiter: The limiter that counts.
+        limiter: The limiter that counts the requests.
         rates: The rate to enforce, or several, as [`Rate`][paceapi.rates.Rate]
-            objects or text such as `"100/minute"`. `None` enforces nothing.
-        key: Who each request is counted against. It is called with the
-            connection and nothing else, so it cannot be a key that depends
-            on FastAPI's injection. Defaults to the caller's address,
+            objects or strings such as `"100/minute"`. `None` enforces
+            nothing.
+        key: The key each request is counted against. It is called with the
+            connection only, so it cannot be a key that depends on FastAPI's
+            dependency injection. Defaults to the client address,
             [`client_ip`][paceapi.keys.client_ip].
-        cost: How much each request counts for.
+        cost: How many units each request consumes.
         scope: The name of the bucket. Two limits on one app with the same
             rate and key need different scopes, or each request is counted
-            twice against one allowance.
+            twice against one quota.
         on_missing_key: What to do when the key returns `None` or an empty
             string. `"raise"` fails the request with
             [`MissingKeyError`][paceapi.errors.MissingKeyError]. `"skip"`
-            means the limit does not apply to that request.
+            bypasses the limit for that request.
         count: `"failures"` counts a request only if its response is an
-            error, as a login throttle wants. It is counted before the
-            response is sent. A caller with no failures left is turned away
-            before the app runs.
-        failures: The statuses that are failures, such as `{401, 403}`. By
-            default any status of 400 or above other than 429.
+            error, as a login throttle requires. The failure is counted
+            before the response is sent. A caller with no failures remaining
+            is rejected before the app runs.
+        failures: The status codes that count as failures, such as
+            `{401, 403}`. By default any status of 400 or above other than
+            429.
 
     Raises:
-        TypeError: If `limiter` is not a limiter, `rates` is not a rate or
-            several, the key needs more than the connection, an argument is
-            of the wrong kind, or only failures are counted and there are no
-            `rates`.
+        TypeError: If `limiter` is not a `Limiter`, `rates` is not a rate or
+            a sequence of rates, the key needs more than the connection, an
+            argument has the wrong type, or `count="failures"` is set
+            without `rates`.
         ValueError: If the cost is negative or could never fit the rates,
-            the scope is empty, `on_missing_key` or `count` is not a known
-            choice, or `failures` is given without `count="failures"` or
-            holds something other than error statuses.
-        InvalidRateError: If a rate given as text cannot be read.
+            the scope is empty, `on_missing_key` or `count` is not a
+            recognized value, or `failures` is given without
+            `count="failures"` or contains anything other than error
+            statuses.
+        InvalidRateError: If a rate string cannot be parsed.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and keyword-only

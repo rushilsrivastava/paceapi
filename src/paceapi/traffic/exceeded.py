@@ -1,4 +1,4 @@
-"""The errors a web integration answers with when a request is turned away or stopped."""
+"""The errors a web integration responds with when a request is rejected or cancelled."""
 
 import math
 from collections.abc import Mapping
@@ -12,18 +12,18 @@ from paceapi.traffic.shed import LoadShedder
 
 
 class ConcurrencyLimitExceeded(HTTPException, PaceError):  # noqa: N818 - as RateLimitExceeded is
-    """A request was turned away because too many are in flight already.
+    """A request was rejected because too many are already in flight.
 
-    It is an HTTP 503 that Starlette and FastAPI already know how to send,
-    with a `Retry-After` header saying how many seconds to wait. To change
+    It is an HTTP 503 that Starlette and FastAPI handle by default, with a
+    `Retry-After` header giving the number of seconds to wait. To change
     the response, register your own exception handler for this class.
 
     Args:
-        limit: The limit that had no place for the request.
+        limit: The limit that had no slot for the request.
         headers: Extra headers for the response.
 
     Attributes:
-        limit: The limit that had no place for the request.
+        limit: The limit that had no slot for the request.
     """
 
     def __init__(
@@ -45,18 +45,18 @@ class ConcurrencyLimitExceeded(HTTPException, PaceError):  # noqa: N818 - as Rat
 
 
 class DeadlineExceeded(HTTPException, PaceError):  # noqa: N818 - as RateLimitExceeded is
-    """An endpoint was stopped because it took longer than its deadline.
+    """An endpoint was cancelled because it ran longer than its deadline.
 
-    It is an HTTP 504 that Starlette and FastAPI already know how to send.
-    To change the response, register your own exception handler for this
+    It is an HTTP 504 that Starlette and FastAPI handle by default. To
+    change the response, register your own exception handler for this
     class.
 
     Args:
-        deadline: The deadline that passed.
+        deadline: The deadline that expired.
         headers: Extra headers for the response.
 
     Attributes:
-        deadline: The deadline that passed.
+        deadline: The deadline that expired.
     """
 
     def __init__(self, deadline: Deadline, *, headers: Mapping[str, str] | None = None) -> None:
@@ -70,24 +70,24 @@ class DeadlineExceeded(HTTPException, PaceError):  # noqa: N818 - as RateLimitEx
 
 
 class Overloaded(HTTPException, PaceError):  # noqa: N818 - as RateLimitExceeded is
-    """A request was turned away because the process has more to do than it can.
+    """A request was shed because the process is overloaded.
 
-    It is an HTTP 503 that Starlette and FastAPI already know how to send,
-    with a `Retry-After` header saying how many seconds to wait.
+    It is an HTTP 503 that Starlette and FastAPI handle by default, with a
+    `Retry-After` header giving the number of seconds to wait.
 
     [`LoadSheddingMiddleware`][paceapi.integrations.starlette.LoadSheddingMiddleware]
-    answers with what this says, and does not raise it: a request is
-    turned away outside the app, where the app's exception handlers do not
-    reach. It is here to be raised by code of your own that asks
+    sends the response this error describes, and does not raise it: a
+    request is shed outside the app, where the app's exception handlers
+    are not invoked. It exists to be raised by code of your own that calls
     [`LoadShedder.admit`][paceapi.traffic.shed.LoadShedder.admit] itself.
 
     Args:
-        shedder: What turned the request away.
+        shedder: The shedder that rejected the request.
         headers: Extra headers for the response. A `Retry-After` among
-            them gives way to the shedder's.
+            them is overridden by the shedder's.
 
     Attributes:
-        shedder: What turned the request away.
+        shedder: The shedder that rejected the request.
     """
 
     def __init__(self, shedder: LoadShedder, *, headers: Mapping[str, str] | None = None) -> None:

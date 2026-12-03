@@ -1,4 +1,4 @@
-"""Requests for the same thing at the same moment, answered by one: `CoalescingMiddleware`."""
+"""Coalesce identical concurrent requests into one app call: `CoalescingMiddleware`."""
 
 import asyncio
 import contextlib
@@ -36,106 +36,104 @@ that asked without, and the whole thing does not answer one that asked with.
 
 @final
 class CoalescingMiddleware:
-    """Answer requests for the same thing at the same moment with one call to the app.
+    """Serve identical concurrent requests with one call to the app.
 
     ```python
     app.add_middleware(CoalescingMiddleware)
     ```
 
-    While a GET is being answered, another GET for the same thing waits
-    for it, and is sent a copy of the same response: its status, headers
-    and bytes. A hundred requests for one slow page cost the app one.
-    Nothing is kept: once the response is out, the next request reaches
-    the app again.
+    While a `GET` is in flight, another `GET` for the same resource waits
+    for it and receives a copy of the same response: its status, headers
+    and body. The first request is the leader, and the requests waiting on
+    it are waiters. A hundred concurrent requests for one slow page cost
+    the app one call. Nothing is cached: once the response has been sent,
+    the next request reaches the app again.
 
-    Two requests are for the same thing when they ask for the same
-    scheme, host, path and query, come from the same `Origin`, and carry
-    the same values in the headers named in `credentials` and `vary`.
-    They also have to ask on the same terms: one that says what it has
-    already, with `If-None-Match` or the like, or wants a part, with
-    `Range`, is told from one that does not.
+    Two requests match when they have the same scheme, host, path and
+    query string, the same `Origin`, and the same values in the headers
+    listed in `credentials` and `vary`. Their conditional and range
+    headers must match as well: a request that sends `If-None-Match` or
+    a similar conditional header, or asks for a part with `Range`, does
+    not coalesce with one that does not.
 
-    **It knows a caller only by the headers in `credentials`.** Callers
-    your app tells apart by those are never sent one another's
-    responses. If it tells them apart by anything else, an `X-API-Key`
-    header for one, or the `X-Forwarded-For` a proxy sets, give
-    `credentials` the whole list, that header and the two: what you give
-    takes the place of the default. A caller told apart by what is in no
-    header, a client certificate or the address of the connection itself,
-    is not seen here: keep such routes out of this.
+    - **Callers are identified only by the headers in `credentials`:**
+      Callers your app distinguishes by those headers never receive one
+      another's responses. If it distinguishes them by anything else,
+      such as an `X-API-Key` header or the `X-Forwarded-For` a proxy
+      sets, pass the complete list in `credentials`, that header and the
+      two defaults: the list replaces the default. A caller identified
+      by something outside the headers, such as a client certificate or
+      the peer address of the connection, is not distinguished here: do
+      not coalesce such routes.
+    - **Waiters do not run the app:** A waiting request does not reach
+      the route's dependencies or a limit on the route, which counts
+      only the one request that reached it. Per-request response headers,
+      such as a request ID, are the leader's on every copy. Rate limit
+      headers are the exception: they are stripped from the copies,
+      because the waiters were not counted.
+    - **A waiter can receive data read before a write:** It receives what
+      the app read for the leader, which can be stale by as long as the
+      leader has been in flight: a client that writes and immediately
+      reads can be served by a read that began before the write. A
+      request with `Cache-Control: no-cache` or `no-store` always reaches
+      the app, which is how a client asks to read its own write. Do not
+      coalesce a route where every read must observe every earlier write.
+    - **Only a response the response cache would store is shared:** It
+      must be successful, set no cookie, and carry neither `no-store` nor
+      `no-cache`, nor `private` unless the request carried one of the
+      `credentials`. It must declare its length in `Content-Length` and
+      be no longer than `max_body`: a response without `Content-Length`
+      is treated as a stream. If its own `Vary` lists request headers, a
+      copy goes only to a request with the same values in those headers.
+    - **Waiting on an unshared response is wasted latency:** The waiter
+      waits until the leader starts its response, then calls the app
+      itself. So does every waiter when the leader fails, or is
+      cancelled, before its response is complete. On a route whose
+      responses are never shared, such as one that always sends
+      `no-store` or sets a cookie, the wait is the only effect: do not
+      coalesce such routes.
 
-    **A request that waits is not seen by the app.** Not by a route's
-    dependencies, and not by a limit on the route, which counts the one
-    request that reached it. What the app puts on a response for one
-    request alone, a request id for one, is the first request's on every
-    copy. A rate limit's headers are the exception: they are left off the
-    copies, since whoever waited was not counted.
+    The leader's response starts when the app starts it, whether or not
+    anyone is waiting. With no waiters at that moment, the rest is passed
+    through unchanged as it arrives. With waiters, the body is buffered
+    until it is complete, so that the app is never blocked by how fast
+    one caller reads while others wait on the app. If every waiter has
+    left by the time the app sends its next chunk, the buffered body is
+    sent with it, and the rest is passed through as it arrives.
 
-    **A request that waits can be sent what was read before a write.** It
-    is sent what the app read for the first request, which can be older
-    than itself by as long as the first has been in flight: someone who
-    saves and at once reads can be answered by a read that began before
-    the save. A request that says `Cache-Control: no-cache` or `no-store`
-    always reaches the app, which is how a client asks to read its own
-    write. Where every read must see every write before it, keep the
-    route out of this.
+    **Middleware order:** Middleware outside this one sees every request.
+    Middleware inside sees one request of each coalesced group.
 
-    **Only a response the response cache would keep is shared**: one that
-    succeeded, sets no cookie, and does not say `no-store` or `no-cache`,
-    nor `private` unless the request carried one of the `credentials`. It
-    has to say how long it is, in `Content-Length`, and be no longer than
-    `max_body`: one that does not say is taken for a stream. If it names
-    request headers in a `Vary` of its own, a copy goes only to a request
-    that carries the same values in them.
+    - Anything that makes a response specific to one caller on its way
+      out goes inside, where this middleware sees the result: sessions,
+      and anything else that sets a cookie.
+    - A limit that must count every request goes outside.
+    - A concurrency limit goes inside: outside, a request that is only
+      waiting holds a slot.
+    - A load shedder goes outermost, as it does anywhere. Requests
+      waiting here then count as in flight.
+    - A deadline goes outside, so that the wait counts toward it.
 
-    **Whoever waits for a response that is not shared has waited for
-    nothing**, for as long as the first took to start answering, and
-    then asks the app itself. So does everyone when the first request
-    fails, or is cancelled, before its response is whole. Where no
-    response is ever shared, a route that always says `no-store` or sets
-    a cookie, the wait is all this adds: keep such routes out.
+    To coalesce some routes and not others, mount those routes as an app
+    of their own, or pass this as the `middleware` of a Starlette `Route`
+    or `Mount`.
 
-    The first request's response starts when the app starts it, whoever
-    is waiting. With nobody waiting at that moment, the rest goes out as
-    it comes, untouched. With someone waiting, the body is kept back
-    until it is whole, so that the app is never held up by how fast one
-    caller reads while others wait on the app. If they have all gone by
-    the time the app sends its next piece, what was kept back goes out
-    with it, and the rest as it comes.
-
-    **Where it goes among your middleware.** What is outside this sees
-    every request. What is inside sees one of those that asked together.
-
-    - Whatever makes a response one caller's own on its way out goes
-      inside, where this sees what it did: sessions, and anything else
-      that sets a cookie.
-    - A limit that is to count every request goes outside.
-    - A concurrency limit goes inside: outside, whoever is only waiting
-      holds a place.
-    - A load shedder goes outermost, as it does anywhere. Whoever is
-      waiting here is then counted as in flight.
-    - A deadline goes outside, so that the wait counts against it.
-
-    To do this for some routes and not others, give those routes an app
-    of their own and mount it, or give a Starlette `Route` or `Mount`
-    this as its `middleware`.
-
-    Only GET is answered this way. A GET that says it has a body, with
-    `Content-Length` or `Transfer-Encoding`, always reaches the app. One
-    whose body is not announced, as HTTP/2 allows, is not told from one
-    without.
+    Only `GET` requests are coalesced. A `GET` that announces a body,
+    with `Content-Length` or `Transfer-Encoding`, always reaches the app.
+    A `GET` whose body is not announced, which HTTP/2 allows, is not
+    distinguished from one without a body.
 
     Args:
         app: The app to wrap.
         vary: Request headers the responses depend on.
-        credentials: The request headers that say who a request is from,
-            all of them: the list takes the place of the default.
-        max_body: The longest body, in bytes, that is copied and shared.
+        credentials: The request headers that carry a caller's
+            credentials. Pass all of them: the list replaces the default.
+        max_body: The largest body, in bytes, that is buffered and shared.
 
     Raises:
-        TypeError: If an option is of the wrong kind.
-        ValueError: If `max_body` is less than 1, or a header's name is
-            not one a header can have.
+        TypeError: If an option has the wrong type.
+        ValueError: If `max_body` is less than 1, or a header name is not
+            a valid one.
     """
 
     def __init__(
@@ -155,7 +153,7 @@ class CoalescingMiddleware:
         self._asking: dict[tuple[object, ...], Asking] = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Answer a request with a copy of the response to another, or pass it on to the app."""
+        """Send a request a copy of another request's response, or forward it to the app."""
         if scope["type"] != "http" or scope["method"] != "GET":
             await self._app(scope, receive, send)
             return

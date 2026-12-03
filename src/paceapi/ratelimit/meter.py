@@ -1,4 +1,4 @@
-"""A meter: one caller's allowance, counted against as the work goes on."""
+"""A meter: one caller's quota, counted against as the work progresses."""
 
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, final
@@ -14,13 +14,13 @@ if TYPE_CHECKING:
 
 @final
 class Meter:
-    """One caller's allowance against some rates, to count against as the work goes on.
+    """Count costs against the rates for one caller as the work progresses.
 
-    A limit counts a request once, before it runs. A meter is for what is
-    only known later: how many tokens a reply took, or each message that
-    arrives on a WebSocket. In a FastAPI app,
-    [`Limiter.meter`][paceapi.ratelimit.limiter.Limiter.meter] makes one for
-    each request:
+    A limit counts a request once, before it runs. A meter handles costs
+    known only later, such as the tokens a reply used or each message
+    received on a WebSocket. In a FastAPI app,
+    [`Limiter.meter`][paceapi.ratelimit.limiter.Limiter.meter] builds one
+    for each request:
 
     ```python
     budget = limiter.meter("100000/day", key=user_key)
@@ -34,19 +34,20 @@ class Meter:
     ```
 
     Args:
-        limiter: The limiter that counts.
-        key: Who is being counted. `None` makes a meter that counts nothing
-            and allows everything, for a caller no limit applies to.
-        rates: The rate to count against, or several.
-        scope: What is being counted, as for
-            [`Limiter.hit`][paceapi.ratelimit.limiter.Limiter.hit]. `None` is
-            no scope.
+        limiter: The limiter that does the counting.
+        key: The caller's key. `None` builds a meter that counts nothing
+            and allows everything, for a caller the limit does not apply
+            to.
+        rates: The rate to count against, or a sequence of rates.
+        scope: The scope to count in, as for
+            [`Limiter.hit`][paceapi.ratelimit.limiter.Limiter.hit]. `None`
+            means no scope.
 
     Raises:
         TypeError: If no rate is given, or the scope is neither a string
             nor `None`.
         ValueError: If the scope is empty.
-        InvalidRateError: If a rate given as text cannot be read.
+        InvalidRateError: If a rate string cannot be parsed.
     """
 
     def __init__(
@@ -73,46 +74,45 @@ class Meter:
         return f"Meter(key={self._key!r}, rates={rates!r}, scope={self._scope!r})"
 
     async def hit(self, cost: int = 1) -> Decision:
-        """Count a cost if it fits, and say whether it did.
+        """Count a cost only if it fits, and return the decision.
 
-        Use it before doing something, such as handling one more message.
+        Call it before doing the work, such as handling one more message.
 
         Args:
-            cost: How much to count. Zero looks without counting.
+            cost: The cost to count. Zero checks the limit without counting.
 
         Returns:
             The decision. A cost that did not fit was not counted.
 
         Raises:
-            TypeError: If the cost is not a whole number.
+            TypeError: If the cost is not an integer.
             ValueError: If the cost is negative.
         """
         return await self._count(whole_cost(cost), force=False)
 
     async def charge(self, cost: int) -> Decision:
-        """Count a cost that has already been run up, whether or not it fits.
+        """Count a cost that was already incurred, whether or not it fits.
 
-        Use it after the work is done. A charge that does not fit takes the
-        caller over the limit. What happens to that debt is up to the
-        limiter's algorithm: a token bucket has it paid back before the
-        caller is let in again, and a window forgets it when the window has
-        passed.
+        Call it after the work is done. A charge that does not fit puts the
+        caller over the limit. How that debt is handled depends on the
+        limiter's algorithm: a token bucket has it repaid before the caller
+        is allowed again, and a window drops it once the window has passed.
 
         A charge is counted even if the task that makes it is cancelled
-        while the store is being asked, as a caller who hangs up on a
-        streamed reply does to the task that was about to charge for it.
-        From then on it is the limiter's `store_timeout` that bounds it,
-        and not a deadline on the request.
+        during the store call, as happens when a client disconnects from a
+        streamed response and the task about to charge for it is cancelled.
+        From that point the limiter's `store_timeout` bounds the call, not
+        a deadline on the request.
 
         Args:
-            cost: How much the work cost.
+            cost: The cost of the work.
 
         Returns:
-            The decision. `allowed` is false if the cost took the caller
-            over the limit, and it was counted all the same.
+            The decision. `allowed` is false if the cost put the caller
+            over the limit. The cost was counted regardless.
 
         Raises:
-            TypeError: If the cost is not a whole number.
+            TypeError: If the cost is not an integer.
             ValueError: If the cost is negative.
         """
         return await self._count(whole_cost(cost), force=True)
