@@ -163,6 +163,7 @@ async def test_a_load_behind_that_fails_leaves_the_old_value_and_is_told(
     told, again = listening.errors
     assert (told.namespace, told.entity, told.resource) == ("user", "7", "count")
     assert told.operation == again.operation == "refresh"
+    assert told.source == again.source == "function"
     assert isinstance(told.error, ConnectionError)
     assert len(caplog.records) == 1  # logged once, however often it fails in a minute
     assert "(namespace 'user', entity '7', resource 'count') could not be loaded again" in (

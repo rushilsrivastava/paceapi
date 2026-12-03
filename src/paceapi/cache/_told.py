@@ -9,6 +9,7 @@ from paceapi._logs import say
 from paceapi.cache._locks import About
 from paceapi.observe import (
     CacheErrorEvent,
+    CacheErrorSource,
     CacheEvent,
     CacheObserver,
     CacheOperation,
@@ -42,10 +43,15 @@ class Told:
         self._each(lambda observer: observer.on_cache(event))
 
     def failed(
-        self, about: About, doing: CacheOperation, error: Exception, *, what: str = "store"
+        self,
+        about: About,
+        doing: CacheOperation,
+        error: Exception,
+        *,
+        what: CacheErrorSource = "store",
     ) -> None:
         """Tell the observers that the store, or a serializer, failed, and log it now and then."""
-        event = CacheErrorEvent(*about, doing, error)
+        event = CacheErrorEvent(*about, doing, what, error)
         self._each(lambda observer: observer.on_cache_error(event))
         now = self._now()
         if now - self._failure_logged >= _LOG_EVERY:
@@ -63,7 +69,7 @@ class Told:
 
     def not_loaded(self, about: About, error: Exception, retry_after: float) -> None:
         """Tell the observers that a value could not be loaded again behind, and log it."""
-        event = CacheErrorEvent(*about, "refresh", error)
+        event = CacheErrorEvent(*about, "refresh", "function", error)
         self._each(lambda observer: observer.on_cache_error(event))
         now = self._now()
         if now - self._refresh_logged >= _LOG_EVERY:

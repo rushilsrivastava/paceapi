@@ -251,7 +251,14 @@ async def test_an_observer_is_told_what_a_cache_did_and_when_its_store_failed(
             self.outcomes[event.namespace, event.outcome] += 1
 
         def on_cache_error(self, event: CacheErrorEvent) -> None:
-            logger.error("Cache %s failed in %s: %r", event.operation, event.namespace, event.error)
+            # `source` is what failed: the store, a serializer or a cached function.
+            logger.error(
+                "Cache %s failed on %s in %s: %r",
+                event.source,
+                event.operation,
+                event.namespace,
+                event.error,
+            )
 
     stats = CacheStats()
     cache = Cache(store, observers=[stats])
@@ -264,7 +271,7 @@ async def test_an_observer_is_told_what_a_cache_did_and_when_its_store_failed(
     with caplog.at_level(logging.ERROR, logger="myapp.cache"):
         await profile.get_or_set("profile", lambda: db.profile_of(1))  # loaded all the same
     said = [record.getMessage() for record in caplog.records if record.name == "myapp.cache"]
-    assert said == ["Cache get failed in user: ConnectionError('the store cannot read')"]
+    assert said == ["Cache store failed on get in user: ConnectionError('the store cannot read')"]
 
 
 @pytest.mark.anyio

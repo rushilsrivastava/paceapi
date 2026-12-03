@@ -308,12 +308,14 @@ paceapi.stores.tiered
 
 paceapi.observe
   class CacheErrorEvent
-    __init__(self, namespace, entity, resource, operation, error)
+    __init__(self, namespace, entity, resource, operation, source, error)
     entity: a field
     error: a field
     namespace: a field
     operation: a field
     resource: a field
+    source: a field
+  CacheErrorSource: a type
   class CacheEvent
     __init__(self, namespace, entity, resource, outcome)
     entity: a field

@@ -54,6 +54,7 @@ from paceapi.integrations.starlette import (
 from paceapi.keys import ConnectionKey, Key
 from paceapi.observe import (
     CacheErrorEvent,
+    CacheErrorSource,
     CacheEvent,
     CacheObserver,
     DecisionEvent,
@@ -265,11 +266,17 @@ def test_cache_events_have_the_documented_types() -> None:
         happened.outcome,
         Literal["hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip", "wait"],
     )
-    failed = CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))
+    failed = CacheErrorEvent(None, None, None, "purge", "store", ConnectionError("down"))
     assert_type(
         failed.operation,
         Literal["get", "set", "delete", "invalidate", "purge", "refresh", "lock"],
     )
+    assert_type(failed.source, Literal["store", "serializer", "function"])
+    source: CacheErrorSource = failed.source
+    assert source == "store"
+    # Every event says what failed: there is no default to take for the store.
+    with pytest.raises(TypeError):
+        CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     assert_type(failed.error, Exception)
     watcher = _as_cache_observer(_CacheWatcher())
     assert_type(Cache(observers=[watcher]), Cache)

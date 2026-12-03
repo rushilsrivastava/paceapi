@@ -11,7 +11,7 @@ from paceapi.cache._names import Place, cache_token
 from paceapi.cache._switch import Switch
 from paceapi.cache._told import Told
 from paceapi.clock import Clock
-from paceapi.observe import CacheObserver, CacheOperation, CacheOutcome
+from paceapi.observe import CacheErrorSource, CacheObserver, CacheOperation, CacheOutcome
 from paceapi.stores.caching import CacheStore
 
 _RETRY_REFRESH: Final = 5.0
@@ -94,7 +94,12 @@ class Backend:
         self._told.did(about, outcome)
 
     def failed(
-        self, about: About, doing: CacheOperation, error: Exception, *, what: str = "store"
+        self,
+        about: About,
+        doing: CacheOperation,
+        error: Exception,
+        *,
+        what: CacheErrorSource = "store",
     ) -> None:
         """Tell the observers that the store, or a serializer, failed, and log it now and then."""
         self._told.failed(about, doing, error, what=what)
