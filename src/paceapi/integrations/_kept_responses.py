@@ -180,9 +180,10 @@ def dressed(
     """Put on a response what the route says of it, and how this cache came by it.
 
     A `Cache-Control` that is there already stands. One sent to a signed
-    request, or on a route whose every response is for one caller, has
-    `private` added if it does not say so, and `public` taken out: a
-    cache between here and the caller does not ask who a request is from.
+    request has `private` added if it does not say so, and `public` taken
+    out: a cache between here and the caller does not ask who a request
+    is from. On a route whose every response is for one caller, `private`
+    is added and nothing is taken out.
     A response that is not kept is not said to be good for any length of
     time. What the response varies by already is added to, never replaced.
 
@@ -202,7 +203,7 @@ def dressed(
             ours = "private" if ours is None else f"private, {ours}"
         if ours is not None:
             response.headers["cache-control"] = ours
-    elif private:
+    elif signed:
         kept = [
             member
             for member in members(controls)
@@ -211,6 +212,8 @@ def dressed(
         response.headers["cache-control"] = ", ".join(
             kept if is_private(controls) else [*kept, "private"]
         )
+    elif said.private and not is_private(controls):
+        response.headers["cache-control"] = ", ".join([*controls, "private"])
     varied = vary(", ".join(all_of(have, "vary")) or None, said.told_apart_by)
     if varied is not None:
         response.headers["vary"] = varied

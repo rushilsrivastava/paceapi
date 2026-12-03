@@ -14,10 +14,10 @@ Full example: [`examples/cache_invalidation.py`](https://github.com/rushilsrivas
 |---|---|
 | `await users.entity(42).invalidate("orders")` | One resource for one entity |
 | `await users.entity(42).invalidate()` | All resources for that entity |
-| `await users.invalidate()` | All entries in the namespace (scoped and unscoped) |
+| `await users.invalidate()` | All entries in the namespace (with or without an entity) |
 | `await cache.invalidate()` | Entire cache |
 
-Note: `await users.invalidate("defaults")` invalidates the unscoped `"defaults"` resource on the namespace, not every entity's `"defaults"` resource.
+Note: `await users.invalidate("defaults")` invalidates the `"defaults"` resource kept on the namespace without an entity, not every entity's `"defaults"` resource.
 
 Every invalidation is a single O(1) store write—no keys are scanned or deleted. Superseded entries become unreadable immediately and expire naturally via TTL.
 

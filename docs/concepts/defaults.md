@@ -13,9 +13,9 @@
 
 ## Caching
 
-- **Cached responses are per caller:** A request with `Authorization` or `Cookie` gets its own cached copy, sent as `Cache-Control: private`. `shared=True` opts a route out ([Caching responses](../learn/caching/responses.md#per-caller-and-shared-responses)).
+- **Cached responses are per caller:** A request with `Authorization` or `Cookie` gets its own cached copy, keyed on those headers' values and sent as `Cache-Control: private`. `shared=True` opts a route out ([Caching responses](../learn/caching/responses.md#per-caller-and-shared-responses)).
 - **`Cache-Control: public` is never sent to a signed-in caller:** An endpoint that sets it has it removed for such requests.
-- **`entity=` is for invalidation only:** It names what a value is about and does not decide who may be sent it.
+- **`entity=` on a decorator is for invalidation only:** It names what a value is about and does not decide who may be sent it. (`ResponseCacheMiddleware(entity=)` is different: there it is the key that says whose a response is.)
 - **Values are stored as JSON:** `JSONSerializer` is the default; `PickleSerializer` is opt-in ([Quickstart](../learn/caching/first-steps.md#typed-values-and-serializers)).
 - **Failed reads are misses; failed writes and invalidations raise:** A silently lost invalidation would leave stale data behind ([Consistency guarantees](consistency.md)).
 

@@ -28,7 +28,7 @@ Response keys are derived from the HTTP request, not arbitrary endpoint paramete
 
 A cached response is never sent to a caller it was not made for:
 
-- **Per caller (default):** A request carrying a credential header gets its own cached copy, keyed on a digest of that header. Requests without credentials share one copy.
+- **Per caller (default):** A request carrying a credential header gets its own cached copy, keyed on a digest of that header. Requests without credentials share one copy. This relies on the credential headers identifying the user (see the warning below).
 - **`shared=True`:** One copy for every caller the route's dependencies admit. Use it when the response is the same for everyone.
 - **`Cache-Control: private`:** Sent on every response to a request that carried a credential, on either kind of route, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route).
 - **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None`, the cache is bypassed. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
@@ -40,9 +40,15 @@ Trade-offs of the per-caller default:
 - **One copy per credential, not per user:** A rotated token starts with an empty cache, and old copies expire by TTL. `users.entity(id).invalidate()` still invalidates all of them.
 - **Cookies:** The whole `Cookie` header is part of the key, so a changed cookie (analytics IDs, consent choices) starts a new copy. Browsers send cookies to most public sites: mark public routes `shared=True`, or they are cached per browser. Test clients send no cookies by default and will not reveal this.
 
-!!! warning "Callers identified outside the credential headers"
+!!! warning "The credential headers must identify the user"
 
-    A caller identified only by a client TLS certificate, a peer address, or a header not listed in `credentials=` looks anonymous and shares the anonymous copy. List every identifying header in `Cache(credentials=...)`, or leave such routes uncached.
+    Copies are told apart by the values of the credential headers, not by who your app decides the user is. Two users who arrive with the same values share a copy:
+
+    - **A gateway's own token:** If every request carries the same `Authorization` (a gateway or service token) and the user is named in another header, list that header: `Cache(credentials=["Authorization", "X-User-Id"])`.
+    - **A session ID kept across logins:** If a session cookie keeps its value when a different user signs in, rotate it at login, or tell users apart on the route with `key=`.
+    - **No credential header at all:** A caller identified only by a client TLS certificate or a peer address looks anonymous and shares the anonymous copy. Leave such routes uncached.
+
+    On plain Starlette, authenticate in a decorator above `@ns.response`. An endpoint that checks the caller in its own body is not run on a hit.
 
 ## What is cached
 
@@ -104,6 +110,6 @@ Key differences from `@ns.response`:
 - **Keying & methods:** Keys on scheme, host, path, query, and `vary=`. Caches `GET` only (`HEAD` passes through). Adds `vary=` and `credentials=` headers to response `Vary`.
 - **Buffering:** Buffers cacheable responses up to `max_body` (1 MiB default). Event streams, uncacheable statuses/headers, and bodies exceeding `max_body` stream through unbuffered. Non-SSE streaming responses and responses with background tasks under `max_body` *are* cached (background tasks do not rerun on hits).
 - **Middleware that adds `Vary`:** Place `CORSMiddleware` (`Vary: Origin`) and `GZipMiddleware` (`Vary: Accept-Encoding`) *outside* `ResponseCacheMiddleware`, or include their headers in `vary=`.
-- **Optional `entity=`:** Accepts a connection key function for per-caller middleware caching. Because the app does not run on hits, `entity=` must only read unforgeable credentials (and revoked tokens remain cached until TTL expiry). Scoped entries are invalidated via `pages.entity(key).invalidate("public")` or `pages.invalidate()`.
+- **Optional `entity=`:** Accepts a connection key function for per-caller middleware caching. Because the app does not run on hits, `entity=` must only read unforgeable credentials (and revoked tokens remain cached until TTL expiry). Per-caller entries are invalidated via `pages.entity(key).invalidate("public")` or `pages.invalidate()`.
 
 Rule of thumb: use `@ns.response` for authenticated routes (per-caller by default, runs after auth) and `ResponseCacheMiddleware` for public pages.

@@ -14,7 +14,7 @@ See [Migrating to `paceapi`](index.md#general-differences-across-all-migrations)
 | `@cache(expire=60)` on a helper function | `@pages.cached("rates", ttl=60)` (`async def` only; [Caching functions](../learn/caching/functions.md)) |
 | `expire=` on `init` | `ttl=` on `Cache` or `Namespace` |
 | `namespace="articles"` | `pages = cache.namespace("page")` + resource name on decorators |
-| `key_builder=` | `scope=`, `vary=`, and `key=` |
+| `key_builder=` | `entity=`, `vary=`, and `key=` |
 | `coder=JsonCoder` | Default JSON + automatic Pydantic typed round-trips |
 | `coder=PickleCoder` | `serializer=PickleSerializer()` (trusted stores only) |
 | Custom `Coder` class | [`Serializer`][paceapi.cache.serializers.Serializer] instance |

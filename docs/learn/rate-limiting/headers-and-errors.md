@@ -15,7 +15,7 @@ When multiple limits apply to a request, headers report the limit closest to exh
 
 A route-level FastAPI dependency attaches headers to responses that FastAPI constructs from return values, but FastAPI bypasses dependency response headers when an endpoint returns a `Response` instance directly or raises an error. The limit still runs; only the headers are omitted.
 
-Add [`RateLimitMiddleware`][paceapi.integrations.starlette.RateLimitMiddleware] (with or without a global `limit`) to attach rate limit headers to all responses except unhandled 500s:
+Add [`RateLimitMiddleware`][paceapi.integrations.starlette.RateLimitMiddleware] (with or without global `rates=`) to attach rate limit headers to all responses except unhandled 500s:
 
 ```python
 --8<-- "examples/every_response.py:middleware"

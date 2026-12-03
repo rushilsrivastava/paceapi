@@ -920,3 +920,28 @@ def test_the_coalescing_middleware_takes_header_names_and_a_size() -> None:
     assert listed.kwargs == {"vary": ["Accept-Language"]}
     with pytest.raises(TypeError, match="max_body must be a whole number of bytes"):
         CoalescingMiddleware(_an_app, max_body="1MB")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.anyio
+async def test_what_changed_before_the_first_release_is_typed_as_it_is_checked() -> None:
+    limiter = Limiter()
+    # A rate limit is always counted against someone: an address by default, and never `None`.
+    with pytest.raises(TypeError):
+        limiter.limit("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        limiter.meter("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        limiter.limited("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        RateLimitMiddleware(
+            _an_app,
+            limiter=limiter,
+            key=None,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        )
+    # No scope is `None`, for a count and for a meter.
+    assert_type(await limiter.hit("user:1", "5/minute", scope=None), paceapi.Decision)
+    assert_type(paceapi.Meter(limiter, "user:1", "5/minute", scope=None), paceapi.Meter)
+    # A middleware that is not told which headers say who takes its cache's.
+    pages = paceapi.Cache(ttl=60).namespace("page")
+    front = ResponseCacheMiddleware(_an_app, namespace=pages, resource="page", credentials=None)
+    assert_type(front, ResponseCacheMiddleware)

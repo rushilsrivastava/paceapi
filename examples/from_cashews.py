@@ -67,7 +67,7 @@ def create_app(cache: Cache, db: Catalog) -> FastAPI:
     # --8<-- [end:early]
 
     # --8<-- [start:invalidate]
-    # Replaces wildcard `@cache.invalidate("user:{user_id}:page:*")` with O(1) scope invalidation.
+    # Replaces wildcard `@cache.invalidate("user:{user_id}:page:*")` with O(1) entity invalidation.
     @users.invalidates("items", entity="user_id")
     async def save_item(user_id: int, item: Item) -> Item:
         return await db.add_item(user_id, item)

@@ -52,7 +52,11 @@ def main() -> None:
             assert nobody.status_code == 401, nobody.text
     finally:
         server.terminate()
-        server.wait(timeout=10)
+        try:
+            server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
     sys.stdout.write("Served over a socket: a health check, a cached page and a 401.\n")
 
 

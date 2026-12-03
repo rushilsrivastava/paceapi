@@ -50,7 +50,7 @@ Full example: [`examples/from_cashews.py`](https://github.com/rushilsrivastava/p
 ## Behavioral differences
 
 - **`refresh_after=` vs. `early_ttl=`:** `cashews`'s `early_ttl="3m"` on a `10m` TTL refreshes when 3 minutes *remain*. `paceapi`'s `refresh_after=420` refreshes once 420 seconds (7 minutes) have *elapsed*.
-- **No wildcard key templates:** Instead of format-string keys + `SCAN`/`delete_match`, `paceapi` structures entries by `(namespace, scope, resource)` so invalidating all pages for a user is a single O(1) write.
+- **No wildcard key templates:** Instead of format-string keys + `SCAN`/`delete_match`, `paceapi` structures entries by `(namespace, entity, resource)` so invalidating all pages for a user is a single O(1) write.
 - **Explicit TTL units:** Pass numeric seconds (`ttl=600`) rather than duration strings (`"10m"`).
 - **Typed Pydantic round-trips & deploy isolation:** Return type annotations preserve models and automatically fingerprint schemas; `release=` prevents rolling-deploy conflicts ([Deploys and schema changes](../learn/caching/deploys.md)).
 - **Graceful shutdown for background refreshes:** Call `await cache.drain()` in your app lifespan shutdown hook ([Stampedes and stale values](../learn/caching/stampedes.md#stale-while-revalidate-and-proactive-refresh)).

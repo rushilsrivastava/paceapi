@@ -14,7 +14,7 @@ See [Migrating to `paceapi`](index.md#general-differences-across-all-migrations)
 | `key_func=` | `key=` (must use typed parameters; untyped functions and lambdas are rejected at setup time; see [Keys](../learn/rate-limiting/keys.md)) |
 | `default_limits=[...]` + `SlowAPIMiddleware` | Router or app-level `dependencies=[Depends(...)]` |
 | `SlowAPIMiddleware`, `SlowAPIASGIMiddleware` | Not needed for route dependencies |
-| `application_limits=[...]` | [`RateLimitMiddleware`](../learn/rate-limiting/starlette.md) with `limit=` |
+| `application_limits=[...]` | [`RateLimitMiddleware`](../learn/rate-limiting/starlette.md) with `rates=` |
 | `@limiter.shared_limit("10/minute", scope="reports")` | `limiter.limit("10/minute", scope="reports")` |
 | `@limiter.exempt` | Exclude the route from the limited router |
 | `exempt_when=` | Key returning `None` with `on_missing_key="skip"` |

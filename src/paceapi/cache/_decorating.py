@@ -90,7 +90,9 @@ class Decorating:
                 names something that is not one of its arguments or is a
                 function that could not be called with them by name (an
                 async one, or one that takes an argument by position
-                only), or what it returns cannot be worked out or kept.
+                only), `entity` names an argument whose type could not be
+                an entity's, or what it returns cannot be worked out or
+                kept.
             ValueError: If the resource is empty, a time is not more than
                 zero and finite, or `refresh_after` is not less than the
                 time to live.
@@ -137,9 +139,10 @@ class Decorating:
 
         A request that says who it is from, with an `Authorization` header
         or a cookie, is kept a response of its own: what it carries in
-        those headers is part of what tells responses apart, so one
-        caller's is never sent to the next. Requests that carry neither
-        share one. With `shared=True` every caller who is let in is sent
+        those headers is part of what tells responses apart. Two requests
+        that carry the same there are taken for one caller's, so those
+        headers have to be what tells your users apart. Requests that
+        carry neither share one. With `shared=True` every caller who is let in is sent
         the same. Either way, what is sent to a request that says who it
         is from is sent with `Cache-Control: private`. The headers looked
         at are the cache's `credentials`.
@@ -240,8 +243,9 @@ class Decorating:
                 `skip`.
 
         Raises:
-            TypeError: When the function is decorated, if it is not async
-                or `entity` names something that is not one of its arguments.
+            TypeError: When the function is decorated, if it is not async,
+                or `entity` names something that is not one of its arguments
+                or an argument whose type could not be an entity's.
             ValueError: If the resource is empty.
             Exception: When the function is called: whatever the store
                 raised, if it could not invalidate. The function has run by

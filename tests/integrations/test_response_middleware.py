@@ -195,6 +195,34 @@ def test_with_a_key_each_caller_has_responses_of_their_own() -> None:
         assert nobody.headers["cache-status"] == BYPASSED
 
 
+def test_with_a_key_what_an_app_calls_public_is_sent_one_way_kept_or_passed_on() -> None:
+    # One caller on one address is told the same of a response, whichever way it went.
+    cache = Cache(ttl=60)
+
+    async def page(request: Request) -> PlainTextResponse:
+        status = 404 if "missing" in request.query_params else 200
+        return PlainTextResponse("page", status, headers={"Cache-Control": "public, max-age=60"})
+
+    app = Starlette(
+        routes=[Route("/page", page)],
+        middleware=[
+            Middleware(
+                ResponseCacheMiddleware,
+                namespace=cache.namespace("page"),
+                resource="page",
+                entity=RequestHeader("Authorization"),
+            )
+        ],
+    )
+    ada = {"Authorization": "Bearer ada"}
+    with TestClient(app) as client:
+        made, kept = client.get("/page", headers=ada), client.get("/page", headers=ada)
+        passed_on = client.get("/page?missing=1", headers=ada)
+    assert "hit" in kept.headers["cache-status"]
+    said = [each.headers["cache-control"] for each in (made, kept, passed_on)]
+    assert said == ["public, max-age=60, private"] * 3
+
+
 def test_what_is_not_to_be_kept_is_passed_on_as_it_is() -> None:
     kept = Kept()
     with TestClient(site(kept)) as client:

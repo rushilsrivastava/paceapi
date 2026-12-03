@@ -104,7 +104,7 @@ class ConnectionLimit:
         if self.rates:
             check_fits(self._cost, self.rates)
         elif self._statuses is not None:
-            msg = "count='failures' needs a limit to count them against, such as '5/minute'."
+            msg = "count='failures' needs rates to count them against, such as '5/minute'."
             raise TypeError(msg)
 
     async def count(self, connection: HTTPConnection, scope: str) -> Counted | None:

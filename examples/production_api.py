@@ -108,7 +108,7 @@ def create_app(  # noqa: PLR0913 - dependency-injected primitives for determinis
     users = cache.namespace("user", ttl=300)
 
     # Middleware runs bottom-to-top on inbound requests:
-    # LoadShedding -> Deadline -> Pace -> Coalescing -> ResponseCache -> Concurrency -> App
+    # LoadShedding -> Deadline -> RateLimit -> Coalescing -> ResponseCache -> Concurrency -> App
     app.add_middleware(ConcurrencyLimitMiddleware, limit=app_concurrency)
     app.add_middleware(
         ResponseCacheMiddleware,

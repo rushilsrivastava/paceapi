@@ -46,6 +46,12 @@ class ResponseCacheMiddleware:
     [`Namespace.response`][paceapi.cache.namespace.Namespace.response],
     which runs after the route's dependencies.
 
+    A route behind this that keeps its own responses with
+    `Namespace.response` sends `Vary` with the cache's credential headers
+    unless it is `shared=True`. What depends on a header that `vary` here
+    does not name is not kept here, so name them, or keep such a route in
+    one place.
+
     With `entity`, each caller it names has responses of their own, sent
     with `Cache-Control: private`. The key decides alone then: the
     headers above are no longer looked at, so it must name the user, as a

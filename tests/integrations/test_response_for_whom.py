@@ -325,6 +325,12 @@ def test_an_argument_that_is_an_id_or_says_nothing_of_its_type_may_name_an_entit
     async def whatever(whoever: object, more: Any) -> str:  # noqa: ANN401 - what is tested
         return f"{whoever} {more}"
 
+    # An id with something said of it, where there may be none: `Annotated` inside a union.
+    @kept.users.cached("g", entity="user_id")
+    async def maybe(user_id: Annotated[int, "at least 1"] | None = None) -> str:
+        return str(user_id)
+
+    assert callable(maybe)
     assert callable(by_number)
     assert callable(by_uuid)
     assert callable(by_text)

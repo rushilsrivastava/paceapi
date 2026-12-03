@@ -120,14 +120,13 @@ def _an_id(name: str, annotation: object) -> None:
 
 def _classes(annotation: object) -> list[type]:
     """The classes an annotation says a value may be, as far as it says."""
-    if typing.get_origin(annotation) is typing.Annotated:
-        annotation = typing.get_args(annotation)[0]
-    several = (
-        isinstance(annotation, types.UnionType) or typing.get_origin(annotation) is typing.Union
-    )
-    members: tuple[object, ...] = typing.get_args(annotation) if several else (annotation,)
-    kinds = [typing.get_origin(member) or member for member in members]
-    return [kind for kind in kinds if isinstance(kind, type) and kind not in _SAY_NOTHING]
+    origin: object = typing.get_origin(annotation)
+    if origin is typing.Annotated:
+        return _classes(typing.get_args(annotation)[0])
+    if isinstance(annotation, types.UnionType) or origin is typing.Union:
+        return [kind for member in typing.get_args(annotation) for kind in _classes(member)]
+    kind = origin or annotation
+    return [kind] if isinstance(kind, type) and kind not in _SAY_NOTHING else []
 
 
 def _calling(

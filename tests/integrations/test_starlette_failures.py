@@ -325,5 +325,5 @@ def test_mistakes_in_the_option_are_refused_when_the_limit_is_made() -> None:
             count="failures",
             failures={302},
         )
-    with pytest.raises(TypeError, match="count='failures' needs a limit"):
+    with pytest.raises(TypeError, match="count='failures' needs rates"):
         RateLimitMiddleware(answer, limiter=limiter, count="failures")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

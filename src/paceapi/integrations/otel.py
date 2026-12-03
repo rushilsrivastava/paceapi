@@ -73,7 +73,8 @@ class OTelObserver:
     Two counters and a histogram are kept:
 
     - `paceapi.rate_limit.decisions`, with the attributes
-      `paceapi.rate_limit.scope`, `paceapi.rate_limit.rate`,
+      `paceapi.rate_limit.scope` (left out for a count with no scope),
+      `paceapi.rate_limit.rate`,
       `paceapi.rate_limit.result` (`"allowed"` or `"denied"`) and
       `paceapi.rate_limit.kind`. The kind is `"count"` for a cost counted
       only if it fits, as a request is on its way in, `"look"` for a cost
