@@ -136,6 +136,16 @@ Responses are cached for the namespace's TTL unless the route passes `ttl=`:
 
 Because clients can trigger recomputation with `no-cache`, pair expensive cached routes with a [rate limit](../rate-limiting/first-steps.md).
 
+## Concurrent misses
+
+`@ns.response` does not coalesce concurrent misses. Requests that arrive together for a response that is not cached yet each run the endpoint and each store the result: 16 simultaneous requests for one cold key run it 16 times. (`get_or_set` and `@ns.cached` load once per process; see [Stampedes and stale values](stampedes.md).)
+
+To run the endpoint once for such a burst, add [`CoalescingMiddleware`](../traffic/coalescing.md) to the app. It coalesces `GET` requests: one runs the endpoint and its response is stored, the requests waiting on it are sent the same response (its `Cache-Status: paceapi; fwd=miss; stored` included), and the next request is a hit.
+
+- **Which callers coalesce:** Requests coalesce only when their credential headers (`Authorization` and `Cookie` by default) carry the same values. A signed-in caller coalesces only with their own concurrent requests; requests that carry no credentials coalesce with each other. If the cache names other headers in `Cache(credentials=[...])`, pass the same list to `CoalescingMiddleware(credentials=[...])` ([Request matching rules](../traffic/coalescing.md#request-matching-rules)).
+- **Process-local:** Each worker coalesces its own requests, so a burst spread over four workers runs the endpoint up to four times.
+- **Placement:** Waiting requests do not reach the app, so route dependencies and route-level rate limits run once per coalesced burst. See [Trade-offs](../traffic/coalescing.md#trade-offs), and [Middleware order](../traffic/together.md) for where it sits among rate limits, deadlines and concurrency limits.
+
 ## Non-GET methods
 
 `GET` and `HEAD` are cached by default. Pass `methods=` to cache other methods; methods with request bodies also require `key=` to specify which body fields form the key.

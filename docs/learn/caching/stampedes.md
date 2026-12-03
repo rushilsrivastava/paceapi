@@ -4,7 +4,7 @@ Prevent thundering herds on cache misses and serve warm responses without blocki
 
 ## In-process single-flight (always on)
 
-`get_or_set` and `@ns.cached` coalesce concurrent misses for the same key within a process into a single loader execution. If the store cannot be read, or the cache is disabled, every caller runs the loader itself.
+`get_or_set` and `@ns.cached` coalesce concurrent misses for the same key within a process into a single loader execution. If the store cannot be read, or the cache is disabled, every caller runs the loader itself. `@ns.response` and `ResponseCacheMiddleware` are not single-flight: see [Response caching and stampedes](#response-caching-and-stampedes).
 
 The loader runs in a detached task so one caller disconnecting does not abort peers; it is only cancelled if *all* waiters disconnect. If the loader raises, nothing is cached and the exception propagates to all waiters.
 
@@ -72,4 +72,4 @@ Set a default on the cache and override it for one namespace:
 
 ## Response caching and stampedes
 
-`@ns.response` does not coalesce concurrent misses directly. Either move expensive work into an `@ns.cached` helper, or place [`CoalescingMiddleware`](../traffic/coalescing.md) outside `ResponseCacheMiddleware` (see [Middleware order](../traffic/together.md#with-a-response-cache)).
+`@ns.response` does not coalesce concurrent misses directly (see [Concurrent misses](responses.md#concurrent-misses)). Either move expensive work into an `@ns.cached` helper, or place [`CoalescingMiddleware`](../traffic/coalescing.md) outside `ResponseCacheMiddleware` (see [Middleware order](../traffic/together.md#with-a-response-cache)).
