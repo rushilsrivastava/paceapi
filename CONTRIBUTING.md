@@ -52,7 +52,7 @@ See [Stability and versioning](https://rushilsrivastava.github.io/paceapi/concep
 
 ## Commits and releases
 
-Follow [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and PR titles (e.g., `feat: add token bucket algorithm`, `fix: honor retry-after on fallback`). Releases and changelogs are automated from commit history.
+Follow [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and PR titles (e.g., `feat: add token bucket algorithm`, `fix: honor retry-after on fallback`). Releases and changelogs are automated from commit history, so write each title as one short, plain statement of what changed.
 
 ## Security
 
