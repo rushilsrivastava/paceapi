@@ -40,7 +40,8 @@ class Backend:
     Attributes:
         prefix: What every name this cache uses in the store starts with,
             already escaped.
-        credentials: The request headers that say who a request is from.
+        credentials: The request headers that say who a request is from,
+            or `None` if the cache was told of none.
         flight: What makes a missing value be loaded once for everyone who
             asks for it at the same moment.
         locks: The store's locks, for values made once across processes.
@@ -60,10 +61,12 @@ class Backend:
         lock_ttl: float = 30.0,
         lock_wait: float = 5.0,
         enabled: bool = True,
-        credentials: Sequence[str] = (),
+        credentials: Sequence[str] | None = None,
     ) -> None:
         self._store = store
-        self.credentials: tuple[str, ...] = tuple(credentials)
+        self.credentials: tuple[str, ...] | None = (
+            None if credentials is None else tuple(credentials)
+        )
         self.switch: Switch = Switch(on=enabled)
         self._timeout = timeout
         self._clock = clock

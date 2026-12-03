@@ -1,13 +1,15 @@
 """Which responses are kept, as what, and how a kept one is built again."""
 
-from collections.abc import Buffer, Mapping, Sequence
+from collections.abc import Buffer, Sequence
 from dataclasses import KW_ONLY, dataclass
 from typing import Final, cast, final
 
+from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
 from paceapi.cache._http import directives, etag, is_private, members, vary
 from paceapi.cache._kept import Kept
+from paceapi.integrations._callers import NOBODY, Caller, caller
 
 type Headers = Sequence[tuple[str, str]]
 """A response's headers, names in lower case."""
@@ -27,9 +29,14 @@ class Said:
         allowed: The methods whose responses are kept.
         credentials: The request headers that say who a request is from.
             A request that carries one is signed.
+        named: Whether the cache was told of those headers. Told, what
+            they carry tells one caller's responses from another's. Not
+            told, they say only that a request is from someone.
         shared: Whether one response is kept for everyone, signed or not.
-            Otherwise what a signed request carries in those headers is
-            part of what tells kept responses apart.
+            Otherwise who a signed request is from is part of what tells
+            kept responses apart.
+        decided: Whether who a request is from was seen to before the
+            route, as the middleware does. No request is signed then.
     """
 
     cache_control: str | None
@@ -38,16 +45,20 @@ class Said:
     varying: tuple[str, ...]
     allowed: frozenset[str]
     credentials: tuple[str, ...]
+    named: bool
     shared: bool
+    decided: bool = False
 
     @property
     def told_apart_by(self) -> tuple[str, ...]:
         """The request headers that tell one kept response of the route from another."""
         return self.varying if self.shared else (*self.varying, *self.credentials)
 
-    def signed(self, headers: Mapping[str, str]) -> bool:
-        """Whether a request's headers say who it is from."""
-        return any(name in headers for name in self.credentials)
+    def caller(self, request: HTTPConnection) -> Caller:
+        """Who a request is from, unless that was seen to before the route."""
+        if self.decided:
+            return NOBODY
+        return caller(request, self.credentials, named=self.named)
 
 
 _NOT_KEPT: Final = frozenset(

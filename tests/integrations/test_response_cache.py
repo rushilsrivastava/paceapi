@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from paceapi.observe import CacheEvent
 from tests.integrations.responses import (
     ADA,
+    BY_HEADER,
     BYPASSED,
     GRACE,
     STORED,
@@ -59,7 +60,7 @@ def test_a_time_to_live_of_the_routes_own_comes_before_the_namespaces() -> None:
 
 
 def test_a_kept_response_is_never_sent_to_someone_who_has_not_been_let_in() -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/me")
     @kept.users.response("profile", entity=user_id)
@@ -84,7 +85,7 @@ def test_a_kept_response_is_never_sent_to_someone_who_has_not_been_let_in() -> N
 
 
 def test_each_entity_has_a_response_of_its_own() -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/me")
     @kept.users.response("profile", entity=user_id)
@@ -106,7 +107,7 @@ def test_each_entity_has_a_response_of_its_own() -> None:
 
 
 def test_what_is_kept_for_an_entity_is_invalidated_with_it() -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/me")
     @kept.users.response("profile", entity=user_id)
@@ -202,7 +203,7 @@ def test_a_response_can_depend_on_a_header_of_the_request() -> None:
 
 
 def test_a_key_adds_what_it_picks_from_the_endpoints_arguments() -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/plan")
     @kept.pages.response("plan", key=user_name)
@@ -254,7 +255,7 @@ def test_another_method_is_kept_when_the_route_says_so_and_what_its_key_is() -> 
 
 
 def test_an_endpoint_that_is_not_async_is_run_as_fastapi_runs_it() -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/sync/{item_id}")
     @kept.users.response("sync", entity=user_id)

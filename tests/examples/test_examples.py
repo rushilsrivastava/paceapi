@@ -193,19 +193,20 @@ def test_cache_responses_keeps_each_users_response_and_drops_it_when_they_change
     module = load("cache_responses")
     db = module.Database()
     ada, grace = {"Authorization": "Bearer 1"}, {"Authorization": "Bearer 2"}
-    with TestClient(module.create_app(Cache(clock=FrozenClock()), db)) as client:
+    cache = Cache(clock=FrozenClock(), credentials=["Authorization"])  # as the example's
+    with TestClient(module.create_app(cache, db)) as client:
         first = client.get("/preferences", headers=ada)
         assert first.json() == {"theme": "light", "language": "en"}
         assert first.headers["cache-control"] == "private, max-age=30"
         # A browser keeps it for half a minute, and for whoever sent this header only:
         # not for the next person to sign in on it.
-        assert first.headers["vary"] == "Authorization, Cookie"
+        assert first.headers["vary"] == "Authorization"
         assert first.headers["cache-status"] == "paceapi; fwd=miss; stored"
         again = client.get("/preferences", headers=ada)
         assert again.json() == first.json()
         assert again.headers["cache-status"] == "paceapi; hit; ttl=300"
         # On what is kept as on what is made.
-        assert again.headers["vary"] == "Authorization, Cookie"
+        assert again.headers["vary"] == "Authorization"
         assert client.get("/preferences", headers=grace).json() == first.json()
         assert db.reads == [1, 2]  # once for each of them
 
@@ -230,7 +231,8 @@ def test_cache_middleware_keeps_what_is_for_anyone_in_front_and_what_is_someones
     module = load("cache_middleware")
     db = module.Catalogue()
     ada = {"Authorization": "Bearer ada"}
-    with TestClient(module.create_app(Cache(clock=FrozenClock()), db)) as client:
+    cache = Cache(clock=FrozenClock(), credentials=["Authorization"])  # as the example's
+    with TestClient(module.create_app(cache, db)) as client:
         first = client.get("/products/1")
         assert first.json() == {"id": 1, "name": "tea"}
         assert first.headers["cache-status"] == "paceapi; fwd=miss; stored"

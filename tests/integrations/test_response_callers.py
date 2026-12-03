@@ -1,0 +1,292 @@
+"""Who a signed-in request is from: a response is kept for a caller only where that is known."""
+
+import logging
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from starlette.applications import Starlette
+from starlette.authentication import AuthCredentials, AuthenticationBackend, BaseUser
+from starlette.middleware import Middleware
+from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.requests import HTTPConnection, Request
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
+
+from paceapi import RequestHeader
+from paceapi.integrations.starlette import ResponseCacheMiddleware
+from tests.integrations.responses import ADA, BYPASSED, GRACE, CurrentUser, Kept, said
+
+GATEWAY = {"Authorization": "Bearer the-gateway"}
+"""What a gateway signs every request with, whoever the request is from."""
+
+
+class Member(BaseUser):
+    """A signed-in user, as an app's own user class is."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    @property
+    def is_authenticated(self) -> bool:
+        return True
+
+    @property
+    def display_name(self) -> str:
+        return self.name.title()
+
+    @property
+    def identity(self) -> str:
+        return f"member-{self.name}"
+
+
+class Unnamed(Member):
+    """A user class that never said what identifies a user: Starlette's own raises."""
+
+    @property
+    def identity(self) -> str:
+        raise NotImplementedError
+
+
+class Blank(Member):
+    """A user whose identity is there and empty."""
+
+    @property
+    def identity(self) -> str:
+        return ""
+
+
+class Asked(Member):
+    """A user class that made a method of what Starlette has as a property."""
+
+    def is_authenticated(self) -> bool:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride] - what is tested
+        return True
+
+
+class NamedByTheGateway(AuthenticationBackend):
+    """Authentication behind a gateway: the user is named in a header of the gateway's own."""
+
+    def __init__(self, user: type[Member]) -> None:
+        self._user = user
+
+    async def authenticate(self, conn: HTTPConnection) -> tuple[AuthCredentials, BaseUser] | None:
+        name = conn.headers.get("x-user")
+        return (AuthCredentials(["authenticated"]), self._user(name)) if name else None
+
+
+def behind_a_gateway(kept: Kept, user: type[Member] = Member) -> FastAPI:
+    app = FastAPI()
+    app.add_middleware(AuthenticationMiddleware, backend=NamedByTheGateway(user))
+
+    @app.get("/me")
+    @kept.pages.response("me")
+    async def me(request: Request) -> dict[str, object]:
+        who: object = request.scope["user"]
+        return {"secret_of": getattr(who, "name", None), "made": kept.called()}
+
+    @app.get("/catalog")
+    @kept.pages.response("catalog", shared=True, client_ttl=30)
+    async def catalog() -> int:
+        return kept.called()
+
+    return app
+
+
+def test_a_signed_in_request_is_not_kept_until_the_cache_knows_what_tells_callers_apart(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/me")
+    @kept.pages.response("me", client_ttl=30)
+    async def me(user: CurrentUser) -> dict[str, object]:
+        return {"secret_of": user.name, "made": kept.called()}
+
+    @app.get("/page")
+    @kept.pages.response("page")
+    async def page() -> int:
+        return kept.called()
+
+    with TestClient(app) as client, caplog.at_level(logging.WARNING, logger="paceapi"):
+        made = [client.get("/me", headers=ADA).json()["made"] for _ in range(2)]
+        assert made == [1, 2]
+        hers = client.get("/me", headers=GRACE)
+        assert hers.json() == {"secret_of": "Grace", "made": 3}
+        assert hers.headers["cache-status"] == BYPASSED
+        # Not kept, and still for one caller: no cache further on is to keep it for another.
+        assert said(hers) == ["private"]
+        assert said(hers, "vary") == ["authorization", "cookie"]
+        assert kept.watching.told == ["skip", "skip", "skip"]
+        # What is for anyone is kept as it was, and is not what a signed-in request is sent.
+        assert [client.get("/page").json() for _ in range(2)] == [4, 4]
+        assert client.get("/page", headers={"Cookie": "session=x"}).json() == 5
+        assert client.get("/page").json() == 4
+    warned = [record.getMessage() for record in caplog.records]
+    assert len(warned) == 2  # once for each route, however many requests
+    assert warned[0].startswith("me():")
+    assert 'Cache(credentials=["Authorization"])' in warned[0]
+    assert "shared=True" in warned[0]
+    assert warned[1].startswith("page():")
+
+
+def test_with_the_cache_off_nothing_is_said_of_who_a_request_is_from(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Nothing is kept for anyone then, and there is nothing to put right.
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/me")
+    @kept.pages.response("me")
+    async def me(user: CurrentUser) -> int:
+        return kept.called()
+
+    with (
+        TestClient(app) as client,
+        caplog.at_level(logging.WARNING, logger="paceapi"),
+        kept.cache.disabled(),
+    ):
+        assert [client.get("/me", headers=ADA).json() for _ in range(2)] == [1, 2]
+    assert kept.watching.told == ["skip", "skip"]
+    assert caplog.records == []
+
+
+def test_a_user_starlette_has_authenticated_is_kept_a_copy_of_their_own() -> None:
+    # Every request carries the gateway's token. Who it is from is what the app's own
+    # authentication says, and nothing has to be told to the cache.
+    kept = Kept()
+    ada, grace = {**GATEWAY, "X-User": "ada"}, {**GATEWAY, "X-User": "grace"}
+    with TestClient(behind_a_gateway(kept)) as client:
+        assert client.get("/me", headers=ada).json() == {"secret_of": "ada", "made": 1}
+        hers = client.get("/me", headers=ada)
+        assert hers.json() == {"secret_of": "ada", "made": 1}
+        assert "hit" in hers.headers["cache-status"]
+        assert said(hers) == ["private"]
+        assert client.get("/me", headers=grace).json() == {"secret_of": "grace", "made": 2}
+        assert client.get("/me", headers=ada).json() == {"secret_of": "ada", "made": 1}
+        assert kept.watching.told == ["miss", "set", "hit", "miss", "set", "hit"]
+        # The gateway's token alone says a request is from someone, and not from whom.
+        unknown = [client.get("/me", headers=GATEWAY).json()["made"] for _ in range(2)]
+        assert unknown == [3, 4]
+
+
+def test_a_request_starlette_has_authenticated_is_signed_in_whatever_headers_it_carries() -> None:
+    kept = Kept()
+    with TestClient(behind_a_gateway(kept)) as client:
+        assert client.get("/me").json() == {"secret_of": None, "made": 1}
+        mine = client.get("/me", headers={"X-User": "ada"})
+        assert mine.json() == {"secret_of": "ada", "made": 2}  # not what is kept for anyone
+        assert said(mine) == ["private"]
+        assert said(mine, "vary") == ["authorization", "cookie"]
+        assert client.get("/me", headers={"X-User": "ada"}).json()["made"] == 2
+        assert client.get("/me").json() == {"secret_of": None, "made": 1}
+
+
+def test_a_user_is_told_from_another_by_identity_and_by_what_they_signed_in_with() -> None:
+    # One user, two tokens that may not be allowed the same: each is kept its own.
+    kept = Kept()
+    full = {"Authorization": "Bearer all-of-it", "X-User": "ada"}
+    less = {"Authorization": "Bearer read-only", "X-User": "ada"}
+    with TestClient(behind_a_gateway(kept)) as client:
+        assert client.get("/me", headers=full).json()["made"] == 1
+        assert client.get("/me", headers=less).json()["made"] == 2
+        assert client.get("/me", headers=full).json()["made"] == 1
+
+
+@pytest.mark.parametrize("user", [Unnamed, Blank])
+def test_a_user_with_no_identity_is_not_one_the_cache_can_tell_from_another(
+    user: type[Member],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    kept = Kept()
+    app = behind_a_gateway(kept, user)
+    with TestClient(app) as client, caplog.at_level(logging.WARNING, logger="paceapi"):
+        made = [client.get("/me", headers={"X-User": "ada"}).json()["made"] for _ in range(2)]
+        theirs = client.get("/me", headers={"X-User": "grace"})
+    assert made == [1, 2]
+    assert theirs.json() == {"secret_of": "grace", "made": 3}
+    assert said(theirs) == ["private"]
+    assert kept.watching.told == ["skip", "skip", "skip"]
+    assert ["identity" in record.getMessage() for record in caplog.records] == [True]
+
+
+def test_a_cache_told_which_headers_say_who_keeps_by_them_for_a_user_with_no_identity() -> None:
+    kept = Kept(credentials=["Authorization"])
+    ada = {"Authorization": "Bearer ada", "X-User": "ada"}
+    grace = {"Authorization": "Bearer grace", "X-User": "grace"}
+    with TestClient(behind_a_gateway(kept, Unnamed)) as client:
+        assert client.get("/me", headers=ada).json()["made"] == 1
+        assert client.get("/me", headers=grace).json()["made"] == 2
+        assert client.get("/me", headers=ada).json()["made"] == 1
+        # Signed in, and carrying none of the headers the cache was told of.
+        nameless = [client.get("/me", headers={"X-User": "ada"}).json()["made"] for _ in range(2)]
+        assert nameless == [3, 4]
+
+
+def test_a_user_class_that_made_a_method_of_being_signed_in_is_taken_to_be() -> None:
+    # Read as not signed in, its users would be sent what is kept for anyone.
+    kept = Kept()
+    with TestClient(behind_a_gateway(kept, Asked)) as client:
+        assert client.get("/me").json()["made"] == 1
+        assert client.get("/me", headers={"X-User": "ada"}).json()["made"] == 2
+        assert client.get("/me", headers={"X-User": "grace"}).json()["made"] == 3
+        assert client.get("/me", headers={"X-User": "ada"}).json()["made"] == 2
+
+
+def test_a_shared_response_sent_to_a_user_starlette_has_authenticated_is_private() -> None:
+    kept = Kept()
+    with TestClient(behind_a_gateway(kept)) as client:
+        assert said(client.get("/catalog")) == ["max-age=30"]
+        for name in ("ada", "grace"):
+            theirs = client.get("/catalog", headers={"X-User": name})
+            assert theirs.json() == 1  # one for everyone the route lets in
+            assert sorted(said(theirs)) == ["max-age=30", "private"]
+
+
+async def page(request: Request) -> PlainTextResponse:
+    who: object = request.scope.get("user")
+    name: object = getattr(who, "name", "nobody")
+    return PlainTextResponse(f"for {name}", headers={"Cache-Control": "public, max-age=60"})
+
+
+def in_front(kept: Kept, **options: object) -> Starlette:
+    """An app with responses kept in front of it, inside its authentication."""
+    return Starlette(
+        routes=[Route("/page", page)],
+        middleware=[
+            Middleware(AuthenticationMiddleware, backend=NamedByTheGateway(Member)),
+            Middleware(
+                ResponseCacheMiddleware,
+                namespace=kept.pages,
+                resource="page",
+                **options,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - passed through as given
+            ),
+        ],
+    )
+
+
+def test_in_front_of_an_app_a_request_starlette_has_authenticated_is_passed_on() -> None:
+    # What is kept there is for anyone. A request the app's own authentication has a
+    # user for is from someone, whatever headers it carries.
+    kept = Kept()
+    with TestClient(in_front(kept)) as client:
+        assert client.get("/page").text == "for nobody"
+        hers = client.get("/page", headers={"X-User": "ada"})
+        assert hers.text == "for ada"
+        assert hers.headers["cache-status"] == BYPASSED
+        assert client.get("/page", headers={"X-User": "grace"}).text == "for grace"
+        assert "hit" in client.get("/page").headers["cache-status"]
+
+
+def test_in_front_of_an_app_with_a_key_who_a_request_is_from_is_the_keys_to_say() -> None:
+    # The key names whose each response is. Whether Starlette has a user for the
+    # request changes nothing of what is kept or of what is said of it.
+    kept = Kept()
+    with TestClient(in_front(kept, entity=RequestHeader("X-Tenant"))) as client:
+        ada = {"X-Tenant": "acme", "X-User": "ada"}
+        made, again = client.get("/page", headers=ada), client.get("/page", headers=ada)
+        other = client.get("/page", headers={"X-Tenant": "acme", "X-User": "grace"})
+    assert [made.text, again.text, other.text] == ["for ada"] * 3
+    assert "hit" in other.headers["cache-status"]
+    assert [each.headers["cache-control"] for each in (made, again, other)] == [
+        "public, max-age=60, private"
+    ] * 3

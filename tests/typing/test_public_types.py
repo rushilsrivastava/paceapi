@@ -744,6 +744,8 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
         users.response("profile", private=True)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     assert callable(users.response("catalog", shared=True))
     assert_type(Cache(ttl=60, credentials=["Authorization", "X-API-Key"]), Cache)
+    # Naming none leaves signed-in requests uncached: that is the default.
+    assert_type(Cache(ttl=60, credentials=None), Cache)
 
     # An endpoint that is not async is run in a thread, and what is given back is async.
     @users.response("page", vary=["Accept-Language"], methods=["GET"], type=object)

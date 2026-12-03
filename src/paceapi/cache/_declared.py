@@ -103,7 +103,7 @@ def _an_id(name: str, annotation: object) -> None:
     something else, a user's whole record for one, was taken when
     decorating and failed on the first call instead. One that says
     nothing of its type, or says it in a way that cannot be read here, is
-    taken at its word.
+    taken at its word, and so is a type pydantic validates into another.
 
     Raises:
         TypeError: If it is annotated as a class that is none of these.
@@ -118,6 +118,17 @@ def _an_id(name: str, annotation: object) -> None:
             raise TypeError(msg)
 
 
+def _validated_into_another(kind: object) -> bool:
+    """Whether a class is one pydantic validates into a value of some other type.
+
+    `EmailStr` is one: what an endpoint is given for it is plain text.
+    Such a class says how it is validated and is not a model, whose
+    values are its own. What it is validated into cannot be told from
+    here, and is checked when the entity is used.
+    """
+    return hasattr(kind, "__get_pydantic_core_schema__") and not hasattr(kind, "model_fields")
+
+
 def _classes(annotation: object) -> list[type]:
     """The classes an annotation says a value may be, as far as it says."""
     origin: object = typing.get_origin(annotation)
@@ -126,6 +137,8 @@ def _classes(annotation: object) -> list[type]:
     if isinstance(annotation, types.UnionType) or origin is typing.Union:
         return [kind for member in typing.get_args(annotation) for kind in _classes(member)]
     kind = origin or annotation
+    if _validated_into_another(kind):
+        return []
     return [kind] if isinstance(kind, type) and kind not in _SAY_NOTHING else []
 
 

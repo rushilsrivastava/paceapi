@@ -18,6 +18,9 @@ import pytest
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from starlette.authentication import AuthCredentials, AuthenticationBackend, BaseUser, SimpleUser
+from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.requests import HTTPConnection
 from starlette.responses import PlainTextResponse
 
 from paceapi import Cache, MemoryStore, PickleSerializer, RequestHeader
@@ -438,9 +441,9 @@ def test_a_shared_route_keeps_one_response_for_every_caller_it_lets_in() -> None
 def test_a_cache_told_which_headers_say_who_is_calling_keeps_a_response_for_each() -> None:
     db, app = Database(), FastAPI()
     # --8<-- [start:credentials]
-    # Callers authenticate with an `X-API-Key` header, so it is listed as a credential.
-    # The list replaces the default: `Authorization` and `Cookie` are listed again.
-    cache = Cache(credentials=["Authorization", "Cookie", "X-API-Key"])
+    # Callers authenticate with an `Authorization` header or an `X-API-Key` header.
+    # Each caller's responses are cached separately, keyed on the values of both.
+    cache = Cache(credentials=["Authorization", "X-API-Key"])
     # --8<-- [end:credentials]
     accounts = cache.namespace("account", ttl=60)
 
@@ -455,9 +458,45 @@ def test_a_cache_told_which_headers_say_who_is_calling_keeps_a_response_for_each
         theirs = client.get("/usage", headers=globex)
         assert theirs.json()["customer"] == "globex"  # not what was cached for acme
         assert theirs.headers["cache-control"] == "private"
-        assert theirs.headers["vary"] == "Authorization, Cookie, X-API-Key"
+        assert theirs.headers["vary"] == "Authorization, X-API-Key"
         assert client.get("/usage", headers=acme).headers["cache-status"].startswith(HIT)
     assert db.reads == ["usage of acme", "usage of globex"]
+
+
+def test_a_user_starlette_authenticates_is_cached_a_response_of_their_own() -> None:
+    db, sessions = Database(), {"Bearer a1": "ada", "Bearer g1": "grace"}
+
+    # --8<-- [start:authenticated-user]
+    class Member(SimpleUser):
+        @property
+        def identity(self) -> str:
+            return self.username  # what the cache tells one user from another by
+
+    class Sessions(AuthenticationBackend):
+        async def authenticate(
+            self, conn: HTTPConnection
+        ) -> tuple[AuthCredentials, BaseUser] | None:
+            name = sessions.get(conn.headers.get("Authorization", ""))
+            return (AuthCredentials(["authenticated"]), Member(name)) if name else None
+
+    app = FastAPI()
+    app.add_middleware(AuthenticationMiddleware, backend=Sessions())
+    accounts = Cache().namespace("account", ttl=60)  # no `credentials=`
+
+    @app.get("/usage")
+    @accounts.response("usage")
+    async def usage(request: Request) -> dict[str, str]:
+        return await db.usage_of(request.user.identity)
+
+    # --8<-- [end:authenticated-user]
+    ada, grace = {"Authorization": "Bearer a1"}, {"Authorization": "Bearer g1"}
+    with TestClient(app) as client:
+        assert client.get("/usage", headers=ada).json()["customer"] == "ada"
+        theirs = client.get("/usage", headers=grace)
+        assert theirs.json()["customer"] == "grace"  # not what was cached for Ada
+        assert theirs.headers["cache-control"] == "private"
+        assert client.get("/usage", headers=ada).headers["cache-status"].startswith(HIT)
+    assert db.reads == ["usage of ada", "usage of grace"]
 
 
 def test_a_route_given_a_type_keeps_what_its_annotation_does_not_say() -> None:

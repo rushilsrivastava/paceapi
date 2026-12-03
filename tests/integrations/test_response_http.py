@@ -6,7 +6,7 @@ import pytest
 from fastapi import Depends, FastAPI, Response
 from fastapi.testclient import TestClient
 
-from tests.integrations.responses import ADA, BYPASSED, STORED, Kept
+from tests.integrations.responses import ADA, BY_HEADER, BYPASSED, STORED, Kept
 
 
 def counting(kept: Kept, **options: object) -> FastAPI:
@@ -103,14 +103,14 @@ def test_a_client_that_has_what_was_just_made_is_told_so_as_well() -> None:
 
 
 def test_a_client_is_told_what_it_may_keep_only_as_far_as_the_route_says() -> None:
-    kept = Kept()
+    kept = Kept(BY_HEADER)
     with TestClient(counting(kept)) as client:
         assert "cache-control" not in client.get("/count").headers
         assert "cache-control" not in client.get("/count").headers
         # Whoever says who they are is sent what is theirs alone, and is told so.
         assert client.get("/count", headers=ADA).headers["cache-control"] == "private"
         assert client.get("/count", headers=ADA).headers["cache-control"] == "private"
-    with TestClient(counting(Kept(), client_ttl=30)) as client:
+    with TestClient(counting(Kept(BY_HEADER), client_ttl=30)) as client:
         assert client.get("/count").headers["cache-control"] == "max-age=30"
         assert client.get("/count", headers=ADA).headers["cache-control"] == "private, max-age=30"
         assert client.get("/count", headers=ADA).headers["cache-control"] == "private, max-age=30"

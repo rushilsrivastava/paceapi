@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from starlette.background import BackgroundTask
 
 from paceapi import Cache, MemoryStore
-from tests.integrations.responses import ADA, MADE, STORED, Kept, Watching
+from tests.integrations.responses import ADA, BY_HEADER, MADE, STORED, Kept, Watching
 
 
 def test_a_response_the_endpoint_built_is_kept_byte_for_byte() -> None:
@@ -162,7 +162,7 @@ def test_a_response_that_is_streamed_or_has_work_to_do_afterwards_is_passed_on_a
 
 
 def test_a_response_the_endpoint_says_is_not_to_be_kept_is_not() -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/built")
     @kept.pages.response("built")

@@ -10,6 +10,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from paceapi._headers import names_of_headers
 from paceapi.cache._http import Come, cache_status, vary
 from paceapi.cache.namespace import Namespace
+from paceapi.integrations._callers import signed_in_user
 from paceapi.integrations._held import Held, saying
 from paceapi.integrations._kept_responses import all_of, may_be_kept
 from paceapi.integrations._response_options import whole_bytes
@@ -33,7 +34,9 @@ class ResponseCacheMiddleware:
     the app has identified the caller. Use it for responses that are the
     same for every caller. A request that carries a credential header,
     `Authorization` or `Cookie` by default, is passed through to the app,
-    and nothing is read or stored for it. A request served from the cache
+    and nothing is read or stored for it. So is a request that Starlette's
+    `AuthenticationMiddleware` has authenticated, when that middleware
+    runs before this one. A request served from the cache
     reaches nothing in the app, including a limit on its route: a limit
     that must count every request goes outside this middleware.
 
@@ -124,8 +127,10 @@ class ResponseCacheMiddleware:
             as `Cache-Control: max-age`.
         vary: Request headers the responses depend on.
         credentials: The request headers that carry a caller's
-            credentials. Pass all of them: the list replaces the cache's
-            own, which is the default. Without `entity`, a request that
+            credentials. Pass all of them: the list replaces the default,
+            which is the cache's own `credentials`, or `Authorization`
+            and `Cookie` when the cache names none. Without `entity`, a
+            request that
             carries one is passed through to the app. With or without
             it, they are sent as `Vary` on every response to a `GET`, so
             that a browser or a downstream cache does not serve one
@@ -190,7 +195,7 @@ class ResponseCacheMiddleware:
         if self._key is not None:
             named = await resolve(self._key, request)
             whose = named if named and named.strip() else None
-        elif any(name in request.headers for name in self._credentials):
+        elif self._signed(request):
             # Made for whoever it names, perhaps. Kept, it would be sent to everyone.
             await self._app(scope, receive, _marking(send, self._passed("bypass")))
             return
@@ -212,6 +217,15 @@ class ResponseCacheMiddleware:
         held = Held(send, self._most, passed, self._worth_holding(whose), whole)
         await self._app(scope, receive, held.send)
         await held.over()
+
+    def _signed(self, request: Request) -> bool:
+        """Whether a request says who it is from: by a header, or to the app's authentication.
+
+        The second is seen only where Starlette's `AuthenticationMiddleware`
+        runs before this one.
+        """
+        carried = any(name in request.headers for name in self._credentials)
+        return carried or signed_in_user(request) is not None
 
     def _passed(self, come: Come) -> Callable[[Message], Message]:
         """Make what marks the start of a response that is passed on and not kept.

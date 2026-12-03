@@ -148,18 +148,24 @@ class Decorating:
           it was declared, the path and query parameters, and the headers
           listed in `vary`. The endpoint's other arguments are not part of
           it, so a session or a client among them is harmless.
-        - **Per caller by default:** A request that carries one of the
-          cache's `credentials` headers, `Authorization` or `Cookie`
-          unless the cache lists others, gets its own cached copy: the
-          values of those headers are part of the cache key. Two requests
-          with the same values are treated as one caller, so those headers
-          must identify your users. Requests that carry none of them
-          share one copy.
+        - **Signed-in requests:** A request is signed in when it carries
+          one of the cache's `credentials` headers (`Authorization` or
+          `Cookie` when the cache names none), or when Starlette's
+          `AuthenticationMiddleware` has authenticated it. Requests that
+          are not signed in share one copy.
+        - **Per caller:** A signed-in request gets its own cached copy
+          when the cache knows what identifies the caller: the cache was
+          created with `credentials=[...]`, or the authenticated user has
+          an `identity`. The values of the credential headers and the
+          identity are part of the cache key. Two requests with the same
+          values are treated as one caller, so the headers you name must
+          identify your users. Any other signed-in request is not cached,
+          which is logged once per route.
         - **`shared=True`:** Every caller the route admits is sent the
           same copy.
         - **`Cache-Control: private`:** On either kind of route, a response
-          the endpoint returns to a request that carries a credential
-          header is sent with `Cache-Control: private`, and an endpoint's
+          the endpoint returns to a signed-in request
+          is sent with `Cache-Control: private`, and an endpoint's
           own `public` is removed from it (logged once per route). An
           `HTTPException` the endpoint raises, and a request whose method
           is not in `methods`, are sent as they are.
@@ -204,8 +210,7 @@ class Decorating:
             client_ttl: Seconds the recipient of a response may cache it,
                 sent as `Cache-Control: max-age`. Independent of `ttl`.
             shared: Whether one copy is shared by every caller the route
-                admits, even though their requests carry credential
-                headers.
+                admits, even though their requests are signed in.
             vary: Request headers the response depends on. They are part
                 of the cache key, and are sent as `Vary`.
             methods: The methods whose responses are cached. A method with

@@ -68,7 +68,8 @@ def test_endpoints_whose_annotations_are_text_are_read_where_they_were_written()
     # suite runs against that FastAPI too.
     calls: list[str] = []
     app = FastAPI()
-    app.include_router(postponed_endpoints.router(Cache(clock=FrozenClock(), ttl=60), calls))
+    cache = Cache(clock=FrozenClock(), ttl=60, credentials=["Authorization"])
+    app.include_router(postponed_endpoints.router(cache, calls))
     with TestClient(app) as client:
         assert client.get("/me?q=x", headers=ADA).json() == {"id": 1, "bio": "Ada x"}
         assert client.get("/me?q=x", headers=ADA).json() == {"id": 1, "bio": "Ada x"}

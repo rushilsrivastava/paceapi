@@ -133,6 +133,8 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
 # Was: FastAPICache.init(RedisBackend(redis), prefix="myapp") when the app started.
 # A cache is an object like any other. With no store it keeps its values in memory; give
 # it RedisStore(redis) to share them, and enabled=False to switch it off from a setting.
-cache = Cache(prefix="myapp")
+# `credentials` names the header that identifies a caller, so a route can be cached per
+# caller. Without it, signed-in requests are not cached.
+cache = Cache(prefix="myapp", credentials=["Authorization"])
 # --8<-- [end:setup]
 app = create_app(cache, Database())
