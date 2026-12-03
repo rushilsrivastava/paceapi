@@ -66,7 +66,7 @@ def limited[**P](  # noqa: PLR0913 - the same independent options as a limit any
             # Typed as a response, but code the type checker never saw may
             # return something else, and must not fail after it has run.
             if isinstance(cast("object", response), Response):
-                limit.describe(connection, response.headers)
+                limit.describe(connection, response.headers, counted.decision)
                 await counted.finished(response.status_code)
             return response
 

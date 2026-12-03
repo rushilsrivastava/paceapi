@@ -10,7 +10,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 
-from paceapi import IETFRateLimitHeaders, Limiter, XRateLimitHeaders
+from paceapi import IETFRateLimitHeaders, Limiter, MemoryStore, XRateLimitHeaders
 from paceapi.integrations.starlette import RateLimitMiddleware
 from paceapi.ratelimit.headers import HeaderStyle
 from paceapi.stores.limiting import Bucket, Decision
@@ -98,3 +98,38 @@ async def test_whoever_asks_the_limiter_itself_is_still_told_the_request_may_go_
     decision = await down().hit("user:1", "5/minute")
     assert isinstance(decision, Decision)
     assert (decision.allowed, decision.remaining, decision.retry_after) == (True, 5, 0.0)
+
+
+class Flaky:
+    """A store that counts until it is told it is down."""
+
+    def __init__(self) -> None:
+        self.down = False
+        self._store = MemoryStore()
+
+    async def apply(
+        self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None
+    ) -> list[Decision]:
+        if self.down:
+            msg = "down"
+            raise ConnectionError(msg)
+        return await self._store.apply(buckets, cost=cost, force=force, now=now)
+
+
+def test_a_response_sent_again_does_not_keep_the_headers_of_a_count_made_before() -> None:
+    # An endpoint may send one response object again and again. What a limit put on it
+    # for a request it counted is not left there for one a failed store let through.
+    store = Flaky()
+    limiter = Limiter(store, store_cooldown=None)
+    always = PlainTextResponse("home")
+
+    @limiter.limited("5/minute")
+    async def home(request: Request) -> PlainTextResponse:
+        return always
+
+    with TestClient(Starlette(routes=[Route("/", home)])) as client:
+        assert said(client.get("/").headers) == list(OURS[:3])
+        store.down = True
+        assert said(client.get("/").headers) == []
+        store.down = False
+        assert said(client.get("/").headers) == list(OURS[:3])

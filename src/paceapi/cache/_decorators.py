@@ -68,7 +68,9 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
     def decorate(function: AsyncFunction[P, T]) -> AsyncFunction[P, T]:
         owner = async_function("cached", function)
         signature = unread(function)
-        entity_of = None if entity is None else chosen("entity", entity, signature, owner)
+        # Read with its annotations, so that an argument named as the entity is checked
+        # whichever way its type was written.
+        entity_of = None if entity is None else chosen("entity", entity, evaluated(function), owner)
         key_of = keyed(key, signature, owner)
         codec = codec_for(handle, function, owner, kind)
         # A resource can have more than one function, and what one of them made must

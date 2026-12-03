@@ -185,7 +185,10 @@ def dressed(
     is from. On a route whose every response is for one caller, `private`
     is added and nothing is taken out.
     A response that is not kept is not said to be good for any length of
-    time. What the response varies by already is added to, never replaced.
+    time. What the response varies by already is added to, never replaced:
+    by the headers that tell the route's responses apart, and for a signed
+    request by the headers that say who it is from, so that a browser does
+    not hand what it kept to a request that carries none.
 
     Args:
         response: The response.
@@ -214,7 +217,10 @@ def dressed(
         )
     elif said.private and not is_private(controls):
         response.headers["cache-control"] = ", ".join([*controls, "private"])
-    varied = vary(", ".join(all_of(have, "vary")) or None, said.told_apart_by)
+    # Sent to a signed request, a response depends on who asked as far as anything
+    # that keeps it further on can tell, whether or not the route shares it.
+    by = (*said.varying, *said.credentials) if signed else said.told_apart_by
+    varied = vary(", ".join(all_of(have, "vary")) or None, by)
     if varied is not None:
         response.headers["vary"] = varied
     if tag is not None:

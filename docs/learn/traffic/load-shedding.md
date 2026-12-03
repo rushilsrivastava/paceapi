@@ -53,7 +53,7 @@ Shed requests receive HTTP 503 with `Retry-After` (configurable via `retry_after
 
 ## Tuning thresholds
 
-- Set `in_flight` to the maximum concurrency a single worker handles comfortably (e.g., `200`). A threshold of `0.5` starts shedding `"anonymous"` at 100 in-flight requests, reserving half of worker capacity for higher-priority traffic.
+- Set `max_in_flight` to the maximum concurrency a single worker handles comfortably (e.g., `200`). A threshold of `0.5` starts shedding `"anonymous"` at 100 in-flight requests, reserving half of worker capacity for higher-priority traffic.
 - Healthy event-loop lag is a few milliseconds; `max_lag=0.25` (250ms) is a sensible starting ceiling. Avoid `max_lag` below 10ms (too noisy).
 - Lag reflects the latest sample unsmoothed, so a single long event-loop stall sheds all configured classes briefly (~100ms), whereas `max_in_flight` sheds progressively by tier.
 

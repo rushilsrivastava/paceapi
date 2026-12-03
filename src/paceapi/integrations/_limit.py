@@ -158,16 +158,30 @@ class ConnectionLimit:
         if self.limiter.header_style is not None:
             is_tightest_so_far(connection, decision)
 
-    def describe(self, connection: HTTPConnection, headers: MutableHeaders) -> None:
+    def describe(
+        self, connection: HTTPConnection, headers: MutableHeaders, decision: Decision
+    ) -> None:
         """Put on a response the headers of the tightest limit that counted its request.
 
         They replace any that are there, because a response object may be
-        one the app sends again and again.
+        one the app sends again and again. Where no limit counted the
+        request, as when a failed store let it through, those an earlier
+        request left there are taken off.
+
+        Args:
+            connection: The request.
+            headers: The response's headers.
+            decision: What this limit decided for the request.
         """
         style = self.limiter.header_style
+        if style is None:
+            return
         tightest = tightest_decision(connection)
-        if style is not None and tightest is not None:
+        if tightest is not None:
             headers.update(dict(style.headers(tightest)))
+            return
+        for name in style.headers(decision):
+            del headers[name]
 
 
 def _rates(rates: Sequence[object]) -> tuple[Rate, ...]:

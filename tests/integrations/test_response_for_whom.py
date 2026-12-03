@@ -142,7 +142,10 @@ def test_what_is_sent_to_someone_signed_in_is_private_whatever_the_route_keeps()
         # A copy a browser keeps is told what it was answered by, where callers differ.
         assert said(client.get("/mine"), "vary") == ["authorization", "cookie"]
         assert said(client.get("/mine", headers=ADA), "vary") == ["authorization", "cookie"]
-        assert said(client.get("/ours", headers=ADA), "vary") == []
+        # Shared here, but a browser that keeps what one caller was sent does not hand it
+        # to a request with nothing to say who it is from.
+        assert said(client.get("/ours", headers=ADA), "vary") == ["authorization", "cookie"]
+        assert said(client.get("/ours"), "vary") == []
 
 
 def test_an_endpoint_cannot_call_public_what_is_sent_to_someone_signed_in(
@@ -290,6 +293,13 @@ def test_an_entity_named_by_an_argument_has_to_be_one_that_can_name_an_entity() 
 
         @kept.users.invalidates("profile", entity="user")
         async def rename(user: User) -> None: ...
+
+    # Written as text, as every annotation is under `from __future__ import annotations`.
+    with pytest.raises(TypeError, match="entity names 'user', which is a User"):
+
+        @kept.users.cached("quoted", entity="user")
+        async def quoted(user: "User") -> str:
+            return user.name
 
     with pytest.raises(TypeError, match="entity names 'ids', which is a list"):
 

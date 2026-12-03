@@ -47,7 +47,7 @@ Invalidate where the commit happens instead:
 
 `@ns.invalidates` is correct as-is on a function that both writes and commits before returning.
 
-The example shows where to invalidate, not where to commit. A commit in a dependency's exit code runs after the endpoint has returned. In recent FastAPI versions the response has already been sent by then, unless the dependency is declared with `entity="function"`, so a failed commit reaches no caller. Commit before returning where the caller must learn of a failed write.
+The example shows where to invalidate, not where to commit. A commit in a dependency's exit code runs after the endpoint has returned. In recent FastAPI versions the response has already been sent by then, unless the dependency is declared with `scope="function"`, so a failed commit reaches no caller. Commit before returning where the caller must learn of a failed write.
 
 Full example: [`examples/cache_after_commit.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_after_commit.py).
 

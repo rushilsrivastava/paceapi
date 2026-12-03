@@ -30,7 +30,7 @@ A cached response is never sent to a caller it was not made for:
 
 - **Per caller (default):** A request carrying a credential header gets its own cached copy, keyed on a digest of that header. Requests without credentials share one copy. This relies on the credential headers identifying the user (see the warning below).
 - **`shared=True`:** One copy for every caller the route's dependencies admit. Use it when the response is the same for everyone.
-- **`Cache-Control: private`:** Sent on every response to a request that carried a credential, on either kind of route, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route).
+- **`Cache-Control: private`:** Sent on every response the endpoint returns to a request that carried a credential, on either kind of route, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route). Two paths are not covered and are sent as they are: an `HTTPException` the endpoint raises, and a request whose method is not in `methods=`.
 - **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None`, the cache is bypassed. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
 
 Credential headers are `Authorization` and `Cookie` by default. If callers are identified by another header, list them once on the cache: `Cache(credentials=["Authorization", "X-API-Key"])` (replaces the default).
@@ -71,7 +71,7 @@ Note: FastAPI `BackgroundTasks` parameters are not executed on cache hits—avoi
 - **`ETag`:** Generated from content; matching `If-None-Match` requests receive `304 Not Modified` with an empty body.
 - **`Cache-Control`:** `client_ttl=` sets `max-age` independently of the server `ttl=`. Responses to credentialed requests add `private`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for credentialed requests.
     - Server invalidations cannot purge browser caches; only set `client_ttl=` to staleness you can tolerate.
-- **`Vary`:** Appends `vary=` headers, and the credential headers on routes without `shared=True`, to any existing `Vary` header.
+- **`Vary`:** Appends `vary=` headers to any existing `Vary` header, plus the credential headers on routes without `shared=True` and on any response to a credentialed request.
 - **`Cache-Status`** ([RFC 9211](https://www.rfc-editor.org/rfc/rfc9211)):
 
 | `Cache-Status` | Meaning |

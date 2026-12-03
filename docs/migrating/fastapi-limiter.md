@@ -47,7 +47,7 @@ Full example: [`examples/from_fastapi_limiter.py`](https://github.com/rushilsriv
 ## Behavioral differences
 
 - **Auth runs before counting:** Because `key=` is resolved as a FastAPI dependency, unauthenticated requests fail with `401` before consuming quota or touching Redis.
-- **Standard headers enabled by default:** Allowed responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (`429` includes `Retry-After`). An endpoint that returns a `Response` directly needs `RateLimitMiddleware` for them ([details](../learn/rate-limiting/headers-and-errors.md#headers-on-custom-response-and-error-responses)).
+- **Standard headers enabled by default:** Allowed responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (`429` includes `Retry-After`). A request let through by a failed store carries none. An endpoint that returns a `Response` directly needs `RateLimitMiddleware` for them ([details](../learn/rate-limiting/headers-and-errors.md#headers-on-custom-response-and-error-responses)).
 - **Trusted proxy & IPv6 safety:** Unlike naive `X-Forwarded-For` header reads, `ClientIP` only trusts `X-Forwarded-For` from explicitly listed `trusted_proxies` and groups IPv6 clients by `/64` ([Keys](../learn/rate-limiting/keys.md)).
 - **Built-in resilience:** `store_timeout`, circuit-breaker `store_cooldown`, and `fallback=MemoryStore()` protect your API during Redis outages ([Failure modes](../learn/rate-limiting/failure-modes.md)).
 - **WebSocket support without manual bucket wiring:** Connection handshakes and message loops use the same `Limiter` and `Meter` APIs.
