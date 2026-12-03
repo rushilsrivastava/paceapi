@@ -132,8 +132,11 @@ class KeptRoute:
             `None`, and what it takes to keep what the endpoint makes of
             it, for [`keep`][paceapi.integrations._kept_route.KeptRoute.keep].
         """
-        target = self._for(request, given)
-        if target is not None and not target.backend.enabled:
+        # Read once. Read again further on, it may have been turned on meanwhile, and a
+        # caller taken as known while it was off would then be kept for.
+        on = self._handle.backend.enabled
+        target = self._for(request, given, on=on)
+        if target is not None and not on:
             # The cache is off: the endpoint answers, as for a request nothing is kept for.
             target.backend.tell((target.name, target.entity, self._resource), "skip")
             target = None
@@ -180,16 +183,15 @@ class KeptRoute:
         )
         return self._sent(kept, request, out, asking.come, stored=stored, made=made)
 
-    def _for(self, request: Request, given: dict[str, object]) -> Handle | None:
+    def _for(self, request: Request, given: dict[str, object], *, on: bool) -> Handle | None:
         """The handle of whoever a request is about, or `None` for a request nothing is kept for.
 
         That is a signed request that nothing tells from another caller's,
-        on a route that keeps each caller's own; and one that is about
-        nobody, on a route with an entity.
+        on a route that keeps each caller's own while the cache is `on`;
+        and one that is about nobody, on a route with an entity.
         """
         about = (self._handle.name, None, self._resource)
-        apart = self._said.shared or not self._handle.backend.enabled
-        if not apart and self._said.caller(request).apart is None:
+        if on and not self._said.shared and self._said.caller(request).apart is None:
             # Kept, it would be sent to the next caller who signed in the same way.
             self._tell_why()
             self._handle.backend.tell(about, "skip")
@@ -212,9 +214,9 @@ class KeptRoute:
                 "what identifies a caller. To cache a response for each caller, name the "
                 "request headers your callers sign in with, such as "
                 'Cache(credentials=["Authorization", "Cookie"]), or use Starlette\'s '
-                "AuthenticationMiddleware with a user class that has an identity. To cache "
-                "one response for every caller, pass shared=True to @response. This is "
-                "logged once for each route.",
+                "AuthenticationMiddleware with a user class whose identity is a string, an "
+                "integer or a UUID. To cache one response for every caller, pass "
+                "shared=True to @response. This is logged once for each route.",
                 self._owner,
             )
 

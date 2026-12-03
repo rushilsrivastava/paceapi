@@ -1,5 +1,6 @@
 """Who a request is from, as far as a route that keeps responses can tell."""
 
+import uuid
 from collections.abc import Sequence
 from typing import Final, NamedTuple
 
@@ -31,12 +32,14 @@ def signed_in_user(connection: HTTPConnection) -> object | None:
     """The user the app's authentication has for a request, or `None` if nobody is signed in.
 
     The user is what Starlette's `AuthenticationMiddleware` sets. Anything
-    but `False` for `is_authenticated` counts as signed in. A user class
-    that made it a method is taken to be: read as signed out, its users
-    would be sent what is kept for anyone.
+    but `False` for `is_authenticated` counts as signed in: a user class
+    that made it a method, and a user of another kind that does not say.
+    Read as signed out, such a user would be sent what is kept for anyone.
     """
     user: object = connection.scope.get("user")
-    return None if getattr(user, "is_authenticated", False) is False else user
+    if user is None:
+        return None
+    return None if getattr(user, "is_authenticated", True) is False else user
 
 
 def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) -> Caller:
@@ -66,12 +69,16 @@ def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) 
 def _identity(user: object) -> str | None:
     """What identifies a user, or `None` for one whose class does not say.
 
-    Its `display_name` is not asked for instead: two users may share one,
+    It is text, a whole number or a UUID, as an entity is. Anything else
+    has no text that is one user's alone: a method reads as where its
+    object is in memory, which the next user's may be too. A user's
+    `display_name` is not asked for instead: two users may share one,
     and here it would be all that keeps their responses apart.
     """
     try:
         name: object = getattr(user, "identity", None)
     except NotImplementedError:  # what Starlette's own base class does
         return None
-    text = "" if name is None else str(name)
-    return text or None
+    if isinstance(name, bool) or not isinstance(name, (str, int, uuid.UUID)):
+        return None
+    return str(name) or None

@@ -36,9 +36,13 @@ class ResponseCacheMiddleware:
     `Authorization` or `Cookie` by default, is passed through to the app,
     and nothing is read or stored for it. So is a request that Starlette's
     `AuthenticationMiddleware` has authenticated, when that middleware
-    runs before this one. A request served from the cache
-    reaches nothing in the app, including a limit on its route: a limit
-    that must count every request goes outside this middleware.
+    runs before this one. When it runs after this one, the response to a
+    request it authenticated is not stored, but that request can still be
+    served a response cached for anonymous requests: put
+    `AuthenticationMiddleware` outside this middleware. A request served
+    from the cache reaches nothing in the app, including a limit on its
+    route: a limit that must count every request goes outside this
+    middleware.
 
     - **Callers are identified only by the credential headers:** If your
       app identifies callers by anything else, such as an `X-API-Key`
@@ -214,7 +218,7 @@ class ResponseCacheMiddleware:
             await self._telling(answer)(scope, receive, send)
 
         passed = self._passed(asking.come)
-        held = Held(send, self._most, passed, self._worth_holding(whose), whole)
+        held = Held(send, self._most, passed, self._worth_holding(whose, request), whole)
         await self._app(scope, receive, held.send)
         await held.over()
 
@@ -250,11 +254,15 @@ class ResponseCacheMiddleware:
         return response
 
     def _worth_holding(
-        self, whose: str | None
+        self, whose: str | None, request: Request
     ) -> Callable[[Message, Sequence[tuple[str, str]]], bool]:
         """Make what says, from how a response starts, whether it could be kept at all."""
 
         def could_be_kept(start: Message, headers: Sequence[tuple[str, str]]) -> bool:
+            if whose is None and signed_in_user(request) is not None:
+                # Authenticated inside this middleware, after the request was looked
+                # for. Kept, what was made for that user would be sent to everyone.
+                return False
             if start.get("trailers") or not may_be_kept(
                 start["status"], headers, for_one=whose is not None, varying=self._varying
             ):

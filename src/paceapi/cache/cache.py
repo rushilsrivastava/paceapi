@@ -120,9 +120,12 @@ class Cache:
             stores a separate copy for each caller whose request carries
             one of them. List every such header: a request that carries
             none of them is treated as not signed in, and shares the copy
-            cached for anonymous requests. With `None`, a request that carries
-            `Authorization` or `Cookie` is not cached by such a route,
-            unless Starlette's `AuthenticationMiddleware` has
+            cached for anonymous requests. The list is also the default
+            for the requests that
+            [`ResponseCacheMiddleware`][paceapi.integrations.starlette.ResponseCacheMiddleware]
+            passes through to the app. With `None`, a request that
+            carries `Authorization` or `Cookie` is not cached by such a
+            route, unless Starlette's `AuthenticationMiddleware` has
             authenticated it as a user with an `identity`.
 
     Raises:

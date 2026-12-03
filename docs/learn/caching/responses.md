@@ -38,7 +38,7 @@ A cached response is never sent to a caller it was not made for. A request is si
 - **Signed in, caller unknown (default):** The request is not cached. The endpoint runs, and a warning is logged once per route.
 - **Signed in, caller known:** The request gets its own cached copy. The cache knows the caller in two cases:
     - **`Cache(credentials=[...])`:** You name the request headers your callers sign in with. Copies are keyed on a digest of those headers' values. This relies on the headers identifying the user (see the warning below).
-    - **Starlette authentication:** `AuthenticationMiddleware` has authenticated the request and the user has an `identity`. Nothing needs configuring. The identity is part of the key, in addition to the credential headers.
+    - **Starlette authentication:** `AuthenticationMiddleware` has authenticated the request and the user's `identity` is a string, an integer or a UUID. No `credentials=` is needed. The identity is part of the key, in addition to the credential headers.
 - **`shared=True`:** One copy for every caller the route's dependencies admit. Use it when the response is the same for everyone.
 - **`Cache-Control: private`:** Sent on every response the endpoint returns to a signed-in request, on either kind of route and whether or not it was cached, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route). Two paths are not covered and are sent as they are: an `HTTPException` the endpoint raises, and a request whose method is not in `methods=`.
 - **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None`, the cache is bypassed. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
@@ -55,7 +55,7 @@ List every header a caller can sign in with. A request that carries none of them
 --8<-- "tests/examples/test_cache_options.py:credentials"
 ```
 
-With Starlette's `AuthenticationMiddleware`, the cache reads `request.user.identity` and needs no `credentials=`. Starlette's `BaseUser` does not define `identity`, so give your user class one:
+With Starlette's `AuthenticationMiddleware`, the cache reads `request.user.identity` and needs no `credentials=`. Starlette's `BaseUser` does not define `identity`, so give your user class an `identity` property that returns a string, an integer or a UUID. A user without one is not cached:
 
 ```python
 --8<-- "tests/examples/test_cache_options.py:authenticated-user"
@@ -126,7 +126,7 @@ Responses are cached for the namespace's TTL unless the route passes `ttl=`:
 | `paceapi; fwd=miss; stored` | Computed by endpoint and stored |
 | `paceapi; fwd=miss` | Computed by endpoint, not cacheable |
 | `paceapi; fwd=request; stored` | Recomputed due to client `no-cache` and stored |
-| `paceapi; fwd=bypass` | Cache skipped (e.g., client `no-store`, or `entity=` evaluated to `None`) |
+| `paceapi; fwd=bypass` | Cache skipped (e.g., client `no-store`, `entity=` evaluated to `None`, or a signed-in request whose caller the cache does not know) |
 
 ## Client cache directives
 
@@ -155,7 +155,7 @@ Full example: [`examples/cache_middleware.py`](https://github.com/rushilsrivasta
 
 Key differences from `@ns.response`:
 
-- **Runs before the app:** Requests with `Authorization` or `Cookie` bypass the middleware by default. So does a request Starlette's `AuthenticationMiddleware` has authenticated, when that middleware is added after this one and so runs first. `credentials=` defaults to the cache's; pass a full replacement list to override it for this middleware. For a fully public site whose only cookies are ones your pages never read, pass `credentials=[]`; otherwise every browser carrying any cookie bypasses the cache.
+- **Runs before the app:** Requests with `Authorization` or `Cookie` bypass the middleware by default. So does a request Starlette's `AuthenticationMiddleware` has authenticated, when that middleware is added after this one and so runs first. If it runs inside this middleware instead, the response to a request it authenticated is not stored, but that request can still be served a response cached for anonymous requests. `credentials=` defaults to the cache's; pass a full replacement list to override it for this middleware. For a fully public site whose only cookies are ones your pages never read, pass `credentials=[]`; otherwise every browser carrying any cookie bypasses the cache.
 - **Bypassed routes skip route dependencies:** Place rate limits that must count cache hits *outside* `ResponseCacheMiddleware` (see [Middleware order](../traffic/together.md#with-a-response-cache)).
 - **Keying & methods:** Keys on scheme, host, path, query, and `vary=`. Caches `GET` only (`HEAD` passes through). Adds `vary=` and `credentials=` headers to response `Vary`.
 - **Buffering:** Buffers cacheable responses up to `max_body` (1 MiB default). Event streams, uncacheable statuses/headers, and bodies exceeding `max_body` stream through unbuffered. Non-SSE streaming responses and responses with background tasks under `max_body` *are* cached (background tasks do not rerun on hits).
