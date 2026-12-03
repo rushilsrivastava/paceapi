@@ -20,17 +20,14 @@ Async-native, strictly typed (pyright and mypy), zero global state, and one requ
 ## Installation
 
 ```bash
-pip install "paceapi>=0.1.0a1"
+pip install paceapi
 ```
 
 With [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv add "paceapi>=0.1.0a1"
+uv add paceapi
 ```
-
-> Until `0.1.0a1` is published to PyPI, install directly from GitHub:
-> `pip install git+https://github.com/rushilsrivastava/paceapi`
 
 ### Optional extras
 
