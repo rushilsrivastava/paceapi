@@ -20,7 +20,7 @@ Two requests coalesce only when both are `GET` requests (without a body) matchin
 
 - Scheme, host, path, query string, and `Origin` header
 - **`credentials=`** headers (`Authorization`, `Cookie` by default) so authenticated callers only coalesce with their own concurrent requests
-- **The signed-in user**, where Starlette's `AuthenticationMiddleware` runs before coalescing ([Signed-in users](#signed-in-users))
+- **The signed-in user and the request's scopes**, where Starlette's `AuthenticationMiddleware` runs before coalescing ([Signed-in users](#signed-in-users))
 - **`vary=`** headers (e.g., `Accept-Language`)
 - Conditional and range headers (`If-None-Match`, `If-Modified-Since`, `Range`)
 
@@ -46,8 +46,8 @@ If the downstream response includes its own `Vary` header, it is only shared wit
 
 A response made for a user that Starlette's `AuthenticationMiddleware` signed in is sent only to that user's own requests. How that is enforced depends on which middleware runs first:
 
-- **Authentication outside coalescing (recommended):** The user is known when a request is matched. Requests coalesce only when they come from the same user with the same scopes, whatever their headers carry. Two users behind one gateway token are two callers.
-- **Authentication inside coalescing:** The user is not known when a request is matched. A response made for a signed-in user is not shared, so signed-in requests wait for the leader's response to start and then reach the app themselves. Anonymous requests still coalesce.
+- **Authentication outside coalescing (recommended):** The user is known when a request is matched. Requests coalesce only when authentication gave them the same user and the same scopes, whatever their headers carry. Two users behind one gateway token are two callers.
+- **Authentication inside coalescing:** The user is not known when a request is matched, so requests are matched on their headers alone. A response made for a signed-in user is not shared: the requests waiting on it reach the app themselves once it starts. A response made for nobody is still shared, including with a request that authentication would have signed in. A middleware between the two that copies the scope hides the user from coalescing.
 
 Add `AuthenticationMiddleware` after `CoalescingMiddleware`, so that it runs first:
 
@@ -55,7 +55,7 @@ Add `AuthenticationMiddleware` after `CoalescingMiddleware`, so that it runs fir
 --8<-- "tests/examples/test_traffic_options.py:coalescing-authentication"
 ```
 
-The user's `identity` must be a string, an integer or a UUID, and its scopes must be strings. A request from any other signed-in user always reaches the app. Starlette's `SimpleUser` has no `identity`, so give your user class one:
+The user's `identity` must be a string, an integer or a UUID, and the scopes must be strings. A request with any other user or scopes always reaches the app. Users of two classes are two callers, even with the same `identity`. Starlette's `SimpleUser` has no `identity`, so give your user class one:
 
 ```python
 --8<-- "tests/examples/test_traffic_options.py:coalescing-user"

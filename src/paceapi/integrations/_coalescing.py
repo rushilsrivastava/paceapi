@@ -12,7 +12,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from paceapi._headers import names_of_headers
 from paceapi.cache._http import directives
-from paceapi.integrations._callers import user_apart
+from paceapi.integrations._callers import signed_in_user, user_apart
 from paceapi.integrations._copies import Asking, Passing, Shared
 from paceapi.integrations._response_options import whole_bytes
 
@@ -68,14 +68,17 @@ class CoalescingMiddleware:
       the peer address of the connection, is not distinguished here: do
       not coalesce such routes.
     - **A signed-in user receives only that user's responses:** This
-      applies to the user Starlette's `AuthenticationMiddleware` sets.
-      Where it runs outside this middleware, two requests match only
-      when they are from the same user with the same scopes. A request
-      from a user whose `identity` is not a string, an integer or a
-      UUID, or whose scopes are not strings, always reaches the app.
-      Where it runs inside this middleware, a response made for a
-      signed-in user is never shared, so signed-in requests wait and
-      then reach the app themselves: put authentication outside.
+      applies to the user and the scopes Starlette's
+      `AuthenticationMiddleware` sets. Where it runs outside this
+      middleware, two requests match only when it gave both the same
+      user and the same scopes. A request from a user whose `identity`
+      is not a string, an integer or a UUID, or whose scopes are not
+      strings, always reaches the app. Where it runs inside this
+      middleware, requests are matched on their headers alone, and a
+      response made for a signed-in user is not shared. A request that
+      would have been signed in can still receive a response made for
+      nobody, and a middleware between the two that copies the scope
+      hides the user: put authentication outside.
     - **Waiters do not run the app:** A waiting request does not reach
       the route's dependencies or a limit on the route, which counts
       only the one request that reached it. Per-request response headers,
@@ -208,8 +211,8 @@ class CoalescingMiddleware:
             return None
         whose = user_apart(HTTPConnection(scope))
         if whose is None:
-            # Signed in, and as whom nothing here can tell: what is made for this user
-            # could be handed to another, so it is this request's alone.
+            # Whom it is from, or what it may do, nothing here can tell: what is made
+            # for it could be handed to another, so it is this request's alone.
             return None
         return (
             # What one event loop is waiting on cannot be waited on from another, as a
@@ -222,7 +225,8 @@ class CoalescingMiddleware:
             # As it was sent, where the server says: an app can tell `a%2Fb` from `a/b`.
             scope.get("raw_path"),
             scope.get("query_string", b""),
-            # The user the app's authentication has for it, where that ran before this.
+            # The user and the scopes the app's authentication has for it, where that
+            # ran before this.
             whose,
             *(tuple(headers.getlist(name)) for name in self._told_by),
         )
@@ -245,13 +249,15 @@ class CoalescingMiddleware:
 
         def unchanged() -> bool:
             # Asked when the response starts. Authentication that runs after this
-            # middleware has signed the request in by then, and an endpoint may have
-            # signed it in or out: what was made for that user is not for whoever
-            # matched the request as it came.
+            # middleware has signed the request in by then, or said what it may do,
+            # and an endpoint may have signed it in or out: what was made for that
+            # user is not for whoever matched the request as it came.
             return user_apart(HTTPConnection(scope)) == whose
 
-        # An empty credential names nobody. A signed-in user is one caller without one.
-        for_one = bool(whose) or any(headers.get(name) for name in self._credentials)
+        # An empty credential names nobody. A signed-in user is one caller without
+        # one. What a request may do is not who it is from: two keys may do the same.
+        signed_in = signed_in_user(HTTPConnection(scope)) is not None
+        for_one = signed_in or any(headers.get(name) for name in self._credentials)
         passing = Passing(
             send, asking, decide, headers, for_one=for_one, most=self._most, unchanged=unchanged
         )

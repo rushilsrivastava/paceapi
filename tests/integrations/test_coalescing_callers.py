@@ -6,10 +6,15 @@ from collections.abc import Mapping
 import httpx
 import pytest
 from starlette.applications import Starlette
-from starlette.authentication import AuthenticationBackend, UnauthenticatedUser
+from starlette.authentication import (
+    AuthCredentials,
+    AuthenticationBackend,
+    BaseUser,
+    UnauthenticatedUser,
+)
 from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
@@ -26,6 +31,7 @@ from tests.integrations.test_response_callers import (
     Mixed,
     NamedByTheGateway,
     Unnamed,
+    Unsaid,
 )
 
 pytestmark = pytest.mark.anyio
@@ -70,6 +76,34 @@ def a_site(
     return Starlette(routes=[Route(ME, me)], middleware=order)
 
 
+class Staff(Member):
+    """A member of staff, known by the number staff are given."""
+
+    @property
+    def identity(self) -> str:
+        return self.name.partition("-")[2]
+
+
+class Client(Staff):
+    """A client, known by the number clients are given: the same numbers, over again."""
+
+
+class StaffAndClients(AuthenticationBackend):
+    """Authentication with a user class for staff and another for clients."""
+
+    async def authenticate(self, conn: HTTPConnection) -> tuple[AuthCredentials, BaseUser]:
+        name = conn.headers["x-user"]
+        user = Staff if name.startswith("staff") else Client
+        return AuthCredentials(["authenticated"]), user(name)
+
+
+class AllowedAsNobody(AuthenticationBackend):
+    """Authentication that says what a request may do and not who it is from, as a key's may."""
+
+    async def authenticate(self, conn: HTTPConnection) -> tuple[AuthCredentials, BaseUser]:
+        return AuthCredentials(conn.headers.get("x-allowed", "").split()), UnauthenticatedUser()
+
+
 def from_(name: str, **more: str) -> dict[str, str]:
     """The headers of a request the gateway passes on for a user."""
     return {**GATEWAY, "X-User": name, **more}
@@ -79,9 +113,12 @@ def told(answers: list[httpx.Response]) -> list[str]:
     return [answer.text for answer in answers]
 
 
-async def test_two_users_behind_one_gateway_token_are_not_sent_one_response() -> None:
+@pytest.mark.parametrize("user", [Member, Unsaid])
+async def test_two_users_behind_one_gateway_token_are_not_sent_one_response(
+    user: type[Member],
+) -> None:
     door = Door()
-    app = a_site(door, first="coalescing")
+    app = a_site(door, first="coalescing", backend=NamedByTheGateway(user))
     ada = asyncio.create_task(asking(app, ME, **from_("ada")))
     await until(lambda: door.inside == 1)
     grace = asyncio.create_task(asking(app, ME, **from_("grace")))
@@ -93,9 +130,12 @@ async def test_two_users_behind_one_gateway_token_are_not_sent_one_response() ->
     assert door.inside == 2
 
 
-async def test_where_authentication_runs_first_two_users_are_two_callers() -> None:
+@pytest.mark.parametrize("user", [Member, Unsaid])
+async def test_where_authentication_runs_first_two_users_are_two_callers(
+    user: type[Member],
+) -> None:
     door = Door()
-    app = a_site(door, first="authentication")
+    app = a_site(door, first="authentication", backend=NamedByTheGateway(user))
     ada = asyncio.create_task(asking(app, ME, **from_("ada")))
     grace = asyncio.create_task(asking(app, ME, **from_("grace")))
     await until(lambda: door.inside == 2)  # neither waited for the other
@@ -134,6 +174,19 @@ async def test_the_account_numbered_5_is_not_the_one_whose_key_is_5() -> None:
     staff = asyncio.create_task(asking(app, ME, **from_("staff-5")))
     client = asyncio.create_task(asking(app, ME, **from_("client-5")))
     await until(lambda: door.inside == 2)
+    door.open.set()
+    assert told([*await staff, *await client]) == [
+        "staff-5: authenticated",
+        "client-5: authenticated",
+    ]
+
+
+async def test_staff_numbered_5_is_not_the_client_numbered_5() -> None:
+    door = Door()
+    app = a_site(door, first="authentication", backend=StaffAndClients())
+    staff = asyncio.create_task(asking(app, ME, **from_("staff-5")))
+    client = asyncio.create_task(asking(app, ME, **from_("client-5")))
+    await until(lambda: door.inside == 2)  # one identity, and two classes of user
     door.open.set()
     assert told([*await staff, *await client]) == [
         "staff-5: authenticated",
@@ -219,4 +272,41 @@ async def test_what_is_private_is_not_shared_among_requests_from_nobody() -> Non
     await asyncio.sleep(0.01)
     door.open.set()
     assert told(await both) == ["nobody: ", "nobody: "]
+    assert door.inside == 2
+
+
+async def test_requests_from_nobody_allowed_different_things_are_two_callers() -> None:
+    door = Door()
+    app = a_site(door, first="authentication", backend=AllowedAsNobody())
+    allowed = asyncio.create_task(asking(app, ME, **GATEWAY, **{"X-Allowed": "reports"}))
+    other = asyncio.create_task(asking(app, ME, **GATEWAY))
+    await until(lambda: door.inside == 2)  # what one may see is not what the other may
+    door.open.set()
+    assert told([*await allowed, *await other]) == ["nobody: reports", "nobody: "]
+
+
+async def test_what_a_request_from_nobody_is_allowed_is_not_who_it_is_from() -> None:
+    door = Door()
+    app = a_site(
+        door, first="authentication", backend=AllowedAsNobody(), said={"Cache-Control": "private"}
+    )
+    # Allowed the same, and by two keys for all that is known: what is private is one's.
+    both = asyncio.create_task(asking(app, ME, ME, **{"X-Allowed": "reports"}))
+    await until(lambda: door.inside == 1)
+    await asyncio.sleep(0.01)
+    door.open.set()
+    assert told(await both) == ["nobody: reports", "nobody: reports"]
+    assert door.inside == 2
+
+
+async def test_where_coalescing_runs_first_what_was_made_under_a_scope_is_not_shared() -> None:
+    door = Door()
+    app = a_site(door, first="coalescing", backend=AllowedAsNobody())
+    allowed = asyncio.create_task(asking(app, ME, **GATEWAY, **{"X-Allowed": "reports"}))
+    await until(lambda: door.inside == 1)
+    other = asyncio.create_task(asking(app, ME, **GATEWAY))
+    await asyncio.sleep(0.01)
+    assert door.inside == 1  # nothing the middleware has seen tells them apart: it waits
+    door.open.set()
+    assert told([*await allowed, *await other]) == ["nobody: reports", "nobody: "]
     assert door.inside == 2
