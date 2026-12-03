@@ -3,7 +3,7 @@
 import asyncio
 import time
 from collections.abc import Coroutine, Sequence
-from typing import Final, final
+from typing import TYPE_CHECKING, Final, final
 
 from paceapi._flight import Flight
 from paceapi.cache._locks import About, Locks
@@ -13,6 +13,9 @@ from paceapi.cache._told import Told
 from paceapi.clock import Clock
 from paceapi.observe import CacheErrorSource, CacheObserver, CacheOperation, CacheOutcome
 from paceapi.stores.caching import CacheStore
+
+if TYPE_CHECKING:
+    from paceapi.cache._values import Unwritten
 
 _RETRY_REFRESH: Final = 5.0
 """How many seconds a value is left alone after loading it again behind has failed,
@@ -74,7 +77,7 @@ class Backend:
         # The clock is looked up each time it is read, so that it is this module's.
         self._told = Told(observers, lambda: monotonic())  # noqa: PLW0108 - looked up when called
         # Loads in flight, by the value's key, its stamp and the tokens its caller saw.
-        self.flight: Flight[Flying, bytes] = Flight()
+        self.flight: Flight[Flying, bytes | Unwritten] = Flight()
         self.refreshing: set[Flying] = set()
         # When loading a value again behind last failed, by the value's key, oldest first.
         self._not_refreshed: dict[str, float] = {}

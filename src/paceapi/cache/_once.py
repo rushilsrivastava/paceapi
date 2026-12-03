@@ -7,7 +7,7 @@ from typing import Final
 
 from paceapi.cache._backend import Backend
 from paceapi.cache._names import Place, lock_name
-from paceapi.cache._values import Codec
+from paceapi.cache._values import Codec, Unwritten
 
 _FIRST_LOOK: Final = 0.02
 """How many seconds a caller waits before it first looks again for a value being made."""
@@ -17,8 +17,10 @@ _LONGEST_LOOK: Final = 0.2
 
 monotonic = time.monotonic
 
-type Keep = Callable[[tuple[str, ...] | None], Awaitable[bytes]]
-"""What makes a value and keeps it under the tokens its caller saw, or only makes it."""
+type Keep = Callable[[tuple[str, ...] | None], Awaitable[bytes | Unwritten]]
+"""What makes a value and keeps it under the tokens its caller saw, or only makes it.
+
+It gives the value as it is kept, or what the serializer would not write."""
 
 
 def reads(codec: Codec, data: bytes) -> bool:
@@ -32,7 +34,7 @@ def reads(codec: Codec, data: bytes) -> bool:
 
 async def made_once(
     backend: Backend, where: Place, codec: Codec, seen: tuple[str, ...], keep: Keep
-) -> bytes:
+) -> bytes | Unwritten:
     """Make a value under the store's lock, or wait for whoever holds it to.
 
     The lock is a courtesy between processes and never a promise. A caller
@@ -50,7 +52,7 @@ async def made_once(
         keep: What makes the value and keeps it.
 
     Returns:
-        The value as it is kept.
+        The value as it is kept, or what the serializer would not write.
     """
     if not backend.enabled:
         return await keep(seen)  # turned off since the look: no lock, and nothing is kept
@@ -97,7 +99,7 @@ async def made_again(  # noqa: PLR0913 - what made_once takes, and when a value 
     keep: Keep,
     *,
     due: Callable[[float], bool],
-) -> bytes:
+) -> bytes | Unwritten:
     """Make a value again behind the one running out, by whoever has the lock for it.
 
     Another process may have made it again between this one's look and its
@@ -113,7 +115,7 @@ async def made_again(  # noqa: PLR0913 - what made_once takes, and when a value 
             should be made again.
 
     Returns:
-        The value as it is kept.
+        The value as it is kept, or what the serializer would not write.
     """
     data, _, left = await backend.read(where)
     if data is not None and reads(codec, data) and not due(left):

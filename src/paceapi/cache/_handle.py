@@ -16,21 +16,33 @@ from paceapi.cache._names import (
     resource_token,
 )
 from paceapi.cache._once import made_again, made_once
-from paceapi.cache._values import Codec, Keeping, lifetime
+from paceapi.cache._values import Codec, Keeping, Unwritten, lifetime
 
 
-def _written(codec: Codec, value: object, unwritten: list[Exception]) -> bytes:
-    """Write a value a function made, noting an error that is the serializer's.
+def _written(codec: Codec, value: object) -> bytes | Unwritten:
+    """Write a value a function made, or say that the serializer would not.
 
-    Whoever waits for the value is handed the error either way. Where the
-    value was made behind a call, an observer is told which of the two
-    failed.
+    The error is handed on, not raised. A load is shared by everyone who
+    asks for its value meanwhile, and one of them may be a load behind a
+    call, which tells an observer whether the function or the serializer
+    failed. Raised, the two could not be told apart by whoever did not
+    begin the load.
     """
     try:
         return codec.pack(value)
-    except Exception as error:
-        unwritten.append(error)
-        raise
+    except Exception as error:  # noqa: BLE001 - raised by whoever waits, or told to the observers
+        return Unwritten(error)
+
+
+def _kept(made: bytes | Unwritten) -> bytes:
+    """What a load made, as it is kept.
+
+    Raises:
+        Exception: Whatever the serializer raised, if it would not write the value.
+    """
+    if isinstance(made, Unwritten):
+        raise made.error
+    return made
 
 
 class Found(NamedTuple):
@@ -169,11 +181,10 @@ class Handle:
         self, where: Place, codec: Codec, times: "Times", make: Callable[[], Awaitable[object]]
     ) -> object:
         """Get a value, making and keeping it first if there is none."""
-        unwritten: list[Exception] = []
 
-        async def keep(seen: tuple[str, ...] | None) -> bytes:
-            made = _written(codec, await make(), unwritten)
-            if seen is not None:
+        async def keep(seen: tuple[str, ...] | None) -> bytes | Unwritten:
+            made = _written(codec, await make())
+            if seen is not None and isinstance(made, bytes):
                 # Written under the tokens seen before the value was made, so that an
                 # invalidation in the meantime leaves it out of date and it is not
                 # kept. If the store could not be read there are none to go by.
@@ -186,19 +197,19 @@ class Handle:
             # The store could not be read. Without the tokens there is no telling this
             # question from one asked before an invalidation, so nobody else's load
             # will do: this caller makes the value for itself, as with no cache at all.
-            return codec.unpack(await keep(None))
+            return codec.unpack(_kept(await keep(None)))
         seen = found.seen
         # Whoever asks for the same value before a load is over waits for it. The tokens
         # are part of what "the same" means: someone who asks after an invalidation saw
         # other tokens, and is not handed what was loading before it.
         flying = (where.key, codec.stamp, seen)
 
-        async def load() -> bytes:
+        async def load() -> bytes | Unwritten:
             if not times.lock:
                 return await keep(seen)
             return await made_once(self.backend, where, codec, seen, keep)
 
-        async def again() -> bytes:
+        async def again() -> bytes | Unwritten:
             if not times.lock:
                 return await keep(seen)
             return await made_again(
@@ -212,7 +223,7 @@ class Handle:
 
         if not found.there:
             made, _ = await self.backend.flight.run(flying, load)
-            return codec.unpack(made)
+            return codec.unpack(_kept(made))
         if (
             times.due(found.fresh_for, self.how.spread)
             and flying not in self.backend.refreshing
@@ -222,16 +233,15 @@ class Handle:
             # meantime finds it being seen to, and begins nothing.
             self.backend.refreshing.add(flying)
             lock = lock_name(where, seen) if times.lock else ""
-            self.backend.spawn(self._behind(where, flying, again, lock, unwritten))
+            self.backend.spawn(self._behind(where, flying, again, lock))
         return found.value
 
     async def _behind(
         self,
         where: Place,
         flying: Flying,
-        load: Callable[[], Awaitable[bytes]],
+        load: Callable[[], Awaitable[bytes | Unwritten]],
         lock: str,
-        unwritten: list[Exception],
     ) -> None:
         """Make a value again behind the call that was served the one running out.
 
@@ -239,8 +249,8 @@ class Handle:
         is told to the observers. `lock` names the store's lock to make it
         under, and is empty for none. A process that does not get the lock
         leaves the value to the one that did, and for a while does not ask
-        again. `unwritten` is where `load` puts an error that is the
-        serializer's: any other is the function's.
+        again. The load may be one a caller began, which this one joined:
+        what it comes to says whether the serializer failed, whoever began it.
         """
         held: str | None = ""
         try:
@@ -251,10 +261,11 @@ class Handle:
                 if held is None:
                     self.backend.put_off(where.key)
                     return
-            await self.backend.flight.run(flying, load)
+            made, _ = await self.backend.flight.run(flying, load)
+            if isinstance(made, Unwritten):
+                self.backend.not_refreshed(where, made.error, "serializer")
         except Exception as error:  # noqa: BLE001 - told, and the old value goes on
-            refused = any(error is each for each in unwritten)
-            self.backend.not_refreshed(where, error, "serializer" if refused else "function")
+            self.backend.not_refreshed(where, error, "function")
         finally:
             self.backend.refreshing.discard(flying)
             if held:
