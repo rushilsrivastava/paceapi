@@ -5,17 +5,12 @@ Attach a rate limit to a FastAPI route and inspect the response headers.
 ## Installation
 
 ```bash
-pip install "paceapi>=0.1.0a1"
+pip install paceapi
 ```
 
-Or with uv: `uv add "paceapi>=0.1.0a1"`. Specifying the pre-release version allows pip and uv to resolve the alpha build.
+Or with uv: `uv add paceapi`.
 
 Requirements: Python 3.12+, Starlette 0.44+ (installed automatically), and FastAPI 0.115.7+ if using FastAPI dependencies.
-
-!!! note "Installing before PyPI release"
-
-    Until `0.1.0a1` is published to PyPI, install directly from GitHub:
-    `pip install git+https://github.com/rushilsrivastava/paceapi`.
 
 ## Limiting a route
 

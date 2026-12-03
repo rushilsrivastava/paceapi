@@ -90,6 +90,7 @@ Use [`RedisStore`][paceapi.stores.redis.RedisStore] (`pip install "paceapi[redis
 See [Rate limiting → Stores](../rate-limiting/stores.md#redis-and-valkey) for shared client ownership, connection-pool queueing, ACLs, and supported Redis/Valkey versions. Cache-specific notes:
 
 - **Round trips:** Single-node Redis executes reads and writes in 1 Lua script round trip. Redis Cluster requires additional commands because cache/namespace/entity tokens may live on different hash slots.
+- **Pool size:** A hit is 1 store call and a stored miss is 2 (a read, then a write). `RedisStore` runs at most half of the client's `max_connections` at once, never more than 64, and queues the rest, so size the pool at twice the store calls you expect in flight. redis-py's default of 100 connections allows 50 at once; a pool of 20 allows 10.
 - **Sharing a store:** One `RedisStore` instance can be shared across both `Limiter` and `Cache`. Give distinct caches different `prefix=` values if sharing a Redis database.
 - **`decode_responses=True`:** Clients created with `decode_responses=True` support JSON serialization but cannot store binary serializers like `PickleSerializer`.
 

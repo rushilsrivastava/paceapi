@@ -42,6 +42,8 @@ When the *meaning* of a cached value changes without altering its JSON shape (fo
 
 Pass the same `schema=` everywhere you obtain that namespace handle (define the namespace in one module and import it).
 
+During a rolling deploy, workers on the old and the new `schema=` write to the same keys. Each reads the other's entry as a miss and overwrites it, so the hit rate stays low until the rollout ends. `release=` keeps a separate entry for each release instead: prefer it for a change that ships with a deploy. A `persistent=True` namespace is shared across releases, so `release=` does not separate its entries: bump its `schema=` when the meaning of its values changes.
+
 ## When to use `invalidate()` vs. `purge()`
 
 Neither is needed for deploys: use `release=` and `schema=` for code/format changes, `invalidate()` for bad-data incidents, and `purge()` to reclaim memory early (see [Invalidation](invalidation.md)).
