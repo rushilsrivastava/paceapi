@@ -29,6 +29,8 @@ If your app identifies callers by another header (e.g., `X-API-Key` or `X-Forwar
 --8<-- "tests/examples/test_traffic_options.py:coalescing-credentials"
 ```
 
+Pass every option to a single `CoalescingMiddleware`. Added twice, the outer instance runs first with its own settings, so one without your `credentials=` could share a response before the other sees the request.
+
 List request headers that change the response in `vary=`, so requests that differ in them are not coalesced:
 
 ```python

@@ -651,12 +651,15 @@ def test_the_middleware_given_an_entity_keeps_responses_for_each_caller_it_names
     # Each API key gets cached responses of its own, sent as `Cache-Control: private`.
     # The app does not run on a hit, so a revoked key is still answered until its
     # responses expire: keep `ttl=` short. A request without the header is not cached.
+    # Listing the header in `credentials=` sends it as `Vary`, so a browser keeps each
+    # key's responses apart as well.
     app.add_middleware(
         ResponseCacheMiddleware,
         namespace=pages,
         resource="api",
         ttl=30,
         entity=RequestHeader("X-API-Key"),
+        credentials=["Authorization", "Cookie", "X-API-Key"],
     )
     # --8<-- [end:middleware-entity]
 
@@ -672,6 +675,7 @@ def test_the_middleware_given_an_entity_keeps_responses_for_each_caller_it_names
         assert again.json()["customer"] == "acme"
         assert again.headers["cache-status"] == f"{HIT}; ttl=30"
         assert again.headers["cache-control"] == "private"
+        assert "X-API-Key" in again.headers["vary"]
         nobody = client.get("/usage")
         assert (nobody.status_code, nobody.headers["cache-status"]) == (401, BYPASSED)
     assert db.reads == ["usage of acme", "usage of globex"]
