@@ -50,4 +50,5 @@ paceapi is opinionated, and its public API is the product.
 - The README's examples are run by `tests/test_docs.py`, and its quickstart is
   `examples/quickstart.py` copied exactly. Change them together.
 - Use Conventional Commits for commit messages and pull request titles. The
-  changelog is generated from them.
+  changelog is generated from them, so write each title as one short, plain
+  statement of what changed: `feat: support Unix socket proxies`.
