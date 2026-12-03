@@ -27,8 +27,8 @@ async def changed_at(level: str, shared: CacheStore, prefix: str) -> None:
         return Cache(TieredStore(shared, local_ttl=2.0), clock=clock, ttl=600, prefix=prefix)
 
     here_cache, there_cache = process(), process()
-    here = here_cache.namespace("user").scope(42)
-    there = there_cache.namespace("user").scope(42)
+    here = here_cache.namespace("user").entity(42)
+    there = there_cache.namespace("user").entity(42)
     made: list[int] = []
 
     async def make() -> int:

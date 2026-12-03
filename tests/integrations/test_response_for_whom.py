@@ -79,7 +79,7 @@ def test_a_route_that_tells_callers_apart_keeps_what_they_ask_for() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/scoped")
-    @kept.users.response("scoped", scope=user_id)
+    @kept.users.response("scoped", entity=user_id)
     async def scoped(user: CurrentUser) -> int:
         return kept.called()
 
@@ -117,7 +117,7 @@ def test_a_route_is_said_once_why_nothing_of_it_is_kept(caplog: pytest.LogCaptur
             client.get("/me", headers=ADA)
     (said,) = [record.getMessage() for record in caplog.records]
     assert "me()" in said
-    assert "scope=" in said
+    assert "entity=" in said
     assert "shared=True" in said
 
 
@@ -128,8 +128,8 @@ def test_private_needs_something_to_tell_one_users_response_from_the_next() -> N
     with pytest.raises(TypeError, match="private=True says a response is for one user"):
         kept.pages.response("me", private=True, vary=["Accept-Language"])  # not who it is from
     # Any of these says whose it is.
-    kept.users.response("me", private=True, scope=user_id)
-    kept.users.scope(1).response("me", private=True)
+    kept.users.response("me", private=True, entity=user_id)
+    kept.users.entity(1).response("me", private=True)
     kept.pages.response("me", private=True, key=user_name)
     kept.pages.response("me", private=True, vary=["Authorization"])
     kept.pages.response("me", private=True, vary=["Accept-Language", "cookie"])
@@ -153,7 +153,7 @@ def test_what_an_endpoint_calls_private_is_kept_only_for_one_entity() -> None:
         return kept.called()
 
     @app.get("/theirs")
-    @kept.users.response("theirs", scope=user_id)
+    @kept.users.response("theirs", entity=user_id)
     async def theirs(user: CurrentUser, response: Response) -> int:
         response.headers["Cache-Control"] = "private"
         return kept.called()

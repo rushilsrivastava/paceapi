@@ -52,7 +52,7 @@ def create_app(cache: Cache, db: Catalog) -> FastAPI:
 
     # --8<-- [start:locked]
     # Replaces `@cache(ttl="10m", lock=True, key="user:{user_id}:page:{page}")`.
-    @users.cached("items", scope="user_id", key=("user_id", "page"), lock=True)
+    @users.cached("items", entity="user_id", key=("user_id", "page"), lock=True)
     async def fetch_items(user_id: int, page: int = 1) -> list[Item]:
         return await db.list_items(user_id, page)
 
@@ -68,7 +68,7 @@ def create_app(cache: Cache, db: Catalog) -> FastAPI:
 
     # --8<-- [start:invalidate]
     # Replaces wildcard `@cache.invalidate("user:{user_id}:page:*")` with O(1) scope invalidation.
-    @users.invalidates("items", scope="user_id")
+    @users.invalidates("items", entity="user_id")
     async def save_item(user_id: int, item: Item) -> Item:
         return await db.add_item(user_id, item)
 

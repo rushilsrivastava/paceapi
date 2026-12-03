@@ -24,7 +24,7 @@ EVERYWHERE = [
 
 def handle(cache: Cache, namespace: str, entity: str | None) -> Namespace:
     found = cache.namespace(namespace)
-    return found if entity is None else found.scope(entity)
+    return found if entity is None else found.entity(entity)
 
 
 async def filled() -> Cache:
@@ -44,7 +44,7 @@ async def still_cached(cache: Cache) -> list[tuple[str, str | None, str]]:
 
 async def test_one_resource_of_one_entity() -> None:
     cache = await filled()
-    await cache.namespace("user").scope(1).invalidate("profile")
+    await cache.namespace("user").entity(1).invalidate("profile")
     assert await still_cached(cache) == [where for where in EVERYWHERE if where != EVERYWHERE[1]]
 
 
@@ -56,7 +56,7 @@ async def test_one_resource_that_belongs_to_no_entity() -> None:
 
 async def test_everything_of_one_entity() -> None:
     cache = await filled()
-    await cache.namespace("user").scope(1).invalidate()
+    await cache.namespace("user").entity(1).invalidate()
     assert await still_cached(cache) == [EVERYWHERE[0], EVERYWHERE[3], EVERYWHERE[4]]
 
 
@@ -74,7 +74,7 @@ async def test_everything_in_the_cache() -> None:
 
 async def test_what_is_set_after_an_invalidation_is_served() -> None:
     cache = await filled()
-    ada = cache.namespace("user").scope(1)
+    ada = cache.namespace("user").entity(1)
     await ada.invalidate()
     await ada.set("profile", "cached")
     assert await ada.get("profile") == "cached"
@@ -84,8 +84,8 @@ async def test_what_is_set_after_an_invalidation_is_served() -> None:
 type Invalidate = Callable[[Cache], Awaitable[None]]
 
 LEVELS: dict[str, Invalidate] = {
-    "the resource": lambda cache: cache.namespace("user").scope(1).invalidate("profile"),
-    "the entity": lambda cache: cache.namespace("user").scope(1).invalidate(),
+    "the resource": lambda cache: cache.namespace("user").entity(1).invalidate("profile"),
+    "the entity": lambda cache: cache.namespace("user").entity(1).invalidate(),
     "the namespace": lambda cache: cache.namespace("user").invalidate(),
     "the cache": lambda cache: cache.invalidate(),
 }
@@ -98,7 +98,7 @@ async def test_a_value_made_while_its_place_was_invalidated_is_not_kept_as_fresh
     # The value was worked out from what was true before the invalidation. Whoever asked
     # gets it, and nobody after them does.
     cache = Cache(clock=FrozenClock(), ttl=60)
-    ada = cache.namespace("user").scope(1)
+    ada = cache.namespace("user").entity(1)
 
     async def make() -> str:
         await LEVELS[level](cache)  # the data changed while this was being loaded
@@ -109,8 +109,8 @@ async def test_a_value_made_while_its_place_was_invalidated_is_not_kept_as_fresh
 
 
 CHANGES: dict[str, Invalidate] = {
-    "set": lambda cache: cache.namespace("user").scope(1).set("profile", "set meanwhile"),
-    "deleted": lambda cache: cache.namespace("user").scope(1).delete("profile"),
+    "set": lambda cache: cache.namespace("user").entity(1).set("profile", "set meanwhile"),
+    "deleted": lambda cache: cache.namespace("user").entity(1).delete("profile"),
 }
 
 
@@ -122,7 +122,7 @@ async def test_a_value_made_while_its_place_was_set_or_deleted_is_not_kept(
     # read before that is not kept, and what was set is still there when it arrives.
     clock = FrozenClock()
     cache = Cache(clock=clock, ttl=60)
-    ada = cache.namespace("user").scope(1)
+    ada = cache.namespace("user").entity(1)
 
     async def make() -> str:
         await CHANGES[change](cache)  # the data changed while this was being loaded
@@ -178,7 +178,7 @@ class Counting:
 
 async def test_each_thing_a_cache_does_is_one_call_to_its_store() -> None:
     store = Counting()
-    ada = Cache(store, clock=FrozenClock(), ttl=60).namespace("user").scope(1)
+    ada = Cache(store, clock=FrozenClock(), ttl=60).namespace("user").entity(1)
     await ada.set("profile", "cached")
     await ada.get("profile")
     await ada.delete("profile")
@@ -190,7 +190,7 @@ async def test_a_value_loaded_before_an_invalidation_does_not_replace_one_loaded
     # The slow load began first and ends last. What it brings is out of date, and must
     # not take the place of what was loaded since.
     cache = Cache(clock=FrozenClock(), ttl=60)
-    ada = cache.namespace("user").scope(1)
+    ada = cache.namespace("user").entity(1)
     slow_may_end = asyncio.Event()
     made: list[str] = []
 
@@ -217,10 +217,10 @@ async def test_a_value_loaded_before_an_invalidation_does_not_replace_one_loaded
 async def test_a_token_the_store_has_dropped_makes_a_miss_and_never_a_stale_hit() -> None:
     store = MemoryStore(max_cached=200)  # with room for 464 tokens that values are under
     cache = Cache(store, clock=FrozenClock(), ttl=60)
-    ada = cache.namespace("user").scope(1)
+    ada = cache.namespace("user").entity(1)
     await ada.set("profile", "cached")
     for number in range(199):  # three tokens of its own for each: more than there is room for
-        await cache.namespace(f"other-{number}").scope(number).set("anything", number)
+        await cache.namespace(f"other-{number}").entity(number).set("anything", number)
     # Her value is still in the store, and the tokens it was written under are not.
     entry, _ = await store.read("pace:c:{user:e=1}:profile", [], now=0.0)
     assert entry is not None
@@ -232,9 +232,9 @@ async def test_invalidating_removes_nothing_from_the_store_and_purging_does() ->
     cache = Cache(store, clock=FrozenClock(), ttl=60)
     users = cache.namespace("user")
     for number in range(5):
-        await users.scope(number).set("profile", "cached")
+        await users.entity(number).set("profile", "cached")
     await users.invalidate()
-    assert await users.scope(1).get("profile") is None
+    assert await users.entity(1).get("profile") is None
     assert await users.purge() == 5  # they were all still there, unreadable
     assert await store.sweep("pace:c:") == 0
 
@@ -243,7 +243,7 @@ async def test_a_purge_of_a_great_many_values_removes_them_all_and_lets_other_wo
     cache = Cache(clock=FrozenClock(), ttl=60)
     users = cache.namespace("user")
     for number in range(3203):
-        await users.scope(number % 7).set(f"thing-{number}", number)
+        await users.entity(number % 7).set(f"thing-{number}", number)
     turns = 0
 
     async def other_work() -> None:
@@ -271,7 +271,7 @@ async def test_a_purge_takes_what_is_under_its_own_level_and_nothing_else() -> N
     for namespace, entity, resource in EVERYWHERE:
         await handle(cache, namespace, entity).set(resource, "cached")
 
-    assert await cache.namespace("user").scope(1).purge() == 2
+    assert await cache.namespace("user").entity(1).purge() == 2
     assert await still_cached(cache) == [EVERYWHERE[0], EVERYWHERE[3], EVERYWHERE[4]]
     assert await cache.namespace("user").purge() == 2
     assert await still_cached(cache) == [EVERYWHERE[4]]

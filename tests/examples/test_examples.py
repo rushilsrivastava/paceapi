@@ -443,7 +443,7 @@ def test_cache_typed_gives_orders_back_as_orders() -> None:
     orders_type = cast("type[list[BaseModel]]", GenericAlias(list, (module.Order,)))
 
     async def cached() -> list[BaseModel]:
-        orders = await cache.namespace("user").scope(1).get("orders", type=orders_type)
+        orders = await cache.namespace("user").entity(1).get("orders", type=orders_type)
         assert orders is not None
         return orders
 

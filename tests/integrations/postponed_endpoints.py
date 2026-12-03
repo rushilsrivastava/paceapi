@@ -75,19 +75,19 @@ def router(cache: Cache, calls: list[str]) -> APIRouter:
     routes = APIRouter()
 
     @routes.get("/me")
-    @users.response("profile", scope=whose)
+    @users.response("profile", entity=whose)
     async def me(user: CurrentUser, q: str | None = None) -> Profile:
         calls.append("me")
         return Profile(id=user.id, bio=f"{user.name} {q}")
 
     @routes.get("/sync")
-    @users.response("sync", scope=whose)
+    @users.response("sync", entity=whose)
     def sync(user: CurrentUser) -> Profile:
         calls.append("sync")
         return Profile(id=user.id, bio="sync")
 
     @routes.get("/priced")
-    @users.response("priced", scope=whose)
+    @users.response("priced", entity=whose)
     async def priced(
         user: CurrentUser,
         price: Decimal = Depends(a_price),  # noqa: B008, FAST002 - the form that needs no readable type
@@ -97,7 +97,7 @@ def router(cache: Cache, calls: list[str]) -> APIRouter:
         return Profile(id=user.id, bio=str(price))
 
     @routes.put("/priced")
-    @users.invalidates("priced", scope=whose)
+    @users.invalidates("priced", entity=whose)
     async def reprice(
         user: CurrentUser,
         price: Decimal = Depends(a_price),  # noqa: B008, FAST002 - the form that needs no readable type
@@ -106,7 +106,7 @@ def router(cache: Cache, calls: list[str]) -> APIRouter:
         return Profile(id=user.id, bio=str(price))
 
     @routes.put("/me")
-    @users.invalidates("profile", scope=whose)
+    @users.invalidates("profile", entity=whose)
     async def change(user: CurrentUser) -> Profile:
         calls.append("change")
         return Profile(id=user.id, bio="changed")

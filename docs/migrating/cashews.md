@@ -10,12 +10,12 @@ See [Migrating to `paceapi`](index.md#general-differences-across-all-migrations)
 |---|---|
 | `cache.setup("mem://")` / `cache.setup("redis://...")` | `cache = Cache()` / `cache = Cache(RedisStore(client))` |
 | `cache.setup("mem://", prefix=...)` + secondary Redis | `Cache(TieredStore(RedisStore(client), local_ttl=...))` |
-| `@cache(ttl="10m", key="user:{user_id}")` | `@users.cached("items", scope="user_id", key=("user_id",), ttl=600)` |
+| `@cache(ttl="10m", key="user:{user_id}")` | `@users.cached("items", entity="user_id", key=("user_id",), ttl=600)` |
 | `@cache(ttl="10m", lock=True)` | `@users.cached("items", ttl=600, lock=True)` (in-process single-flight is always on; `lock=True` adds best-effort cross-process locking) |
 | `@cache.early(ttl="10m", early_ttl="3m")` | `@reports.cached("summary", ttl=600, refresh_after=420)` (note: `refresh_after` is elapsed age, not remaining TTL) |
 | `@cache.soft_fail` / stale fallback | `stale=` (stale-while-revalidate) + automatic fail-open reads |
-| `@cache.invalidate("user:{user_id}:page:*")` | `@users.invalidates("items", scope="user_id")` (O(1), no wildcard scan) |
-| `await cache.delete_match("user:1:*")` | `await users.scope(1).invalidate()` (O(1)) |
+| `@cache.invalidate("user:{user_id}:page:*")` | `@users.invalidates("items", entity="user_id")` (O(1), no wildcard scan) |
+| `await cache.delete_match("user:1:*")` | `await users.entity(1).invalidate()` (O(1)) |
 | `@cache.rate_limit(...)` | [`Limiter`](../learn/rate-limiting/first-steps.md) |
 | `@cache.circuit_breaker(...)` | Built-in `store_cooldown` on `Limiter`; [`LoadShedder`](../learn/traffic/load-shedding.md) / [`ConcurrencyLimit`](../learn/traffic/concurrency.md) for app protection |
 

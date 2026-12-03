@@ -54,7 +54,7 @@ async def test_a_value_past_its_time_is_served_while_a_new_one_is_loaded_behind_
     cache = Cache(clock=clock, observers=[listening])
     users = cache.namespace("user", ttl=60)
 
-    @users.cached("count", scope="user_id", stale=30)
+    @users.cached("count", entity="user_id", stale=30)
     async def count(user_id: int) -> int:
         return await source.load()
 
@@ -137,7 +137,7 @@ async def test_a_load_behind_that_fails_leaves_the_old_value_and_is_told(
     clock, source, listening = FrozenClock(), Source(), Listening()
     cache = Cache(clock=clock, observers=[listening])
 
-    @cache.namespace("user", ttl=60).cached("count", scope="user_id", stale=30)
+    @cache.namespace("user", ttl=60).cached("count", entity="user_id", stale=30)
     async def count(user_id: int) -> int:
         return await source.load()
 
@@ -210,7 +210,7 @@ async def test_what_was_loading_behind_when_its_place_was_invalidated_is_not_kep
     cache = Cache(clock=clock)
     users = cache.namespace("user", ttl=60)
 
-    @users.cached("count", scope="user_id", stale=30)
+    @users.cached("count", entity="user_id", stale=30)
     async def count(user_id: int) -> int:
         return await source.load()
 
@@ -218,7 +218,7 @@ async def test_what_was_loading_behind_when_its_place_was_invalidated_is_not_kep
     clock.advance(70)
     source.go = asyncio.Event()
     assert await count(1) == 1  # a load begins behind this
-    await users.scope(1).invalidate()  # and what it is reading has changed
+    await users.entity(1).invalidate()  # and what it is reading has changed
     after = asyncio.create_task(count(1))
     for _ in range(5):
         await asyncio.sleep(0)

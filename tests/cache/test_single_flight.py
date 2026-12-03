@@ -39,23 +39,23 @@ async def started(count: int = 5) -> None:
 async def test_twenty_callers_at_once_load_the_value_once() -> None:
     users = Cache(clock=FrozenClock(), ttl=60).namespace("user")
     load = Loader()
-    asking = [asyncio.create_task(users.scope(1).get_or_set("profile", load)) for _ in range(20)]
+    asking = [asyncio.create_task(users.entity(1).get_or_set("profile", load)) for _ in range(20)]
     await started()
     load.go.set()
     got = await asyncio.gather(*asking)
     assert load.begun == 1
     assert got == [{"load": 1, "name": "Ada"}] * 20
     assert len({id(value) for value in got}) == 20  # and each has a copy of its own
-    assert await users.scope(1).get("profile") == {"load": 1, "name": "Ada"}
+    assert await users.entity(1).get("profile") == {"load": 1, "name": "Ada"}
 
 
 async def test_another_entity_or_resource_is_loaded_apart() -> None:
     users = Cache(clock=FrozenClock(), ttl=60).namespace("user")
     load = Loader()
     asking = [
-        asyncio.create_task(users.scope(1).get_or_set("profile", load)),
-        asyncio.create_task(users.scope(2).get_or_set("profile", load)),
-        asyncio.create_task(users.scope(1).get_or_set("settings", load)),
+        asyncio.create_task(users.entity(1).get_or_set("profile", load)),
+        asyncio.create_task(users.entity(2).get_or_set("profile", load)),
+        asyncio.create_task(users.entity(1).get_or_set("settings", load)),
     ]
     await started()
     load.go.set()
@@ -66,16 +66,16 @@ async def test_another_entity_or_resource_is_loaded_apart() -> None:
 async def test_whoever_asks_after_an_invalidation_is_not_given_what_was_loading_before_it() -> None:
     users = Cache(clock=FrozenClock(), ttl=60).namespace("user")
     load = Loader()
-    before = asyncio.create_task(users.scope(1).get_or_set("profile", load))
+    before = asyncio.create_task(users.entity(1).get_or_set("profile", load))
     await started()
-    await users.scope(1).invalidate()  # what is being loaded was read before this
-    after = asyncio.create_task(users.scope(1).get_or_set("profile", load))
+    await users.entity(1).invalidate()  # what is being loaded was read before this
+    after = asyncio.create_task(users.entity(1).get_or_set("profile", load))
     await started()
     assert load.begun == 2
     load.go.set()
     assert await before == {"load": 1, "name": "Ada"}
     assert await after == {"load": 2, "name": "Ada"}
-    assert await users.scope(1).get("profile") == {"load": 2, "name": "Ada"}
+    assert await users.entity(1).get("profile") == {"load": 2, "name": "Ada"}
 
 
 async def test_values_declared_with_different_types_are_loaded_apart() -> None:

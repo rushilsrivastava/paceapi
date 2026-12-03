@@ -114,7 +114,7 @@ async def reports(user: Annotated[str, Depends(current_user)]) -> dict[str, str]
 
 ### 2. Structured caching with O(1) invalidation
 
-Organize cached values by `namespace`, `scope` (entity), and `resource`. Invalidate a single resource, an entire entity, a namespace, or the whole cache in one constant-time write—no key scanning:
+Organize cached values by `namespace`, `entity`, and `resource`. Invalidate a single resource, an entire entity, a namespace, or the whole cache in one constant-time write—no key scanning:
 
 ```python
 from fastapi import FastAPI
@@ -135,13 +135,13 @@ DB: dict[int, Profile] = {1: Profile(name="Ada")}
 
 
 @app.get("/users/{user_id}")
-@users.response("profile", scope="user_id", shared=True)
+@users.response("profile", entity="user_id", shared=True)
 async def get_profile(user_id: int) -> Profile:
     return DB[user_id]
 
 
 @app.put("/users/{user_id}")
-@users.invalidates("profile", scope="user_id")
+@users.invalidates("profile", entity="user_id")
 async def update_profile(user_id: int, profile: Profile) -> Profile:
     DB[user_id] = profile
     return profile

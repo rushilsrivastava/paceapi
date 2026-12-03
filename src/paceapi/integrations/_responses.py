@@ -13,7 +13,7 @@ from starlette.responses import Response
 
 from paceapi._signatures import evaluated
 from paceapi.cache._checks import named
-from paceapi.cache._declared import Key, Scope, chosen, keyed, one_scope, returned, typed
+from paceapi.cache._declared import Entity, Key, chosen, keyed, one_entity, returned, typed
 from paceapi.cache._decorators import AsyncFunction, EndpointDecorator
 from paceapi.cache._handle import Handle
 from paceapi.cache._http import cache_control
@@ -36,7 +36,7 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
     handle: Handle,
     resource: str,
     *,
-    scope: Scope | None,
+    entity: Entity | None,
     key: Key | None,
     keep: float,
     kind: type[object] | None,
@@ -56,9 +56,9 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
             or `methods` names nothing.
     """
     named("resource", resource)
-    one_scope(handle, scope)
+    one_entity(handle, entity)
     varying, allowed = header_names(vary), methods_kept(methods, key)
-    told_apart = scope is not None or key is not None or handle.entity is not None
+    told_apart = entity is not None or key is not None or handle.entity is not None
     outside = not_for_anyone(private=private, shared=shared, told_apart=told_apart, varying=varying)
     said = Said(
         cache_control(private=private, client_ttl=whole(client_ttl)),
@@ -82,7 +82,7 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
             endpoint,
             own,
             owner,
-            entity_of=None if scope is None else chosen("scope", scope, own, owner),
+            entity_of=None if entity is None else chosen("entity", entity, own, owner),
             key_of=None if key is None else keyed(key, own, owner),
             keep=keep,
             kind=declared,

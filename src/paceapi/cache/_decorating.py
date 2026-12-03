@@ -18,7 +18,7 @@ class Decorating:
         self,
         resource: str,
         *,
-        scope: decorators.Scope | None = None,
+        entity: decorators.Entity | None = None,
         key: decorators.Key | None = None,
         ttl: float | None = None,
         type: type[object] | None = None,
@@ -29,7 +29,7 @@ class Decorating:
         """Cache what an async function returns, by its arguments.
 
         ```python
-        @users.cached("orders", scope="user_id", ttl=300)
+        @users.cached("orders", entity="user_id", ttl=300)
         async def load_orders(user_id: int, page: int = 1) -> list[Order]: ...
         ```
 
@@ -42,11 +42,11 @@ class Decorating:
 
         Args:
             resource: The name the values are kept under in this namespace.
-            scope: Which entity a call's value belongs to: the name of an
+            entity: Which entity a call's value belongs to: the name of an
                 argument, or a function of the arguments it names. If it
                 gives `None` the call skips the cache: nothing is read or
                 kept, and observers are told `skip`. Leave it out on a
-                handle that has a scope already, or for values that belong
+                handle that has an entity already, or for values that belong
                 to no entity.
             key: What the key is made from, when it is not every argument:
                 the names of those that count, or a function of the
@@ -86,7 +86,7 @@ class Decorating:
 
         Raises:
             TypeError: If no time to live was given anywhere; and, when the
-                function is decorated, if it is not async, `scope` or `key`
+                function is decorated, if it is not async, `entity` or `key`
                 names something that is not one of its arguments or is a
                 function that could not be called with them by name (an
                 async one, or one that takes an argument by position
@@ -99,13 +99,13 @@ class Decorating:
         times = decorators.times(
             here, here.keep("cached", ttl), stale=stale, refresh_after=refresh_after, lock=lock
         )
-        return decorators.cached(here, resource, scope=scope, key=key, times=times, kind=type)
+        return decorators.cached(here, resource, entity=entity, key=key, times=times, kind=type)
 
     def response(  # noqa: PLR0913 - each option is independent and keyword-only
         self,
         resource: str,
         *,
-        scope: decorators.Scope | None = None,
+        entity: decorators.Entity | None = None,
         key: decorators.Key | None = None,
         ttl: float | None = None,
         type: type[object] | None = None,
@@ -119,7 +119,7 @@ class Decorating:
 
         ```python
         @router.get("/preferences")
-        @users.response("preferences", scope=lambda user: user.id, ttl=300, private=True)
+        @users.response("preferences", entity=lambda user: user.id, ttl=300, private=True)
         async def preferences(user: CurrentUser, db: Db) -> Preferences: ...
         ```
 
@@ -140,7 +140,7 @@ class Decorating:
         request that says who it is from, with an `Authorization` header
         or a cookie, is not anyone: it is answered by the endpoint and
         nothing is kept for it, or one caller's response would be sent to
-        the next. Say whose each response is with `scope`, or what tells
+        the next. Say whose each response is with `entity`, or what tells
         callers apart with `key` or `vary`; or `shared=True`, where
         everyone who is let in is sent the same.
 
@@ -168,7 +168,7 @@ class Decorating:
         Args:
             resource: What the responses are filed under, for
                 [`invalidate`][paceapi.cache.namespace.Namespace.invalidate].
-            scope: Whose response it is: the name of an argument of the
+            entity: Whose response it is: the name of an argument of the
                 endpoint, or a function of some, as for
                 [`cached`][paceapi.cache.namespace.Namespace.cached]. A
                 request it gives `None` for is answered without the cache.
@@ -183,7 +183,7 @@ class Decorating:
             private: Whether each response is for one user: it is sent
                 with `Cache-Control: private`, so that no cache between
                 here and the user keeps it. It keeps nothing apart by
-                itself, and is refused without `scope`, `key`, or a
+                itself, and is refused without `entity`, `key`, or a
                 `vary` that names `Authorization` or `Cookie`.
             shared: Whether one response is shared by every caller who is
                 let in, although their requests say who they are from.
@@ -212,7 +212,7 @@ class Decorating:
         return _responses.response(
             here,
             resource,
-            scope=scope,
+            entity=entity,
             key=key,
             keep=here.keep("response", ttl),
             kind=type,
@@ -224,12 +224,12 @@ class Decorating:
         )
 
     def invalidates[**P, T](
-        self, resource: str | None = None, *, scope: decorators.Scope | None = None
+        self, resource: str | None = None, *, entity: decorators.Entity | None = None
     ) -> Callable[[decorators.AsyncFunction[P, T]], decorators.AsyncFunction[P, T]]:
         """Invalidate what is cached here whenever an async function returns.
 
         ```python
-        @users.invalidates("orders", scope="user_id")
+        @users.invalidates("orders", entity="user_id")
         async def place_order(user_id: int, order: Order) -> None: ...
         ```
 
@@ -237,18 +237,18 @@ class Decorating:
 
         Args:
             resource: The resource to invalidate, or `None` for everything
-                of the entity, or of the namespace when there is no scope.
-            scope: Which entity the call was about, as for
+                of the entity, or of the namespace when there is no entity.
+            entity: Which entity the call was about, as for
                 [`cached`][paceapi.cache.namespace.Namespace.cached]. If it
                 gives `None`, nothing is invalidated and observers are told
                 `skip`.
 
         Raises:
             TypeError: When the function is decorated, if it is not async
-                or `scope` names something that is not one of its arguments.
+                or `entity` names something that is not one of its arguments.
             ValueError: If the resource is empty.
             Exception: When the function is called: whatever the store
                 raised, if it could not invalidate. The function has run by
                 then.
         """
-        return decorators.invalidates(self._handle, resource, scope=scope)
+        return decorators.invalidates(self._handle, resource, entity=entity)

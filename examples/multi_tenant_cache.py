@@ -77,13 +77,13 @@ def create_app(cache: Cache, db: SaaSStore) -> FastAPI:
     # --8<-- [end:namespaces]
 
     # --8<-- [start:cached]
-    @tenants.cached("settings", scope="tenant_id", key=("tenant_id",))
+    @tenants.cached("settings", entity="tenant_id", key=("tenant_id",))
     async def load_settings(tenant_id: str) -> TenantSettings:
         return await db.get_settings(tenant_id)
 
     @tenants.cached(
         "dashboard",
-        scope="tenant_id",
+        entity="tenant_id",
         key=("tenant_id", "period"),
         ttl=60,
         stale=300,
@@ -105,7 +105,7 @@ def create_app(cache: Cache, db: SaaSStore) -> FastAPI:
         return await load_settings(tenant_id)
 
     @app.put("/tenants/{tenant_id}/settings")
-    @tenants.invalidates("settings", scope="tenant_id")
+    @tenants.invalidates("settings", entity="tenant_id")
     async def update_settings(tenant_id: str, body: TenantSettings) -> TenantSettings:
         return await db.save_settings(tenant_id, body)
 
@@ -116,7 +116,7 @@ def create_app(cache: Cache, db: SaaSStore) -> FastAPI:
     @app.post("/tenants/{tenant_id}/reset")
     async def reset_tenant(tenant_id: str) -> dict[str, str]:
         # One constant-time write invalidates both settings and dashboards for this tenant.
-        await tenants.scope(tenant_id).invalidate()
+        await tenants.entity(tenant_id).invalidate()
         return {"reset": tenant_id}
 
     @app.get("/plans/{plan_id}")

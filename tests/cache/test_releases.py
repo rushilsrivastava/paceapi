@@ -27,7 +27,7 @@ async def test_each_release_keeps_its_values_to_itself() -> None:
     async def as_the_new_release_makes_it() -> str:
         return "new"
 
-    ada_then, ada_now = old.namespace("user").scope(1), new.namespace("user").scope(1)
+    ada_then, ada_now = old.namespace("user").entity(1), new.namespace("user").entity(1)
     assert await ada_then.get_or_set("profile", as_the_old_release_makes_it) == "old"
     assert await ada_now.get_or_set("profile", as_the_new_release_makes_it) == "new"
     assert await ada_then.get("profile") == "old"
@@ -39,7 +39,7 @@ async def test_each_release_keeps_its_values_to_itself() -> None:
 async def test_an_invalidation_by_one_release_reaches_every_release() -> None:
     store = MemoryStore()
     old, new = Cache(store, ttl=60, release="1f3a"), Cache(store, ttl=60, release="9c2e")
-    ada_then, ada_now = old.namespace("user").scope(1), new.namespace("user").scope(1)
+    ada_then, ada_now = old.namespace("user").entity(1), new.namespace("user").entity(1)
     await ada_then.set("profile", "old")
     await ada_now.set("profile", "new")  # a value is set because the data has changed,
     assert await ada_then.get("profile") is None  # which the other release has to hear of
@@ -55,7 +55,7 @@ async def test_a_namespace_can_be_kept_from_one_release_to_the_next() -> None:
     new = Cache(store, clock=clock, ttl=60, release="9c2e")
     await old.namespace("geo", persistent=True).set("countries", ["NZ"])
     assert await new.namespace("geo", persistent=True).get("countries") == ["NZ"]
-    assert await new.namespace("geo", persistent=True).scope(1).get("countries") is None
+    assert await new.namespace("geo", persistent=True).entity(1).get("countries") is None
     entry, _ = await store.read("pace:c:{geo:-:countries}", [], now=clock.now())
     assert entry is not None
     # Without a release there is nothing to keep apart, and the names are as ever.
@@ -75,8 +75,8 @@ async def test_a_cached_function_is_kept_for_its_release() -> None:
         calls.append("called")
         return user_id
 
-    old = build("1f3a").namespace("user").cached("count", scope="user_id")(count)
-    new = build("9c2e").namespace("user").cached("count", scope="user_id")(count)
+    old = build("1f3a").namespace("user").cached("count", entity="user_id")(count)
+    new = build("9c2e").namespace("user").cached("count", entity="user_id")(count)
     assert await old(1) == await old(1) == await new(1) == await new(1) == 1
     assert calls == ["called", "called"]
 

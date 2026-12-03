@@ -123,7 +123,7 @@ def create_app(  # noqa: PLR0913 - dependency-injected primitives for determinis
     # --8<-- [end:middleware]
 
     # --8<-- [start:routes]
-    @users.cached("projects", scope="user_id", key=("user_id",))
+    @users.cached("projects", entity="user_id", key=("user_id",))
     async def load_projects(user_id: str) -> list[Project]:
         return await db.list_projects(user_id)
 
@@ -146,7 +146,7 @@ def create_app(  # noqa: PLR0913 - dependency-injected primitives for determinis
         "/me/projects",
         dependencies=[Depends(limiter.limit(user_rate, key=user_key))],
     )
-    @users.invalidates("projects", scope="user")
+    @users.invalidates("projects", entity="user")
     async def create_project(
         project: Project,
         user: Annotated[str, Depends(current_user)],

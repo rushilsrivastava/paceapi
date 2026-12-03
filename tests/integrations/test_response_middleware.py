@@ -180,7 +180,7 @@ def test_a_request_that_says_who_it_is_from_is_passed_on_and_nothing_of_it_kept(
 
 def test_with_a_key_each_caller_has_responses_of_their_own() -> None:
     kept = Kept()
-    with TestClient(site(kept, scope=RequestHeader("Authorization"), client_ttl=30)) as client:
+    with TestClient(site(kept, entity=RequestHeader("Authorization"), client_ttl=30)) as client:
         ada, grace = {"Authorization": "Bearer ada"}, {"Authorization": "Bearer grace"}
         assert client.get("/hello/ada", headers=ada).text == "hello ada 1"
         assert client.get("/hello/ada", headers=grace).text == "hello ada 2"
@@ -287,7 +287,7 @@ def test_with_a_key_what_is_kept_is_invalidated_for_one_caller_or_for_all() -> N
     # particular is not theirs, so invalidating it alone leaves them as they are.
     kept, app = Kept(), FastAPI()
     by_key = RequestHeader("X-API-Key")
-    options = {"namespace": kept.pages, "resource": "public", "scope": by_key}
+    options = {"namespace": kept.pages, "resource": "public", "entity": by_key}
     app.add_middleware(ResponseCacheMiddleware, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
     @app.get("/count")
@@ -301,7 +301,7 @@ def test_with_a_key_what_is_kept_is_invalidated_for_one_caller_or_for_all() -> N
         elif what == "mine":
             whose = await by_key(request)
             assert whose is not None
-            await kept.pages.scope(whose).invalidate("public")
+            await kept.pages.entity(whose).invalidate("public")
         else:
             await kept.pages.invalidate()
 
@@ -327,17 +327,17 @@ def test_with_a_key_what_is_kept_is_invalidated_for_one_caller_or_for_all() -> N
         ({"max_body": 0}, "max_body must be at least 1"),
         ({"max_body": 1.5}, "max_body must be a whole number of bytes"),
         ({"max_body": True}, "max_body must be a whole number of bytes"),
-        ({"scope": "user"}, "scope must be a key"),
-        ({"scope": by_tenant_header}, "by_tenant_header needs more than the connection"),
-        ({"scope": client_ip}, "an address does not say whose a response is"),
-        ({"scope": ClientIP(trusted_proxies=["10.0.0.1"])}, "an address does not say whose"),
+        ({"entity": "user"}, "entity must be a key"),
+        ({"entity": by_tenant_header}, "by_tenant_header needs more than the connection"),
+        ({"entity": client_ip}, "an address does not say whose a response is"),
+        ({"entity": ClientIP(trusted_proxies=["10.0.0.1"])}, "an address does not say whose"),
         # An address behind another key is an address all the same, for whoever that names nobody.
-        ({"scope": first_of(RequestHeader("X-API-Key"), client_ip)}, "an address does not say"),
+        ({"entity": first_of(RequestHeader("X-API-Key"), client_ip)}, "an address does not say"),
         (
-            {"scope": first_of(RequestHeader("X-A"), first_of(RequestHeader("X-B"), ClientIP()))},
+            {"entity": first_of(RequestHeader("X-A"), first_of(RequestHeader("X-B"), ClientIP()))},
             "an address does not say whose",
         ),
-        ({"scope": combine(client_ip, ClientIP())}, "an address does not say whose"),
+        ({"entity": combine(client_ip, ClientIP())}, "an address does not say whose"),
         ({"credentials": "Authorization"}, "credentials must be a list of header names"),
         ({"credentials": [b"Authorization"]}, "credentials must be a list of header names"),
         # Text is a sequence too: taken letter by letter, it would tell nobody apart.
@@ -554,7 +554,7 @@ def test_a_key_that_names_nobody_is_as_good_as_none() -> None:
     async def blank(request: Request) -> str | None:
         return "  " if "x-blank" in request.headers else None
 
-    with TestClient(site(kept, scope=blank)) as client:
+    with TestClient(site(kept, entity=blank)) as client:
         for headers in ({"X-Blank": "1"}, {}):
             assert client.get("/hello/ada", headers=headers).headers["cache-status"] == BYPASSED
     assert kept.calls == 2
@@ -725,7 +725,7 @@ def test_a_key_that_names_the_user_may_name_their_address_as_well() -> None:
         first_of(api_key, RequestHeader("Authorization")),
         combine(first_of(api_key, client_ip), RequestHeader("X-Tenant")),
     ):
-        with TestClient(site(kept, scope=key)) as client:
+        with TestClient(site(kept, entity=key)) as client:
             assert client.get("/hello/ada").headers["cache-status"] == BYPASSED  # nobody named
 
 
@@ -734,7 +734,7 @@ def test_a_caller_with_none_of_a_keys_headers_is_never_told_by_their_address() -
     # back to the address for both: the second would have been sent the first one's page.
     kept = Kept()
     with pytest.raises(TypeError, match="an address does not say whose a response is"):
-        site(kept, scope=first_of(RequestHeader("X-API-Key"), client_ip)).build_middleware_stack()
+        site(kept, entity=first_of(RequestHeader("X-API-Key"), client_ip)).build_middleware_stack()
 
 
 def test_with_a_key_what_is_passed_on_says_it_is_for_one_caller_too() -> None:
@@ -742,7 +742,7 @@ def test_with_a_key_what_is_passed_on_says_it_is_for_one_caller_too() -> None:
     # cache on the way is to keep it for another.
     kept = Kept()
     ada = {"Authorization": "Bearer ada"}
-    with TestClient(site(kept, scope=RequestHeader("Authorization"), max_body=2000)) as client:
+    with TestClient(site(kept, entity=RequestHeader("Authorization"), max_body=2000)) as client:
         assert client.get("/big", headers=ada).headers["cache-control"] == "private"
         assert client.get("/stream", headers=ada).headers["cache-control"] == "private"
         assert client.get("/missing", headers=ada).headers["cache-control"] == "private"
@@ -777,7 +777,7 @@ def test_with_a_key_private_is_added_to_what_a_passed_on_response_says_of_itself
         "status": 200,
         "headers": [(b"set-cookie", b"session=ada"), *theirs],  # so it is not kept
     }
-    app = through(raw(start, {"type": "http.response.body", "body": b"hers"}), kept, scope=by_key)
+    app = through(raw(start, {"type": "http.response.body", "body": b"hers"}), kept, entity=by_key)
     scope: Scope = {**SCOPE, "headers": [(b"x-api-key", b"ada")]}
     anyio.run(app, scope, receive, send)
     said = [value for name, value in got[0]["headers"] if name.lower() == b"cache-control"]
@@ -834,7 +834,7 @@ def test_with_a_key_whatever_is_sent_says_which_headers_tell_callers_apart() -> 
     # would hand the second what it kept for the first.
     kept = Kept()
     ada = {"Authorization": "Bearer ada"}
-    options = {"scope": RequestHeader("Authorization"), "client_ttl": 30, "max_body": 2000}
+    options = {"entity": RequestHeader("Authorization"), "client_ttl": 30, "max_body": 2000}
     with TestClient(site(kept, **options)) as client:
         made = client.get("/hello/ada", headers=ada)
         assert made.headers["vary"] == "Authorization, Cookie"

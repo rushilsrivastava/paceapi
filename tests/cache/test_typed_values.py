@@ -46,7 +46,7 @@ ADA = Profile(name="Ada", age=36)
 
 
 async def test_a_model_comes_back_as_itself() -> None:
-    ada = Cache(ttl=60).namespace("user").scope(1)
+    ada = Cache(ttl=60).namespace("user").entity(1)
     await ada.set("profile", ADA, type=Profile)
     got = await ada.get("profile", type=Profile)
     assert got == ADA

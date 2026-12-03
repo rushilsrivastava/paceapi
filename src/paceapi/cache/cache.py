@@ -37,8 +37,8 @@ class Cache:
     cache = Cache()
     users = cache.namespace("user")
 
-    await users.scope(42).set("profile", profile, ttl=600)
-    profile = await users.scope(42).get("profile")
+    await users.entity(42).set("profile", profile, ttl=600)
+    profile = await users.entity(42).get("profile")
     ```
 
     A value lives under a namespace, an entity within it if there is one,

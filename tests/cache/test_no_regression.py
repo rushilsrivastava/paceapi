@@ -69,7 +69,7 @@ def test_each_user_has_responses_of_their_own() -> None:
     users = Cache(ttl=60).namespace("user")
 
     @app.get("/me")
-    @users.response("me", scope=user_id)
+    @users.response("me", entity=user_id)
     async def me(user: CurrentUser) -> str:
         return f"{user.name} {made.again()}"
 
@@ -163,7 +163,7 @@ def test_a_response_can_be_private_and_kept_by_the_browser_for_a_time_of_its_own
     users = Cache(clock=clock).namespace("user")
 
     @app.get("/me")
-    @users.response("me", scope=user_id, ttl=300, client_ttl=30, private=True)
+    @users.response("me", entity=user_id, ttl=300, client_ttl=30, private=True)
     async def me(user: CurrentUser) -> int:
         return made.again()
 
@@ -286,11 +286,11 @@ async def test_clearing_a_namespace_is_one_step_however_much_is_in_it() -> None:
     store = Counting()
     users = Cache(store, ttl=60).namespace("user")
     for user in range(500):
-        await users.scope(user).set("profile", {"id": user})
+        await users.entity(user).set("profile", {"id": user})
     store.calls.clear()
     await users.invalidate()
     assert store.calls == ["replace"]
-    assert await users.scope(7).get("profile") is None
+    assert await users.entity(7).get("profile") is None
     # Nothing was removed, and nothing had to be. That is housekeeping, for another time.
     assert await users.purge() == 500
 
@@ -300,12 +300,12 @@ def test_a_write_clears_what_it_made_out_of_date() -> None:
     users = Cache(ttl=60).namespace("user")
 
     @app.get("/me")
-    @users.response("me", scope=user_id)
+    @users.response("me", entity=user_id)
     async def me(user: CurrentUser) -> int:
         return made.again()
 
     @app.put("/me")
-    @users.invalidates("me", scope=user_id)
+    @users.invalidates("me", entity=user_id)
     async def change(user: CurrentUser) -> str:
         return "changed"
 
@@ -324,11 +324,11 @@ async def test_all_of_it_holds_on_a_redis_cluster(
     cache = Cache(RedisStore(cluster_client), prefix=prefix, ttl=60)
     users = cache.namespace("user")
 
-    @users.cached("item", scope="user")
+    @users.cached("item", entity="user")
     async def item(user: int, name: str) -> Item:
         return Item(name=name, made=made.again())
 
-    @users.invalidates("item", scope="user")
+    @users.invalidates("item", entity="user")
     async def rename(user: int) -> None: ...
 
     # Many users and names: their keys fall in slots all over the cluster.
@@ -341,12 +341,12 @@ async def test_all_of_it_holds_on_a_redis_cluster(
     assert (await item(4, "tea")).made == 18
 
     # Values set and got by name, and one made once under the store's lock.
-    await users.scope(5).set("item", first[0], type=Item)
-    assert await users.scope(5).get("item", type=Item) == first[0]
-    await users.scope(5).delete("item")
-    assert await users.scope(5).get("item", type=Item) is None
+    await users.entity(5).set("item", first[0], type=Item)
+    assert await users.entity(5).get("item", type=Item) == first[0]
+    await users.entity(5).delete("item")
+    assert await users.entity(5).get("item", type=Item) is None
 
-    @users.cached("slow", scope="user", lock=True)
+    @users.cached("slow", entity="user", lock=True)
     async def slow(user: int) -> int:
         await asyncio.sleep(0.05)
         return made.again()

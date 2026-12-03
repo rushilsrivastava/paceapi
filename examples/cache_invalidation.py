@@ -28,11 +28,11 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
 
     @app.get("/users/{user_id}/name")
     async def name(user_id: int) -> str:
-        return await users.scope(user_id).get_or_set("name", lambda: db.name_of(user_id), type=str)
+        return await users.entity(user_id).get_or_set("name", lambda: db.name_of(user_id), type=str)
 
     @app.get("/users/{user_id}/orders")
     async def orders(user_id: int) -> list[str]:
-        return await users.scope(user_id).get_or_set(
+        return await users.entity(user_id).get_or_set(
             "orders", lambda: db.orders_of(user_id), type=list[str]
         )
 
@@ -41,13 +41,13 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     async def place(user_id: int, item: str) -> list[str]:
         db.orders[user_id].append(item)
         # One resource of one user: their orders are out of date, and their name is not.
-        await users.scope(user_id).invalidate("orders")
+        await users.entity(user_id).invalidate("orders")
         return db.orders[user_id]
 
     @app.post("/users/{user_id}/refresh")
     async def refresh(user_id: int) -> None:
         # Everything kept for one user.
-        await users.scope(user_id).invalidate()
+        await users.entity(user_id).invalidate()
 
     @app.post("/admin/users/refresh")
     async def refresh_users() -> None:
@@ -67,14 +67,14 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
         db.names[user_id] = name
         # The new value is in hand, so it is kept in place of the old one: the next
         # request is answered from the cache and not from the database.
-        await users.scope(user_id).set("name", name, type=str)
+        await users.entity(user_id).set("name", name, type=str)
         return name
 
     @app.delete("/users/{user_id}/orders")
     async def clear(user_id: int) -> None:
         db.orders[user_id] = []
         # One value, removed.
-        await users.scope(user_id).delete("orders")
+        await users.entity(user_id).delete("orders")
 
     # --8<-- [end:set]
 

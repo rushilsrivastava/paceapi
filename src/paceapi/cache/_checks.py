@@ -107,19 +107,19 @@ def named(what: str, name: object) -> str:
 
 
 def entity_text(entity: object) -> str:
-    """Check what a scope was given, and make it text.
+    """Check what an entity was given, and make it text.
 
     A UUID is its usual text, so one given as a UUID and the same one
-    given as text are one scope.
+    given as text are one entity.
 
     Raises:
         TypeError: If it is not text, a whole number or a UUID.
         ValueError: If it is empty.
     """
     if isinstance(entity, bool) or not isinstance(entity, (str, int, uuid.UUID)):
-        msg = f"scope must be text, a whole number or a UUID; got {entity!r}."
+        msg = f"entity must be text, a whole number or a UUID; got {entity!r}."
         raise TypeError(msg)
-    return named("scope", str(entity))
+    return named("entity", str(entity))
 
 
 def plain_observers(observers: Sequence[CacheObserver]) -> tuple[CacheObserver, ...]:

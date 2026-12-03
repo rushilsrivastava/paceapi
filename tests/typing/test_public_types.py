@@ -225,9 +225,9 @@ async def test_a_cache_has_the_documented_types() -> None:
     assert_type(cache, Cache)
     users = cache.namespace("user", ttl=30)
     assert_type(users, Namespace)
-    assert_type(users.scope(42), Namespace)
-    assert_type(users.scope("42"), Namespace)
-    assert_type(users.scope(uuid.UUID(int=42)), Namespace)
+    assert_type(users.entity(42), Namespace)
+    assert_type(users.entity("42"), Namespace)
+    assert_type(users.entity(uuid.UUID(int=42)), Namespace)
     assert_type(await users.set("count", 3, ttl=10), None)
     assert_type(await users.get("count"), object)
     assert_type(await users.get("count", default=0), object)
@@ -238,7 +238,7 @@ async def test_a_cache_has_the_documented_types() -> None:
 
     assert_type(await users.get_or_set("count", make, ttl=10), object)
     assert_type(await users.invalidate("count"), None)
-    assert_type(await users.scope(42).invalidate(), None)
+    assert_type(await users.entity(42).invalidate(), None)
     assert_type(await users.purge(), int)
     assert_type(await cache.invalidate(), None)
     assert_type(await cache.purge(), int)
@@ -658,7 +658,7 @@ async def test_a_scope_can_be_worked_out_as_a_uuid() -> None:
     def of_account(account: uuid.UUID) -> uuid.UUID:
         return account
 
-    @accounts.cached("plan", scope=of_account, type=object)
+    @accounts.cached("plan", entity=of_account, type=object)
     async def plan(account: uuid.UUID) -> str:
         return "free"
 
@@ -669,7 +669,7 @@ async def test_a_scope_can_be_worked_out_as_a_uuid() -> None:
 async def test_cached_functions_keep_their_signatures() -> None:
     users = Cache(ttl=60).namespace("user")
 
-    @users.cached("profile", scope="user_id", key=("user_id",), ttl=30)
+    @users.cached("profile", entity="user_id", key=("user_id",), ttl=30)
     async def load_profile(user_id: int, *, fresh: bool = False) -> _Profile:
         return _Profile("Ada")
 
@@ -681,7 +681,7 @@ async def test_cached_functions_keep_their_signatures() -> None:
     def whose(user_id: int) -> int:
         return user_id
 
-    @users.cached("names", scope=whose, key=whose, type=object)
+    @users.cached("names", entity=whose, key=whose, type=object)
     async def names(user_id: int) -> list[str]:
         return ["Ada"]
 
@@ -689,7 +689,7 @@ async def test_cached_functions_keep_their_signatures() -> None:
     # What comes back is a coroutine, as from any async function, so it can be made a task.
     assert await asyncio.create_task(names(1)) == ["Ada"]
 
-    @users.invalidates("profile", scope="user_id")
+    @users.invalidates("profile", entity="user_id")
     async def rename(user_id: int, name: str) -> bool:
         return True
 
@@ -697,7 +697,7 @@ async def test_cached_functions_keep_their_signatures() -> None:
     with pytest.raises(TypeError):
         await rename(1)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
 
-    @users.scope(1).invalidates()
+    @users.entity(1).invalidates()
     async def close() -> None: ...
 
     assert_type(await close(), None)
@@ -731,7 +731,7 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
     def whose(user_id: int) -> int:
         return user_id
 
-    @users.response("profile", scope=whose, key="user_id", ttl=30, client_ttl=5, private=True)
+    @users.response("profile", entity=whose, key="user_id", ttl=30, client_ttl=5, private=True)
     async def profile(user_id: int, *, fresh: bool = False) -> _Profile:
         return _Profile("Ada")
 
@@ -772,7 +772,7 @@ def test_a_middleware_that_keeps_responses_takes_a_namespace() -> None:
         namespace=pages,
         resource="public",
         ttl=30,
-        scope=RequestHeader("X-API-Key"),
+        entity=RequestHeader("X-API-Key"),
         client_ttl=10,
         vary=["Accept-Language"],
         credentials=["Authorization", "Cookie", "X-API-Key"],

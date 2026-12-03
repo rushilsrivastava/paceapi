@@ -181,7 +181,7 @@ class KeptRoute:
         """The handle of whoever a request is about, or `None` for a request nothing is kept for.
 
         That is one that says who it is from, on a route that keeps for
-        anyone; and one that is about nobody, on a route with a scope.
+        anyone; and one that is about nobody, on a route with an entity.
         """
         about = (self._handle.name, None, self._resource)
         if any(name in request.headers for name in self._said.outside):
@@ -205,7 +205,7 @@ class KeptRoute:
                 "%s() is behind @response with nothing to say whose each response is, and a "
                 "request to it says who it is from (an Authorization or Cookie header). Such "
                 "requests are answered by the endpoint and nothing is kept for them: kept, one "
-                "caller's response would be sent to the next. Say whose it is with scope=, or "
+                "caller's response would be sent to the next. Say whose it is with entity=, or "
                 "what tells callers apart with key= or vary=; or shared=True, if everyone who "
                 "is let in is sent the same. This is logged once for each route.",
                 self._owner,

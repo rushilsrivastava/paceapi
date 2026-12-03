@@ -34,9 +34,9 @@ async def test_a_value_under_another_schema_number_is_a_miss() -> None:
     first, second = cache.namespace("n"), cache.namespace("n", schema=2)
     await first.set("a", "old meaning")
     assert await second.get("a") is None
-    await first.scope(7).set("a", "old meaning")
-    assert await second.scope(7).get("a") is None  # a scope keeps its namespace's number
-    assert await first.scope(7).get("a") == "old meaning"
+    await first.entity(7).set("a", "old meaning")
+    assert await second.entity(7).get("a") is None  # a scope keeps its namespace's number
+    assert await first.entity(7).get("a") == "old meaning"
     await second.set("a", "new meaning")
     assert await second.get("a") == "new meaning"
     assert await first.get("a") is None
@@ -163,8 +163,8 @@ async def test_a_namespace_can_have_a_serializer_of_its_own() -> None:
     await pickled.set("a", (1, 2))
     assert await plain.get("a") == [1, 2]
     assert await pickled.get("a") == (1, 2)
-    assert await pickled.scope(7).get_or_set("b", make_a_tuple) == (3, 4)
-    assert await pickled.scope(7).get("b") == (3, 4)
+    assert await pickled.entity(7).get_or_set("b", make_a_tuple) == (3, 4)
+    assert await pickled.entity(7).get("b") == (3, 4)
 
 
 def test_a_serializer_has_to_be_an_instance_that_can_serialize() -> None:

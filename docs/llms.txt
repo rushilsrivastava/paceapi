@@ -23,7 +23,7 @@ All Python shown in these pages is included from `examples/` and `tests/` in the
 
 ## Learn: caching
 
-- [Quickstart](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/): Namespaces, scopes, and resources; TTLs; typed values and serializers; memory, Redis, and tiered stores; store errors; testing.
+- [Quickstart](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/): Namespaces, entities, and resources; TTLs; typed values and serializers; memory, Redis, and tiered stores; store errors; testing.
 - [Caching functions](https://rushilsrivastava.github.io/paceapi/learn/caching/functions/): The @ns.cached decorator: cache keys, entity scoping, return types, automatic invalidation, and stampede options.
 - [Caching responses](https://rushilsrivastava.github.io/paceapi/learn/caching/responses/): The @ns.response decorator and ResponseCacheMiddleware: key composition, public vs. per-user responses, HTTP headers, and client cache directives.
 - [Invalidation](https://rushilsrivastava.github.io/paceapi/learn/caching/invalidation/): O(1) invalidation levels, declarative invalidation, invalidating after commit, write-through, purge, and durability caveats.

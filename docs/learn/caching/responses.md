@@ -27,19 +27,19 @@ Response keys are derived from the HTTP request, not arbitrary endpoint paramete
 
 Prevent cross-user cache leaks explicitly:
 
-- **`scope=`**: partitions cached responses per entity (parameter name or callable over endpoint parameters, e.g. authenticated user ID) and enables `users.scope(id).invalidate()`. If `scope=` evaluates to `None`, the cache is bypassed.
-- **`private=True`**: emits `Cache-Control: private` so shared proxies/CDNs do not store the response. Requires `scope=`, `key=`, or `vary=` containing `Authorization` or `Cookie`.
+- **`entity=`**: partitions cached responses per entity (parameter name or callable over endpoint parameters, e.g. authenticated user ID) and enables `users.entity(id).invalidate()`. If `entity=` evaluates to `None`, the cache is bypassed.
+- **`private=True`**: emits `Cache-Control: private` so shared proxies/CDNs do not store the response. Requires `entity=`, `key=`, or `vary=` containing `Authorization` or `Cookie`.
 - **`shared=True`**: explicitly opts in to serving one shared cached response to authenticated callers.
 
-Without `scope=`, `key=`, `shared=True`, or `vary=` covering credentials, any request carrying an `Authorization` header or `Cookie` bypasses the cache (logged once per route with guidance).
+Without `entity=`, `key=`, `shared=True`, or `vary=` covering credentials, any request carrying an `Authorization` header or `Cookie` bypasses the cache (logged once per route with guidance).
 
 Browsers send cookies to most public sites (analytics IDs, consent choices), so a public route without `shared=True` serves almost nothing from cache in production. Test clients send no cookies by default and will not reveal this.
 
 !!! warning "Using `key=` with authenticated routes"
 
-    Because `key=` is assumed to partition callers, routes with `key=` will cache requests carrying credentials. If `key=` does not include caller identity (e.g., only a currency or page), also pass `scope=` (for per-user caching) or `shared=True` (if sharing is intentional).
+    Because `key=` is assumed to partition callers, routes with `key=` will cache requests carrying credentials. If `key=` does not include caller identity (e.g., only a currency or page), also pass `entity=` (for per-user caching) or `shared=True` (if sharing is intentional).
 
-    The same applies to a `scope=` that names a resource rather than a caller (a product or tenant ID, used so one page can be invalidated on its own): credentialed requests are cached under that entity, so any per-caller content in the response is served to the next caller. Include caller identity in the scope, or keep per-caller content out of the cached response.
+    The same applies to a `entity=` that names a resource rather than a caller (a product or tenant ID, used so one page can be invalidated on its own): credentialed requests are cached under that entity, so any per-caller content in the response is served to the next caller. Include caller identity in the scope, or keep per-caller content out of the cached response.
 
 ## What is cached
 
@@ -52,7 +52,7 @@ Responses are **not** cached if they:
 - Set `Set-Cookie`
 - Return a `StreamingResponse` or a `Response` with an attached `background` task
 - Emit `Cache-Control: no-store` or `no-cache`
-- Emit `Cache-Control: private` without a `scope=`
+- Emit `Cache-Control: private` without a `entity=`
 - Emit a `Vary` header referencing a request header absent from `vary=`
 
 Note: FastAPI `BackgroundTasks` parameters are not executed on cache hits—avoid attaching required per-request side effects to cached routes.
@@ -102,6 +102,6 @@ Key differences from `@ns.response`:
 - **Keying & methods:** Keys on scheme, host, path, query, and `vary=`. Caches `GET` only (`HEAD` passes through). Adds `vary=` and `credentials=` headers to response `Vary`.
 - **Buffering:** Buffers cacheable responses up to `max_body` (1 MiB default). Event streams, uncacheable statuses/headers, and bodies exceeding `max_body` stream through unbuffered. Non-SSE streaming responses and responses with background tasks under `max_body` *are* cached (background tasks do not rerun on hits).
 - **Middleware that adds `Vary`:** Place `CORSMiddleware` (`Vary: Origin`) and `GZipMiddleware` (`Vary: Accept-Encoding`) *outside* `ResponseCacheMiddleware`, or include their headers in `vary=`.
-- **Optional `scope=`:** Accepts a connection key function for per-caller middleware caching. Because the app does not run on hits, `scope=` must only read unforgeable credentials (and revoked tokens remain cached until TTL expiry). Scoped entries are invalidated via `pages.scope(key).invalidate("public")` or `pages.invalidate()`.
+- **Optional `entity=`:** Accepts a connection key function for per-caller middleware caching. Because the app does not run on hits, `entity=` must only read unforgeable credentials (and revoked tokens remain cached until TTL expiry). Scoped entries are invalidated via `pages.entity(key).invalidate("public")` or `pages.invalidate()`.
 
 Rule of thumb: use `@ns.response` for authenticated/per-user routes (safe by default, runs after auth) and `ResponseCacheMiddleware` for public pages.

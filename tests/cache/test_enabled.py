@@ -111,8 +111,8 @@ async def test_a_cache_that_is_off_makes_every_value_and_never_asks_its_store() 
     counter = Counter()
     assert await users.get_or_set("count", counter.next) == 1
     assert await users.get_or_set("count", counter.next, lock=True) == 2
-    await users.scope(7).set("name", "Ada")
-    assert await users.scope(7).get("name") is None
+    await users.entity(7).set("name", "Ada")
+    assert await users.entity(7).get("name") is None
     assert await users.get("name", "nobody") == "nobody"
     await users.delete("name")
     assert store.asked == []
@@ -132,10 +132,10 @@ async def test_a_cache_that_is_off_invalidates_nothing_in_its_store() -> None:
     cache = Cache(store, ttl=60, enabled=False, observers=[watching])
     users = cache.namespace("user")
     await users.invalidate("profile")
-    await users.scope(1).invalidate()
+    await users.entity(1).invalidate()
     await users.invalidate()
     await cache.invalidate()
-    assert await users.scope(1).purge() == 0
+    assert await users.entity(1).purge() == 0
     assert await users.purge() == 0
     assert await cache.purge() == 0
     assert store.asked == []
@@ -155,7 +155,7 @@ async def test_functions_are_called_each_time_and_nothing_is_done_after_one_that
     users = Cache(store, ttl=60, enabled=False, observers=[watching]).namespace("user")
     counter = Counter()
 
-    @users.cached("count", scope="user_id", stale=30, lock=True)
+    @users.cached("count", entity="user_id", stale=30, lock=True)
     async def count(user_id: int) -> int:
         return await counter.next()
 
@@ -163,7 +163,7 @@ async def test_functions_are_called_each_time_and_nothing_is_done_after_one_that
     async def early() -> int:
         return await counter.next()
 
-    @users.invalidates("count", scope="user_id")
+    @users.invalidates("count", entity="user_id")
     async def change(user_id: int) -> str:
         return "changed"
 

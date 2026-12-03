@@ -63,7 +63,7 @@ def hits(cache: Cache, loaded: list[int]) -> Case:
     async def run(count: int) -> None:
         before = len(made)
         for _ in range(count):
-            await users.scope(next(turn) % USERS).get_or_set("profile", make)
+            await users.entity(next(turn) % USERS).get_or_set("profile", make)
         loaded.append(len(made) - before)
 
     return run
@@ -76,7 +76,7 @@ def misses(cache: Cache) -> Case:
 
     async def run(count: int) -> None:
         for _ in range(count):
-            await users.scope(next(fresh)).get_or_set("profile", load)
+            await users.entity(next(fresh)).get_or_set("profile", load)
 
     return run
 

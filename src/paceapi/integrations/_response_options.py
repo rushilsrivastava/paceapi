@@ -75,7 +75,7 @@ def not_for_anyone(
     Args:
         private: The route's `private=`.
         shared: The route's `shared=`.
-        told_apart: Whether a scope or a key says whose a response is.
+        told_apart: Whether an entity or a key says whose a response is.
         varying: The request headers the route says its responses depend on.
 
     Returns:
@@ -93,7 +93,7 @@ def not_for_anyone(
         msg = (
             "private=True says a response is for one user, and nothing here tells one user's "
             "response from another's: the next user would be sent it. Say whose it is with "
-            'scope=, or what tells them apart with key= or vary=["Authorization"].'
+            'entity=, or what tells them apart with key= or vary=["Authorization"].'
         )
         raise TypeError(msg)
     if is_shared or told_apart:

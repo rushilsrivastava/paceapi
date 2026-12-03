@@ -57,14 +57,14 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     # `private=True` + `vary=["Authorization"]` keeps browser caches partitioned per user.
     @app.get("/preferences")
     @users.response(
-        "preferences", scope=user_id, client_ttl=30, private=True, vary=["Authorization"]
+        "preferences", entity=user_id, client_ttl=30, private=True, vary=["Authorization"]
     )
     async def preferences(user: CurrentUser) -> Preferences:
         return await db.preferences_of(user.id)
 
     # Invalidates only this user's cached preferences after the write succeeds.
     @app.put("/preferences")
-    @users.invalidates("preferences", scope=user_id)
+    @users.invalidates("preferences", entity=user_id)
     async def change(user: CurrentUser, new: Preferences) -> Preferences:
         await db.save(user.id, new)
         return new

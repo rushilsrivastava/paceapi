@@ -37,7 +37,7 @@ def create_app(cache: Cache) -> FastAPI:
     async def orders(user_id: int) -> list[Order]:
         # Declared with a type, the orders come back from the cache as orders: a total
         # is a Decimal again and a date a datetime, where plain JSON would give text.
-        return await users.scope(user_id).get_or_set(
+        return await users.entity(user_id).get_or_set(
             "orders", lambda: load_orders(user_id), type=list[Order]
         )
 
@@ -46,7 +46,7 @@ def create_app(cache: Cache) -> FastAPI:
         placed = [*ORDERS.get(user_id, []), order]
         ORDERS[user_id] = placed
         # Kept with the same type that it is got with.
-        await users.scope(user_id).set("orders", placed, type=list[Order])
+        await users.entity(user_id).set("orders", placed, type=list[Order])
         return placed
 
     # --8<-- [end:typed]

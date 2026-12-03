@@ -23,7 +23,7 @@ def create_app(cache: Cache, greeting: str = "Hello") -> FastAPI:
     countries = cache.namespace("country", ttl=86400, persistent=True)
     # --8<-- [end:namespaces]
 
-    @users.cached("greeting", scope="user_id")
+    @users.cached("greeting", entity="user_id")
     async def greet(user_id: int) -> str:
         LOADS.append(f"greeting for {user_id}")
         return f"{greeting}, user {user_id}"

@@ -12,8 +12,8 @@ Full example: [`examples/cache_invalidation.py`](https://github.com/rushilsrivas
 
 | Call | Scope invalidated |
 |---|---|
-| `await users.scope(42).invalidate("orders")` | One resource for one entity |
-| `await users.scope(42).invalidate()` | All resources for that entity |
+| `await users.entity(42).invalidate("orders")` | One resource for one entity |
+| `await users.entity(42).invalidate()` | All resources for that entity |
 | `await users.invalidate()` | All entries in the namespace (scoped and unscoped) |
 | `await cache.invalidate()` | Entire cache |
 
@@ -29,7 +29,7 @@ Attach [`@ns.invalidates`][paceapi.cache.namespace.Namespace.invalidates] to wri
 --8<-- "examples/cache_responses.py:responses"
 ```
 
-The wrapped function runs first; invalidation runs only if it succeeds without raising. Pass `scope=` to target an entity, and omit the resource name to invalidate the entire entity.
+The wrapped function runs first; invalidation runs only if it succeeds without raising. Pass `entity=` to target an entity, and omit the resource name to invalidate the entire entity.
 
 ## Invalidate after commit
 
@@ -47,7 +47,7 @@ Invalidate where the commit happens instead:
 
 `@ns.invalidates` is correct as-is on a function that both writes and commits before returning.
 
-The example shows where to invalidate, not where to commit. A commit in a dependency's exit code runs after the endpoint has returned. In recent FastAPI versions the response has already been sent by then, unless the dependency is declared with `scope="function"`, so a failed commit reaches no caller. Commit before returning where the caller must learn of a failed write.
+The example shows where to invalidate, not where to commit. A commit in a dependency's exit code runs after the endpoint has returned. In recent FastAPI versions the response has already been sent by then, unless the dependency is declared with `entity="function"`, so a failed commit reaches no caller. Commit before returning where the caller must learn of a failed write.
 
 Full example: [`examples/cache_after_commit.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_after_commit.py).
 

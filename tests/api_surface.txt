@@ -77,15 +77,15 @@ paceapi.cache.cache
 paceapi.cache.namespace
   class Namespace
     __init__(self, handle)
-    cached(self, resource, *, scope=…, key=…, ttl=…, type=…, stale=…, refresh_after=…, lock=…)
+    cached(self, resource, *, entity=…, key=…, ttl=…, type=…, stale=…, refresh_after=…, lock=…)
     delete(self, resource)
+    entity(self, entity)
     get(self, resource, default=…, *, type=…)
     get_or_set(self, resource, make, *, ttl=…, type=…, lock=…)
     invalidate(self, resource=…)
-    invalidates(self, resource=…, *, scope=…)
+    invalidates(self, resource=…, *, entity=…)
     purge(self)
-    response(self, resource, *, scope=…, key=…, ttl=…, type=…, client_ttl=…, private=…, shared=…, vary=…, methods=…)
-    scope(self, entity)
+    response(self, resource, *, entity=…, key=…, ttl=…, type=…, client_ttl=…, private=…, shared=…, vary=…, methods=…)
     set(self, resource, value, *, ttl=…, type=…)
 
 paceapi.cache.serializers
@@ -171,7 +171,7 @@ paceapi.integrations.starlette
     __init__(self, app, *, limiter, rates=…, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
   class ResponseCacheMiddleware
     __call__(self, scope, receive, send)
-    __init__(self, app, *, namespace, resource, ttl=…, scope=…, client_ttl=…, vary=…, credentials=…, max_body=…)
+    __init__(self, app, *, namespace, resource, ttl=…, entity=…, client_ttl=…, vary=…, credentials=…, max_body=…)
 
 paceapi.keys
   class ClientIP

@@ -51,13 +51,13 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
         # Invalidate only after commit: invalidating earlier lets a concurrent read
         # reload the pre-commit value and cache it for the full TTL.
         for user_id in opened.renamed:
-            await users.scope(user_id).invalidate("name")
+            await users.entity(user_id).invalidate("name")
 
     # --8<-- [end:session]
 
     @app.get("/users/{user_id}/name")
     async def name(user_id: int, db: Annotated[Session, Depends(session)]) -> str:
-        return await users.scope(user_id).get_or_set("name", lambda: db.name_of(user_id), type=str)
+        return await users.entity(user_id).get_or_set("name", lambda: db.name_of(user_id), type=str)
 
     # --8<-- [start:write]
     @app.put("/users/{user_id}/name")

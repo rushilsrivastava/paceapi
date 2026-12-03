@@ -20,7 +20,7 @@ PLACES = [(1, "profile"), (1, "settings"), (2, "profile")]
 
 async def filled(users: Namespace) -> None:
     for user_id, resource in PLACES:
-        await users.scope(user_id).set(resource, "cached")
+        await users.entity(user_id).set(resource, "cached")
     await users.set("defaults", "cached")
 
 
@@ -28,7 +28,7 @@ async def left(users: Namespace) -> list[tuple[int | None, str]]:
     found: list[tuple[int | None, str]] = [
         (user_id, resource)
         for user_id, resource in PLACES
-        if await users.scope(user_id).get(resource) == "cached"
+        if await users.entity(user_id).get(resource) == "cached"
     ]
     if await users.get("defaults") == "cached":
         found.append((None, "defaults"))
@@ -39,7 +39,7 @@ async def test_one_resource_of_the_entity_the_call_was_about() -> None:
     users = Cache(ttl=60).namespace("user")
     await filled(users)
 
-    @users.invalidates("profile", scope="user_id")
+    @users.invalidates("profile", entity="user_id")
     async def rename(user_id: int, name: str) -> str:
         return name
 
@@ -54,7 +54,7 @@ async def test_everything_of_the_entity_the_call_was_about() -> None:
     def whose(user_id: int) -> int:
         return user_id
 
-    @users.invalidates(scope=whose)
+    @users.invalidates(entity=whose)
     async def close_account(user_id: int) -> None: ...
 
     await close_account(1)
@@ -76,20 +76,20 @@ async def test_on_a_handle_with_a_scope() -> None:
     users = Cache(ttl=60).namespace("user")
     await filled(users)
 
-    @users.scope(2).invalidates("profile")
+    @users.entity(2).invalidates("profile")
     async def refresh() -> None: ...
 
     await refresh()
     assert await left(users) == [(1, "profile"), (1, "settings"), (None, "defaults")]
-    with pytest.raises(TypeError, match="already has a scope"):
-        users.scope(2).invalidates("profile", scope="user_id")
+    with pytest.raises(TypeError, match="already has an entity"):
+        users.entity(2).invalidates("profile", entity="user_id")
 
 
 async def test_nothing_is_invalidated_when_the_function_raises() -> None:
     users = Cache(ttl=60).namespace("user")
     await filled(users)
 
-    @users.invalidates("profile", scope="user_id")
+    @users.invalidates("profile", entity="user_id")
     async def rename(user_id: int) -> None:
         msg = "the database said no"
         raise RuntimeError(msg)
@@ -106,11 +106,11 @@ async def test_a_scope_that_cannot_be_worked_out_stops_the_call_before_anything_
     users = Cache(ttl=60).namespace("user")
     done: list[float] = []
 
-    @users.invalidates("profile", scope="user_id")
+    @users.invalidates("profile", entity="user_id")
     async def rename(user_id: float) -> None:
         done.append(user_id)
 
-    with pytest.raises(TypeError, match="scope must be text, a whole number or a UUID"):
+    with pytest.raises(TypeError, match="entity must be text, a whole number or a UUID"):
         await rename(1.5)
     assert done == []
 
@@ -131,7 +131,7 @@ async def test_a_call_with_no_scope_has_nothing_of_its_own_to_invalidate() -> No
     await filled(users)
     listening.outcomes.clear()
 
-    @users.invalidates("profile", scope="user_id")
+    @users.invalidates("profile", entity="user_id")
     async def rename(user_id: int | None) -> str:
         return "done"
 
@@ -148,7 +148,7 @@ async def test_the_wrapper_is_the_function_to_anyone_who_looks() -> None:
         """Give a user another name."""
         return name
 
-    wrapped = users.invalidates("profile", scope="user_id")(rename)
+    wrapped = users.invalidates("profile", entity="user_id")(rename)
     assert inspect.signature(wrapped) == inspect.signature(rename)
     assert wrapped.__name__ == "rename"
     assert wrapped.__doc__ == "Give a user another name."
@@ -157,8 +157,10 @@ async def test_the_wrapper_is_the_function_to_anyone_who_looks() -> None:
 
     with pytest.raises(TypeError, match=r"invalidates\(\) is for async functions"):
         users.invalidates("profile")(not_async)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    with pytest.raises(TypeError, match="scope names 'nobody', which is not an argument of rename"):
-        users.invalidates("profile", scope="nobody")(rename)
+    with pytest.raises(
+        TypeError, match="entity names 'nobody', which is not an argument of rename"
+    ):
+        users.invalidates("profile", entity="nobody")(rename)
     with pytest.raises(ValueError, match="resource must not be empty"):
         users.invalidates("")
 
@@ -206,7 +208,7 @@ async def test_an_invalidation_that_fails_is_an_error_for_the_caller() -> None:
     users = Cache(CannotReplace(), ttl=60).namespace("user")
     done: list[int] = []
 
-    @users.invalidates("profile", scope="user_id")
+    @users.invalidates("profile", entity="user_id")
     async def rename(user_id: int) -> None:
         done.append(user_id)
 
@@ -234,10 +236,10 @@ async def test_a_caller_cancelled_after_the_change_does_not_take_the_invalidatio
     store = WaitsToReplace()
     cache = Cache(store, ttl=60, store_timeout=None)
     users = cache.namespace("user")
-    await users.scope(1).set("profile", "as it was")
+    await users.entity(1).set("profile", "as it was")
     done: list[int] = []
 
-    @users.invalidates("profile", scope="user_id")
+    @users.invalidates("profile", entity="user_id")
     async def rename(user_id: int) -> None:
         done.append(user_id)
 
@@ -249,7 +251,7 @@ async def test_a_caller_cancelled_after_the_change_does_not_take_the_invalidatio
     store.go.set()
     await cache.drain()
     assert done == [1]
-    assert await users.scope(1).get("profile") is None
+    assert await users.entity(1).get("profile") is None
 
 
 class FailsToReplace(WaitsToReplace):
@@ -270,7 +272,7 @@ async def test_an_invalidation_that_fails_after_its_callers_have_gone_is_not_lef
     store = FailsToReplace()
     cache = Cache(store, ttl=60, store_timeout=None)
 
-    @cache.namespace("user").invalidates("profile", scope="user_id")
+    @cache.namespace("user").invalidates("profile", entity="user_id")
     async def rename(user_id: int) -> None: ...
 
     calling = [asyncio.create_task(rename(number)) for number in range(20)]
@@ -294,7 +296,7 @@ async def test_an_invalidation_that_fails_is_still_an_error_for_a_caller_who_wai
     store.go.set()
     cache = Cache(store, ttl=60, store_timeout=None)
 
-    @cache.namespace("user").invalidates("profile", scope="user_id")
+    @cache.namespace("user").invalidates("profile", entity="user_id")
     async def rename(user_id: int) -> None: ...
 
     with pytest.raises(ConnectionError, match="the store cannot replace"):

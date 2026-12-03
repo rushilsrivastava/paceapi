@@ -113,13 +113,13 @@ def test_a_route_that_is_private_says_so_whatever_else_is_said() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/own")
-    @kept.users.response("own", scope=user_id, private=True, client_ttl=30)
+    @kept.users.response("own", entity=user_id, private=True, client_ttl=30)
     async def own(user: CurrentUser, response: Response) -> int:
         response.headers["Cache-Control"] = "max-age=5"
         return kept.called()
 
     @app.get("/already")
-    @kept.users.response("already", scope=user_id, private=True)
+    @kept.users.response("already", entity=user_id, private=True)
     async def already(user: CurrentUser) -> Response:
         return PlainTextResponse("x", headers={"Cache-Control": "Private, max-age=5"})
 
@@ -136,7 +136,7 @@ def test_private_for_one_header_alone_is_not_private_for_the_response() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/partly")
-    @kept.users.response("partly", scope=user_id, private=True)
+    @kept.users.response("partly", entity=user_id, private=True)
     async def partly(user: CurrentUser) -> Response:
         said = {"Cache-Control": 'private="X-Session", max-age=5'}
         return PlainTextResponse("hers", headers=said)
@@ -152,12 +152,12 @@ def test_a_response_that_is_passed_on_still_says_what_the_route_says_of_it() -> 
     kept, app = Kept(), FastAPI()
 
     @app.get("/me")
-    @kept.users.response("me", scope=user_id, private=True, client_ttl=30, vary=["Accept"])
+    @kept.users.response("me", entity=user_id, private=True, client_ttl=30, vary=["Accept"])
     async def me(user: CurrentUser) -> int:
         return kept.called()
 
     @app.get("/maybe")
-    @kept.users.response("maybe", scope="who", private=True, vary=["Accept"])
+    @kept.users.response("maybe", entity="who", private=True, vary=["Accept"])
     async def maybe(who: int | None = None) -> Response:
         return PlainTextResponse("x", status_code=404 if who else 200)
 
