@@ -24,6 +24,12 @@ Response keys are derived from the HTTP request, not arbitrary endpoint paramete
 - Credential headers (`Authorization` and `Cookie` by default), unless the route is `shared=True`
 - Additional dependency values explicitly named via `key=`
 
+`key=` takes the names of endpoint arguments, or a function of them:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:response-key"
+```
+
 ## Per-caller and shared responses
 
 A cached response is never sent to a caller it was not made for:
@@ -33,7 +39,17 @@ A cached response is never sent to a caller it was not made for:
 - **`Cache-Control: private`:** Sent on every response the endpoint returns to a request that carried a credential, on either kind of route, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route). Two paths are not covered and are sent as they are: an `HTTPException` the endpoint raises, and a request whose method is not in `methods=`.
 - **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None`, the cache is bypassed. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
 
+For example, a `shared=True` route whose response is the same for every signed-in user:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:response-shared"
+```
+
 Credential headers are `Authorization` and `Cookie` by default. If callers are identified by another header, list them once on the cache: `Cache(credentials=["Authorization", "X-API-Key"])` (replaces the default).
+
+```python
+--8<-- "tests/examples/test_cache_options.py:credentials"
+```
 
 Trade-offs of the per-caller default:
 
@@ -55,6 +71,12 @@ Trade-offs of the per-caller default:
 - Returning a `Response` caches its status code, headers, and raw body bytes.
 - Returning a Python value/model caches the typed value; FastAPI renders the HTTP response on each hit. Values must match the declared return annotation strictly (or pass `type=` when using `response_model=` without an annotation); mismatches are served uncached and logged.
 
+When the route declares its model with `response_model=` and the return annotation does not name it, pass `type=`:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:response-type"
+```
+
 Responses are **not** cached if they:
 
 - Return a non-2xx or partial (`206`) status
@@ -65,6 +87,12 @@ Responses are **not** cached if they:
 - Emit a `Vary` header referencing a request header absent from `vary=` (credential headers count on routes without `shared=True`)
 
 Note: FastAPI `BackgroundTasks` parameters are not executed on cache hits—avoid attaching required per-request side effects to cached routes.
+
+Responses are cached for the namespace's TTL unless the route passes `ttl=`:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:response-ttl"
+```
 
 ## HTTP headers
 
@@ -93,6 +121,10 @@ Because clients can trigger recomputation with `no-cache`, pair expensive cached
 
 `GET` and `HEAD` are cached by default. Pass `methods=` to cache other methods; methods with request bodies also require `key=` to specify which body fields form the key.
 
+```python
+--8<-- "tests/examples/test_cache_options.py:response-methods"
+```
+
 ## App-wide response cache middleware
 
 For public responses that should bypass routing and dependencies entirely, use [`ResponseCacheMiddleware`][paceapi.integrations.starlette.ResponseCacheMiddleware]:
@@ -111,5 +143,35 @@ Key differences from `@ns.response`:
 - **Buffering:** Buffers cacheable responses up to `max_body` (1 MiB default). Event streams, uncacheable statuses/headers, and bodies exceeding `max_body` stream through unbuffered. Non-SSE streaming responses and responses with background tasks under `max_body` *are* cached (background tasks do not rerun on hits).
 - **Middleware that adds `Vary`:** Place `CORSMiddleware` (`Vary: Origin`) and `GZipMiddleware` (`Vary: Accept-Encoding`) *outside* `ResponseCacheMiddleware`, or include their headers in `vary=`.
 - **Optional `entity=`:** Accepts a connection key function for per-caller middleware caching. Because the app does not run on hits, `entity=` must only read unforgeable credentials (and revoked tokens remain cached until TTL expiry). Per-caller entries are invalidated via `pages.entity(key).invalidate("public")` or `pages.invalidate()`.
+
+Pass `ttl=` to cache the middleware's responses for a different time than the namespace's TTL:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:middleware-ttl"
+```
+
+If callers are identified by another header, pass the complete list in `credentials=`:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:middleware-credentials"
+```
+
+List request headers that change the response in `vary=`:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:middleware-vary"
+```
+
+Set the largest body that is buffered and cached, in bytes, with `max_body=`:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:middleware-max-body"
+```
+
+With `entity=`, each caller the key identifies gets cached responses of their own:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:middleware-entity"
+```
 
 Rule of thumb: use `@ns.response` for authenticated routes (per-caller by default, runs after auth) and `ResponseCacheMiddleware` for public pages.

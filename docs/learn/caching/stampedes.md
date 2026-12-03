@@ -16,11 +16,23 @@ Across multiple workers, enable `lock=True` on a shared store (`RedisStore`) to 
 --8<-- "examples/cache_lock.py:lock"
 ```
 
+`get_or_set` takes `lock=True` as well:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:get-or-set-lock"
+```
+
 One worker acquires the store lock and computes the value while other workers wait for the value to appear. Cross-process locking is **best-effort coordination, not an exactly-once guarantee**:
 
 - **Lock expiry (`lock_ttl=30`s):** Auto-expires if the holder crashes; set higher than expected computation time.
 - **Bounded wait (`lock_wait=5`s):** Waiters fall back to computing the value themselves after `lock_wait`, so a slow loader (e.g., 10s with default `lock_wait=5`) may still run in multiple workers.
 - **Fail-open on store error:** If lock acquisition fails, the caller computes the value immediately.
+
+Set `lock_ttl=` and `lock_wait=` on the `Cache`:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:lock-times"
+```
 
 `lock=True` adds 3 store round trips to a miss for the worker that takes the lock. A worker that waits polls instead (one read and one lock attempt every 20–200 ms) until the value appears or `lock_wait` passes. Reserve it for expensive computations.
 
@@ -51,6 +63,12 @@ Serve cached values immediately while refreshing in the background:
 ## TTL jitter
 
 Avoid synchronized expiration spikes by passing `jitter=` (fraction of TTL, e.g., `Cache(jitter=0.1)` or per namespace). A 600s TTL with `jitter=0.1` stores computed values for a random duration between 540s and 600s. Explicit `set()` calls keep their exact TTL; with `refresh_after=`, jitter applies to the refresh threshold instead of the TTL.
+
+Set a default on the cache and override it for one namespace:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:jitter"
+```
 
 ## Response caching and stampedes
 

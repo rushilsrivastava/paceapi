@@ -24,6 +24,18 @@ Calling `await users.entity(42).invalidate()` invalidates every resource stored 
 
 Every cached entry requires a TTL (in seconds). Resolution order (most specific wins): call (`ttl=60`) → namespace → cache. Storing a value with no TTL configured raises an error so entries never live forever by accident.
 
+Pass `ttl=` to `get_or_set` to override the namespace's TTL for one value:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:get-or-set-ttl"
+```
+
+`set` takes `ttl=` the same way, for example when the value states how long it is valid:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:set-ttl"
+```
+
 ## Direct operations
 
 - `await users.entity(42).get("profile", default=None)` — fetch an entry or default.
@@ -42,12 +54,24 @@ By default, values are serialized as JSON. Pass `type=` to serialize and deseria
 
 Typed serialization uses Pydantic (`pydantic>=2.7.0`, bundled with FastAPI or via `pip install "paceapi[pydantic]"`), preserving models, `Decimal`, `datetime`, etc. Reads must pass the same `type=` used on write.
 
+`get` takes the same `type=`:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:get-type"
+```
+
 Pydantic models are automatically fingerprinted by JSON schema—when a model's fields change on deploy, old entries miss instead of failing deserialization (see [Deploys and schema changes](deploys.md)).
 
 Other serialization options:
 
 - **[`PickleSerializer`][paceapi.cache.serializers.PickleSerializer]:** pass on `Cache` or a namespace for arbitrary picklable Python objects. **Security:** unpickling executes arbitrary code—only use with a trusted store.
 - **Custom [`Serializer`][paceapi.cache.serializers.Serializer]:** implement a name and byte encode/decode methods for formats like MessagePack or Protobuf.
+
+A serializer passed to `Cache` is the default for every namespace:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:serializer"
+```
 
 ## Stores
 
@@ -87,6 +111,12 @@ Note: L1 expiry uses the process monotonic clock, which pauses when a VM is susp
 - **Writes and invalidations raise:** `set`, `delete`, `invalidate`, and `purge` propagate store errors so lost invalidations do not silently leave stale data behind.
 - **Observability:** Failures are rate-limited logged on `paceapi` and reported to [`CacheObserver`][paceapi.observe.CacheObserver] instances passed via `Cache(observers=[...])` (see [Observability](../observability.md#observing-caches)).
 
+An observer implements `on_cache` and `on_cache_error`:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:observers"
+```
+
 ## Testing
 
 Disable caching for unrelated tests with `cache.disabled()` (or `Cache(enabled=False)`):
@@ -96,6 +126,12 @@ Disable caching for unrelated tests with `cache.disabled()` (or `Cache(enabled=F
 ```
 
 Mutations (`set`, `delete`, `invalidate`) called while disabled do not reach the store. The cache records that one happened and, once re-enabled, invalidates everything cached before its next store call, so earlier entries cannot resurface. Other processes sharing the store are not told until then.
+
+To switch caching off for a whole environment, pass `enabled=` when creating the cache:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:enabled"
+```
 
 For deterministic TTL tests, inject [`FrozenClock`][paceapi.testing.FrozenClock]:
 
