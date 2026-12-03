@@ -163,7 +163,7 @@ def test_a_response_can_be_private_and_kept_by_the_browser_for_a_time_of_its_own
     users = Cache(clock=clock).namespace("user")
 
     @app.get("/me")
-    @users.response("me", entity=user_id, ttl=300, client_ttl=30, private=True)
+    @users.response("me", entity=user_id, ttl=300, client_ttl=30)
     async def me(user: CurrentUser) -> int:
         return made.again()
 

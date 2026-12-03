@@ -77,7 +77,7 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     # `client_ttl` is for the browser, which does not hear of what is cleared here: leave
     # it out where a user must see their own change at once.
     @app.get("/me/saved")
-    @users.response("saved", entity=user_id, client_ttl=30, private=True, vary=["Authorization"])
+    @users.response("saved", entity=user_id, client_ttl=30)
     async def saved(user: CurrentUser) -> list[Article]:
         return await db.saved_by(user.id)
 

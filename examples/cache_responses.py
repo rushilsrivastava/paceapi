@@ -54,11 +54,9 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     users = cache.namespace("user", ttl=300)
 
     # Placed below `@app.get`, so auth runs before cache lookup.
-    # `private=True` + `vary=["Authorization"]` keeps browser caches partitioned per user.
+    # Signed-in callers each get their own copy, sent as `Cache-Control: private`.
     @app.get("/preferences")
-    @users.response(
-        "preferences", entity=user_id, client_ttl=30, private=True, vary=["Authorization"]
-    )
+    @users.response("preferences", entity=user_id, client_ttl=30)
     async def preferences(user: CurrentUser) -> Preferences:
         return await db.preferences_of(user.id)
 

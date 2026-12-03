@@ -41,7 +41,7 @@ def test_a_plain_starlette_endpoint_is_kept_too() -> None:
         assert sent_again.text == "hello ada 1"
         assert sent_again.headers["cache-status"].startswith("paceapi; hit")
         assert sent_again.headers["cache-control"] == "max-age=30"
-        assert sent_again.headers["vary"] == "Accept-Language"
+        assert sent_again.headers["vary"] == "Accept-Language, Authorization, Cookie"
         assert client.get("/hello/grace").text == "hello grace 2"
         tag = made.headers["etag"]
         assert client.get("/hello/ada", headers={"If-None-Match": tag}).status_code == 304

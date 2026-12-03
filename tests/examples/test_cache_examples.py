@@ -124,7 +124,8 @@ def test_from_fastapi_cache_keeps_what_the_app_kept_before() -> None:
         mine = client.get("/me/saved", headers=ada)
         assert mine.json() == []
         assert mine.headers["cache-control"] == "private, max-age=30"
-        assert mine.headers["vary"] == "Authorization"  # a browser keeps it for them alone
+        # A browser keeps it for them alone.
+        assert mine.headers["vary"] == "Authorization, Cookie"
         assert client.get("/me/saved", headers=grace).json() == []
         assert client.get("/me/saved").status_code == 401
         client.put("/me/saved/2", headers=ada)

@@ -6,10 +6,11 @@ functions and the one for endpoints.
 """
 
 import inspect
+import types
 import typing
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from typing import cast
+from typing import Final, cast
 
 from paceapi._signatures import evaluated, unread
 from paceapi.cache._handle import Handle
@@ -21,6 +22,12 @@ type Entity = str | Callable[..., str | int | uuid.UUID | None]
 
 type Key = str | Sequence[str] | Callable[..., object]
 """What a call's key is made from: names of arguments, or a function of some."""
+
+_IDS: Final = (str, int, uuid.UUID)
+"""What an entity can be."""
+
+_SAY_NOTHING: Final = (inspect.Parameter.empty, object, typing.Any, type(None))
+"""Annotations that leave open what an argument is, or say there may be none."""
 
 type Chosen = Callable[[Mapping[str, object]], object]
 """What picks an entity, or a key, out of a call's arguments laid out by name."""
@@ -71,10 +78,13 @@ def chosen(what: str, given: object, signature: inspect.Signature, owner: str) -
     """Make what picks an entity, or a key, out of a call's arguments.
 
     Raises:
-        TypeError: If it names something that is not an argument of the function.
+        TypeError: If it names something that is not an argument of the
+            function, or names as the entity an argument that could not be one.
     """
     if isinstance(given, str):
         an_argument(what, "names", given, signature, owner)
+        if what == "entity":
+            _an_id(given, signature.parameters[given].annotation)
         return lambda arguments: arguments[given]
     expected = {
         "entity": "the name of an argument or a function of arguments",
@@ -84,6 +94,40 @@ def chosen(what: str, given: object, signature: inspect.Signature, owner: str) -
         return _calling(what, given, signature, owner, expected[what])
     msg = f"{what} must be {expected[what]} of {owner}(); got a {type(given).__name__}."
     raise TypeError(msg)
+
+
+def _an_id(name: str, annotation: object) -> None:
+    """Refuse an argument named as the entity whose type could not be an entity's.
+
+    An entity is text, a whole number or a UUID. An argument annotated as
+    something else, a user's whole record for one, was taken when
+    decorating and failed on the first call instead. One that says
+    nothing of its type, or says it in a way that cannot be read here, is
+    taken at its word.
+
+    Raises:
+        TypeError: If it is annotated as a class that is none of these.
+    """
+    for kind in _classes(annotation):
+        if not issubclass(kind, _IDS):
+            msg = (
+                f"entity names {name!r}, which is a {kind.__name__}: an entity is text, a whole "
+                "number or a UUID. Say which part of it that is with a function, such as "
+                f"entity=lambda {name}: {name}.id."
+            )
+            raise TypeError(msg)
+
+
+def _classes(annotation: object) -> list[type]:
+    """The classes an annotation says a value may be, as far as it says."""
+    if typing.get_origin(annotation) is typing.Annotated:
+        annotation = typing.get_args(annotation)[0]
+    several = (
+        isinstance(annotation, types.UnionType) or typing.get_origin(annotation) is typing.Union
+    )
+    members: tuple[object, ...] = typing.get_args(annotation) if several else (annotation,)
+    kinds = [typing.get_origin(member) or member for member in members]
+    return [kind for kind in kinds if isinstance(kind, type) and kind not in _SAY_NOTHING]
 
 
 def _calling(

@@ -9,9 +9,10 @@ from typing import Final, final
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from paceapi._headers import names_of_headers
 from paceapi.cache._http import directives
 from paceapi.integrations._copies import Asking, Passing, Shared
-from paceapi.integrations._response_options import names_of_headers, whole_bytes
+from paceapi.integrations._response_options import whole_bytes
 
 _ANSWERING: Final[ContextVar[frozenset[tuple[object, ...]]]] = ContextVar(
     "paceapi_coalescing", default=frozenset()

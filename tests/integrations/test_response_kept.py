@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from starlette.background import BackgroundTask
 
 from paceapi import Cache, MemoryStore
-from tests.integrations.responses import MADE, STORED, Kept, Watching
+from tests.integrations.responses import ADA, MADE, STORED, Kept, Watching
 
 
 def test_a_response_the_endpoint_built_is_kept_byte_for_byte() -> None:
@@ -190,7 +190,9 @@ def test_a_response_the_endpoint_says_is_not_to_be_kept_is_not() -> None:
         assert [client.get("/built").text for _ in range(2)] == ["1", "2"]
         assert [client.get("/returned").json() for _ in range(2)] == [3, 4]
         assert [client.get("/private").text for _ in range(2)] == ["5", "6"]
-        assert [client.get("/private/1").text for _ in range(2)] == ["7", "7"]
+        # An entity says what a response is about, and not whose it is.
+        assert [client.get("/private/1").text for _ in range(2)] == ["7", "8"]
+        assert [client.get("/private/1", headers=ADA).text for _ in range(2)] == ["9", "9"]
 
 
 @dataclasses.dataclass

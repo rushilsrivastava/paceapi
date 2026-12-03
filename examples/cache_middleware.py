@@ -57,7 +57,7 @@ def create_app(cache: Cache, db: Catalogue) -> FastAPI:
 
     # What is someone's own is kept on its route, which runs once they are known.
     @app.get("/basket")
-    @baskets.response("basket", entity="user", private=True)
+    @baskets.response("basket", entity="user")
     async def basket(user: Annotated[str, Depends(current_user)]) -> list[str]:
         return await db.basket(user)
 

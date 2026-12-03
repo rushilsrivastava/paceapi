@@ -104,10 +104,10 @@ async def test_a_scope_that_cannot_be_worked_out_stops_the_call_before_anything_
 ):
     # Found out afterwards, the change would have been made and nothing invalidated.
     users = Cache(ttl=60).namespace("user")
-    done: list[float] = []
+    done: list[object] = []
 
     @users.invalidates("profile", entity="user_id")
-    async def rename(user_id: float) -> None:
+    async def rename(user_id: object) -> None:  # an annotation that does not give it away
         done.append(user_id)
 
     with pytest.raises(TypeError, match="entity must be text, a whole number or a UUID"):

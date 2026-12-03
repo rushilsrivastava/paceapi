@@ -7,11 +7,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from paceapi._headers import names_of_headers
 from paceapi.cache._http import Come, cache_status, vary
 from paceapi.cache.namespace import Namespace
 from paceapi.integrations._held import Held, saying
 from paceapi.integrations._kept_responses import all_of, may_be_kept
-from paceapi.integrations._response_options import names_of_headers, whole_bytes
+from paceapi.integrations._response_options import whole_bytes
 from paceapi.integrations._responses import route_of
 from paceapi.keys import Key, address_alone, resolve, takes_connection
 
@@ -109,7 +110,8 @@ class ResponseCacheMiddleware:
             it, sent as `Cache-Control: max-age`.
         vary: Request headers the responses depend on.
         credentials: The request headers that say who a request is from,
-            all of them: the list takes the place of the default.
+            all of them: the list takes the place of the cache's own,
+            which is what is used when none is given.
             Without `entity`, a request that carries one is passed on. With
             or without, they are sent as `Vary` on every response, so that
             a browser or a cache further on does not hand one caller what
@@ -135,31 +137,34 @@ class ResponseCacheMiddleware:
         entity: Key | None = None,
         client_ttl: float | None = None,
         vary: Sequence[str] = (),
-        credentials: Sequence[str] = ("Authorization", "Cookie"),
+        credentials: Sequence[str] | None = None,
         max_body: int = 1_048_576,
     ) -> None:
         self._app = app
         self._key = _a_key(entity)
         self._most = whole_bytes(max_body)
-        self._credentials = names_of_headers("credentials", credentials)
+        named = None if credentials is None else names_of_headers("credentials", credentials)
         # Checked here and by itself: text is a sequence of letters, each a name.
         varying = names_of_headers("vary", vary)
-        # What tells kept responses apart: with a key, the key and not those headers.
-        self._varying = (*varying, *(() if entity is not None else self._credentials))
-        # Whatever keeps a response further on, a browser two callers share for one, is
-        # told by `Vary` which headers a response was answered by: on every response.
-        self._told = (*varying, *self._credentials)
         kept = _a_namespace(namespace).response(
             resource,
             entity=None if entity is None else "whose",
             key=_asked_for,
             ttl=ttl,
             client_ttl=client_ttl,
-            private=entity is not None,
-            vary=self._varying,
+            shared=True,
+            vary=varying,
             methods=("GET",),
         )
         self._route = route_of(kept(_asked))
+        self._credentials = self._route.credentials if named is None else named
+        # What tells kept responses apart: with a key, the key and not those headers.
+        self._varying = (*varying, *(() if entity is not None else self._credentials))
+        # Whatever keeps a response further on, a browser two callers share for one, is
+        # told by `Vary` which headers a response was answered by: on every response.
+        self._told = (*varying, *self._credentials)
+        # Which requests are answered from what is kept is decided here, before the route.
+        self._route.answers_for(self._varying, private=entity is not None)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Answer a request with what is kept, or pass it on to the app."""

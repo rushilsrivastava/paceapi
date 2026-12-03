@@ -731,7 +731,7 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
     def whose(user_id: int) -> int:
         return user_id
 
-    @users.response("profile", entity=whose, key="user_id", ttl=30, client_ttl=5, private=True)
+    @users.response("profile", entity=whose, key="user_id", ttl=30, client_ttl=5)
     async def profile(user_id: int, *, fresh: bool = False) -> _Profile:
         return _Profile("Ada")
 
@@ -739,6 +739,11 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
         assert_type(await profile(1, fresh=True), _Profile)
     with pytest.raises(TypeError):
         await profile()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    # Who a response is for is not an option: it is the caller's own, or `shared`.
+    with pytest.raises(TypeError):
+        users.response("profile", private=True)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    assert callable(users.response("catalog", shared=True))
+    assert_type(Cache(ttl=60, credentials=["Authorization", "X-API-Key"]), Cache)
 
     # An endpoint that is not async is run in a thread, and what is given back is async.
     @users.response("page", vary=["Accept-Language"], methods=["GET"], type=object)

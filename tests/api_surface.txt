@@ -66,7 +66,7 @@ paceapi.policies
 
 paceapi.cache.cache
   class Cache
-    __init__(self, store=…, *, ttl=…, clock=…, prefix=…, serializer=…, jitter=…, release=…, store_timeout=…, lock_ttl=…, lock_wait=…, enabled=…, observers=…)
+    __init__(self, store=…, *, ttl=…, clock=…, prefix=…, serializer=…, jitter=…, release=…, store_timeout=…, lock_ttl=…, lock_wait=…, enabled=…, observers=…, credentials=…)
     disabled(self)
     drain(self)
     enabled: a property, settable
@@ -85,7 +85,7 @@ paceapi.cache.namespace
     invalidate(self, resource=…)
     invalidates(self, resource=…, *, entity=…)
     purge(self)
-    response(self, resource, *, entity=…, key=…, ttl=…, type=…, client_ttl=…, private=…, shared=…, vary=…, methods=…)
+    response(self, resource, *, entity=…, key=…, ttl=…, type=…, client_ttl=…, shared=…, vary=…, methods=…)
     set(self, resource, value, *, ttl=…, type=…)
 
 paceapi.cache.serializers

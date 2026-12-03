@@ -6,7 +6,7 @@ import pytest
 from fastapi import Depends, FastAPI, Response
 from fastapi.testclient import TestClient
 
-from tests.integrations.responses import BYPASSED, STORED, Kept
+from tests.integrations.responses import ADA, BYPASSED, STORED, Kept
 
 
 def counting(kept: Kept, **options: object) -> FastAPI:
@@ -74,7 +74,7 @@ def test_a_response_has_an_etag_and_a_client_that_has_it_is_told_so() -> None:
         assert same.content == b""
         assert same.headers["etag"] == tag
         assert same.headers["cache-control"] == "max-age=30"
-        assert same.headers["vary"] == "Accept"
+        assert same.headers["vary"] == "Accept, Authorization, Cookie"
         assert same.headers["cache-status"].startswith("paceapi; hit")
         assert "content-type" not in same.headers
         for also in (tag.removeprefix("W/"), f'"other", {tag}', "*"):
@@ -107,13 +107,13 @@ def test_a_client_is_told_what_it_may_keep_only_as_far_as_the_route_says() -> No
     with TestClient(counting(kept)) as client:
         assert "cache-control" not in client.get("/count").headers
         assert "cache-control" not in client.get("/count").headers
-    whose = ["Authorization"]  # what tells one user's from another's, here
-    with TestClient(counting(Kept(), private=True, vary=whose)) as client:
-        assert client.get("/count").headers["cache-control"] == "private"
-        assert client.get("/count").headers["cache-control"] == "private"
-    with TestClient(counting(Kept(), private=True, vary=whose, client_ttl=30)) as client:
-        assert client.get("/count").headers["cache-control"] == "private, max-age=30"
-        assert client.get("/count").headers["cache-control"] == "private, max-age=30"
+        # Whoever says who they are is sent what is theirs alone, and is told so.
+        assert client.get("/count", headers=ADA).headers["cache-control"] == "private"
+        assert client.get("/count", headers=ADA).headers["cache-control"] == "private"
+    with TestClient(counting(Kept(), client_ttl=30)) as client:
+        assert client.get("/count").headers["cache-control"] == "max-age=30"
+        assert client.get("/count", headers=ADA).headers["cache-control"] == "private, max-age=30"
+        assert client.get("/count", headers=ADA).headers["cache-control"] == "private, max-age=30"
 
 
 def test_what_the_endpoint_says_about_keeping_stands() -> None:
@@ -166,7 +166,7 @@ def test_what_the_endpoint_puts_on_its_response_is_sent_again_and_what_others_pu
     [
         ({"client_ttl": -1}, "client_ttl must be zero or more"),
         ({"client_ttl": "30"}, "client_ttl must be a number of seconds"),
-        ({"private": "yes"}, "private must be True or False"),
+        ({"shared": "yes"}, "shared must be True or False"),
         ({"vary": "Accept"}, "vary must be a list of header names"),
         ({"vary": [1]}, "vary must be a list of header names"),
         ({"vary": ["*"]}, "vary cannot be"),

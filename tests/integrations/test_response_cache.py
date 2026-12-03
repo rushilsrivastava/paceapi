@@ -192,12 +192,12 @@ def test_a_response_can_depend_on_a_header_of_the_request() -> None:
     with TestClient(app) as client:
         english = client.get("/hello", headers={"Accept-Language": "en"})
         assert english.json() == 1
-        assert english.headers["vary"] == "Accept-Language"
+        assert english.headers["vary"] == "Accept-Language, Authorization, Cookie"
         assert client.get("/hello", headers={"accept-language": "fr"}).json() == 2
         assert client.get("/hello", headers={"Accept-Language": "en"}).json() == 1
         assert client.get("/hello").json() == 3  # sent with none at all
         assert client.get("/hello", headers={"Accept-Language": "en"}).headers["vary"] == (
-            "Accept-Language"
+            "Accept-Language, Authorization, Cookie"
         )
 
 
@@ -322,7 +322,7 @@ def test_a_cache_that_is_off_keeps_no_response() -> None:
         return kept.called()
 
     @app.get("/me")
-    @kept.users.response("me", entity=user_id, private=True)
+    @kept.users.response("me", entity=user_id)
     async def me(user: CurrentUser) -> int:
         return kept.called()
 

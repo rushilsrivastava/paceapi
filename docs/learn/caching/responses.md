@@ -21,25 +21,28 @@ Response keys are derived from the HTTP request, not arbitrary endpoint paramete
 - HTTP method and declared route template
 - Path parameters and normalized query parameters (order-independent)
 - Request headers listed in `vary=`
+- Credential headers (`Authorization` and `Cookie` by default), unless the route is `shared=True`
 - Additional dependency values explicitly named via `key=`
 
-## Public vs. per-user responses
+## Per-caller and shared responses
 
-Prevent cross-user cache leaks explicitly:
+A cached response is never sent to a caller it was not made for:
 
-- **`entity=`**: partitions cached responses per entity (parameter name or callable over endpoint parameters, e.g. authenticated user ID) and enables `users.entity(id).invalidate()`. If `entity=` evaluates to `None`, the cache is bypassed.
-- **`private=True`**: emits `Cache-Control: private` so shared proxies/CDNs do not store the response. Requires `entity=`, `key=`, or `vary=` containing `Authorization` or `Cookie`.
-- **`shared=True`**: explicitly opts in to serving one shared cached response to authenticated callers.
+- **Per caller (default):** A request carrying a credential header gets its own cached copy, keyed on a digest of that header. Requests without credentials share one copy.
+- **`shared=True`:** One copy for every caller the route's dependencies admit. Use it when the response is the same for everyone.
+- **`Cache-Control: private`:** Sent on every response to a request that carried a credential, on either kind of route, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route).
+- **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None`, the cache is bypassed. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
 
-Without `entity=`, `key=`, `shared=True`, or `vary=` covering credentials, any request carrying an `Authorization` header or `Cookie` bypasses the cache (logged once per route with guidance).
+Credential headers are `Authorization` and `Cookie` by default. If callers are identified by another header, list them once on the cache: `Cache(credentials=["Authorization", "X-API-Key"])` (replaces the default).
 
-Browsers send cookies to most public sites (analytics IDs, consent choices), so a public route without `shared=True` serves almost nothing from cache in production. Test clients send no cookies by default and will not reveal this.
+Trade-offs of the per-caller default:
 
-!!! warning "Using `key=` with authenticated routes"
+- **One copy per credential, not per user:** A rotated token starts with an empty cache, and old copies expire by TTL. `users.entity(id).invalidate()` still invalidates all of them.
+- **Cookies:** The whole `Cookie` header is part of the key, so a changed cookie (analytics IDs, consent choices) starts a new copy. Browsers send cookies to most public sites: mark public routes `shared=True`, or they are cached per browser. Test clients send no cookies by default and will not reveal this.
 
-    Because `key=` is assumed to partition callers, routes with `key=` will cache requests carrying credentials. If `key=` does not include caller identity (e.g., only a currency or page), also pass `entity=` (for per-user caching) or `shared=True` (if sharing is intentional).
+!!! warning "Callers identified outside the credential headers"
 
-    The same applies to a `entity=` that names a resource rather than a caller (a product or tenant ID, used so one page can be invalidated on its own): credentialed requests are cached under that entity, so any per-caller content in the response is served to the next caller. Include caller identity in the scope, or keep per-caller content out of the cached response.
+    A caller identified only by a client TLS certificate, a peer address, or a header not listed in `credentials=` looks anonymous and shares the anonymous copy. List every identifying header in `Cache(credentials=...)`, or leave such routes uncached.
 
 ## What is cached
 
@@ -52,18 +55,17 @@ Responses are **not** cached if they:
 - Set `Set-Cookie`
 - Return a `StreamingResponse` or a `Response` with an attached `background` task
 - Emit `Cache-Control: no-store` or `no-cache`
-- Emit `Cache-Control: private` without a `entity=`
-- Emit a `Vary` header referencing a request header absent from `vary=`
+- Emit `Cache-Control: private`, unless the copy is one caller's own (a credentialed request on a route without `shared=True`)
+- Emit a `Vary` header referencing a request header absent from `vary=` (credential headers count on routes without `shared=True`)
 
 Note: FastAPI `BackgroundTasks` parameters are not executed on cache hits—avoid attaching required per-request side effects to cached routes.
 
 ## HTTP headers
 
 - **`ETag`:** Generated from content; matching `If-None-Match` requests receive `304 Not Modified` with an empty body.
-- **`Cache-Control`:** Controlled independently from server `ttl=` via `client_ttl=` and `private=True`. Any `Cache-Control` already set by the endpoint is preserved (with `private` appended if `private=True`).
-    - When setting `client_ttl=` on per-user responses, include the auth header in `vary=` (e.g., `vary=["Authorization"]`) so shared browsers partition entries by user. Headers in `vary=` are also part of the server-side cache key: a rotated token starts with an empty cache, and `vary=["Cookie"]` misses whenever any cookie changes.
+- **`Cache-Control`:** `client_ttl=` sets `max-age` independently of the server `ttl=`. Responses to credentialed requests add `private`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for credentialed requests.
     - Server invalidations cannot purge browser caches; only set `client_ttl=` to staleness you can tolerate.
-- **`Vary`:** Appends `vary=` headers to any existing `Vary` header.
+- **`Vary`:** Appends `vary=` headers, and the credential headers on routes without `shared=True`, to any existing `Vary` header.
 - **`Cache-Status`** ([RFC 9211](https://www.rfc-editor.org/rfc/rfc9211)):
 
 | `Cache-Status` | Meaning |
@@ -72,7 +74,7 @@ Note: FastAPI `BackgroundTasks` parameters are not executed on cache hits—avoi
 | `paceapi; fwd=miss; stored` | Computed by endpoint and stored |
 | `paceapi; fwd=miss` | Computed by endpoint, not cacheable |
 | `paceapi; fwd=request; stored` | Recomputed due to client `no-cache` and stored |
-| `paceapi; fwd=bypass` | Cache skipped (e.g., credentialed public route or client `no-store`) |
+| `paceapi; fwd=bypass` | Cache skipped (e.g., client `no-store`, or `entity=` evaluated to `None`) |
 
 ## Client cache directives
 
@@ -97,11 +99,11 @@ Full example: [`examples/cache_middleware.py`](https://github.com/rushilsrivasta
 
 Key differences from `@ns.response`:
 
-- **Runs before the app:** Requests with `Authorization` or `Cookie` bypass the middleware by default. Customize `credentials=` (full replacement list) if your app authenticates via another header such as `X-API-Key`. For a fully public site whose only cookies are ones your pages never read, pass `credentials=[]`; otherwise every browser carrying any cookie bypasses the cache.
+- **Runs before the app:** Requests with `Authorization` or `Cookie` bypass the middleware by default. `credentials=` defaults to the cache's; pass a full replacement list to override it for this middleware. For a fully public site whose only cookies are ones your pages never read, pass `credentials=[]`; otherwise every browser carrying any cookie bypasses the cache.
 - **Bypassed routes skip route dependencies:** Place rate limits that must count cache hits *outside* `ResponseCacheMiddleware` (see [Middleware order](../traffic/together.md#with-a-response-cache)).
 - **Keying & methods:** Keys on scheme, host, path, query, and `vary=`. Caches `GET` only (`HEAD` passes through). Adds `vary=` and `credentials=` headers to response `Vary`.
 - **Buffering:** Buffers cacheable responses up to `max_body` (1 MiB default). Event streams, uncacheable statuses/headers, and bodies exceeding `max_body` stream through unbuffered. Non-SSE streaming responses and responses with background tasks under `max_body` *are* cached (background tasks do not rerun on hits).
 - **Middleware that adds `Vary`:** Place `CORSMiddleware` (`Vary: Origin`) and `GZipMiddleware` (`Vary: Accept-Encoding`) *outside* `ResponseCacheMiddleware`, or include their headers in `vary=`.
 - **Optional `entity=`:** Accepts a connection key function for per-caller middleware caching. Because the app does not run on hits, `entity=` must only read unforgeable credentials (and revoked tokens remain cached until TTL expiry). Scoped entries are invalidated via `pages.entity(key).invalidate("public")` or `pages.invalidate()`.
 
-Rule of thumb: use `@ns.response` for authenticated/per-user routes (safe by default, runs after auth) and `ResponseCacheMiddleware` for public pages.
+Rule of thumb: use `@ns.response` for authenticated routes (per-caller by default, runs after auth) and `ResponseCacheMiddleware` for public pages.

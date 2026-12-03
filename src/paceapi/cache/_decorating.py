@@ -110,7 +110,6 @@ class Decorating:
         ttl: float | None = None,
         type: type[object] | None = None,
         client_ttl: float | None = None,
-        private: bool = False,
         shared: bool = False,
         vary: Sequence[str] = (),
         methods: Sequence[str] = ("GET", "HEAD"),
@@ -119,7 +118,7 @@ class Decorating:
 
         ```python
         @router.get("/preferences")
-        @users.response("preferences", entity=lambda user: user.id, ttl=300, private=True)
+        @users.response("preferences", entity=lambda user: user.id, ttl=300)
         async def preferences(user: CurrentUser, db: Db) -> Preferences: ...
         ```
 
@@ -136,13 +135,14 @@ class Decorating:
         `vary`. The endpoint's other arguments are no part of it, so a
         session or a client among them does no harm.
 
-        What is kept with nothing to say whose it is, is for anyone. A
-        request that says who it is from, with an `Authorization` header
-        or a cookie, is not anyone: it is answered by the endpoint and
-        nothing is kept for it, or one caller's response would be sent to
-        the next. Say whose each response is with `entity`, or what tells
-        callers apart with `key` or `vary`; or `shared=True`, where
-        everyone who is let in is sent the same.
+        A request that says who it is from, with an `Authorization` header
+        or a cookie, is kept a response of its own: what it carries in
+        those headers is part of what tells responses apart, so one
+        caller's is never sent to the next. Requests that carry neither
+        share one. With `shared=True` every caller who is let in is sent
+        the same. Either way, what is sent to a request that says who it
+        is from is sent with `Cache-Control: private`. The headers looked
+        at are the cache's `credentials`.
 
         An endpoint that returns a `Response` has its status, headers and
         bytes kept, and they are sent again as they were. Anything else is
@@ -152,8 +152,8 @@ class Decorating:
         sets a cookie, is streamed, has a background task, says `no-store`
         or `no-cache`, or depends on a request header that `vary` does
         not name; nor of one that says it is `private`, unless it is kept
-        for one entity. Requests that arrive together while nothing is
-        kept each call the endpoint.
+        as one caller's own. Requests that arrive together while nothing
+        is kept each call the endpoint.
 
         Each response has an `ETag`, and a request whose `If-None-Match`
         matches is answered 304. A request can ask with `Cache-Control`
@@ -168,10 +168,12 @@ class Decorating:
         Args:
             resource: What the responses are filed under, for
                 [`invalidate`][paceapi.cache.namespace.Namespace.invalidate].
-            entity: Whose response it is: the name of an argument of the
+            entity: What the response is about, so that it can be
+                invalidated with it: the name of an argument of the
                 endpoint, or a function of some, as for
-                [`cached`][paceapi.cache.namespace.Namespace.cached]. A
-                request it gives `None` for is answered without the cache.
+                [`cached`][paceapi.cache.namespace.Namespace.cached]. It
+                says nothing of who may be sent the response. A request it
+                gives `None` for is answered without the cache.
             key: More to tell responses by, from the endpoint's arguments:
                 names, or a function of some.
             ttl: How many seconds to keep a response, if not the
@@ -180,11 +182,6 @@ class Decorating:
                 says it in a way that cannot be kept.
             client_ttl: How many seconds whoever receives a response may
                 keep it, sent as `Cache-Control: max-age`. Apart from `ttl`.
-            private: Whether each response is for one user: it is sent
-                with `Cache-Control: private`, so that no cache between
-                here and the user keeps it. It keeps nothing apart by
-                itself, and is refused without `entity`, `key`, or a
-                `vary` that names `Authorization` or `Cookie`.
             shared: Whether one response is shared by every caller who is
                 let in, although their requests say who they are from.
             vary: Request headers the response depends on. They are part
@@ -199,9 +196,9 @@ class Decorating:
         Raises:
             TypeError: If an option is of the wrong kind, no time to live
                 is known, `methods` names a method with a body and there
-                is no `key`, `private` is asked for with nothing to tell
-                users apart, or the endpoint yields its response or is a
-                WebSocket endpoint.
+                is no `key`, `entity` names an argument that could not be
+                one, or the endpoint yields its response or is a WebSocket
+                endpoint.
             ValueError: If a time is out of range, `vary` names `*` or
                 what could never be a header's name, or `methods` names
                 nothing.
@@ -217,7 +214,6 @@ class Decorating:
             keep=here.keep("response", ttl),
             kind=type,
             client_ttl=client_ttl,
-            private=private,
             shared=shared,
             vary=vary,
             methods=methods,
