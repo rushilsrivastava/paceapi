@@ -337,3 +337,21 @@ async def test_who_a_request_is_from_is_read_once_to_match_it() -> None:
     for _ in range(2):
         (answer,) = await asyncio.wait_for(asking(app, ME, **from_("ada")), 1)
         assert answer.text == "ada: authenticated"
+
+
+async def test_a_user_that_cannot_be_read_when_the_response_starts_still_gets_its_response() -> (
+    None
+):
+    # Read again when the response starts, to see that the request is still from whoever
+    # it was matched as. Failing there, it took the response from the caller it was for.
+    door = Door()
+    app = a_site(door, first="authentication", backend=NamedByTheGateway(Fickle))
+    one = asyncio.create_task(asking(app, ME, **from_("ada")))
+    await until(lambda: door.inside == 1)
+    other = asyncio.create_task(asking(app, ME, **from_("ada")))
+    await asyncio.sleep(0.01)
+    assert door.inside == 1  # the second waits on the first
+    door.open.set()
+    answers = [*await asyncio.wait_for(one, 1), *await asyncio.wait_for(other, 1)]
+    assert told(answers) == ["ada: authenticated", "ada: authenticated"]
+    assert door.inside == 2  # nothing says the two are one user's: each is answered itself

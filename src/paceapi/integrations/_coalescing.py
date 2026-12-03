@@ -87,7 +87,9 @@ class CoalescingMiddleware:
       middleware, two requests match only when it gave both the same
       user and the same scopes. A request from a user whose `identity`
       is not a string, an integer or a UUID, or whose scopes are not
-      strings, always reaches the app. Where it runs inside this
+      strings, always reaches the app. The `identity` must be unique
+      across the whole app: if IDs repeat between tenants, include the
+      tenant in it. Where it runs inside this
       middleware, requests are matched on their headers alone, and a
       response made for a signed-in user is not shared. A request that
       would have been signed in can still receive a response made for
@@ -271,7 +273,12 @@ class CoalescingMiddleware:
             # middleware has signed the request in by then, or said what it may do,
             # and an endpoint may have signed it in or out: what was made for that
             # user is not for whoever matched the request as it came.
-            return user_apart(HTTPConnection(scope)) == whose
+            try:
+                return user_apart(HTTPConnection(scope)) == whose
+            except Exception:  # noqa: BLE001 - a user's class is the app's, and can fail
+                # Who it is from now cannot be told. The response is not shared, and
+                # still goes to the caller it was made for.
+                return False
 
         # An empty credential names nobody. A signed-in user is one caller without
         # one. What a request may do is not who it is from: two keys may do the same.
