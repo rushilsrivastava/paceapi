@@ -41,6 +41,12 @@ During an outage, each worker enforces the limit locally (4 workers = up to 4x t
 - `on_store_error="deny"`: rejects requests with HTTP 429 (`Retry-After: 1`) when no store can count them.
 - `on_store_error="raise"`: propagates the store exception (`TimeoutError` on timeout, or [`StoreUnavailableError`][paceapi.errors.StoreUnavailableError] when the circuit breaker is open).
 
+Set the policy when creating the limiter:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:deny"
+```
+
 ## Configuration reference
 
 | Parameter | Default | Description |

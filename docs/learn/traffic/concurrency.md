@@ -41,6 +41,12 @@ Pass `key=` (an endpoint parameter name or callable over endpoint parameters) to
 - Returning `None` raises [`MissingKeyError`][paceapi.errors.MissingKeyError] by default; pass `on_missing_key="skip"` to bypass the limit for missing keys.
 - State is only stored while a caller has active or queued requests, so idle callers consume zero memory.
 
+With `on_missing_key="skip"`, a request whose key is `None` runs without taking a slot:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:held-skip"
+```
+
 ## Slot release lifecycle
 
 - **Endpoints returning plain values/models:** released when the endpoint returns.
@@ -70,3 +76,15 @@ The middleware's 503 is generated outside the app, so app exception handlers are
 
 - Disable in tests with `with limit.disabled():` or `ConcurrencyLimit(10, enabled=False)`.
 - Acquire manually outside HTTP routes with `slot = await limit.acquire()` (returns `None` when saturated) and `slot.release()` (see [`ConcurrencyLimit`][paceapi.traffic.concurrency.ConcurrencyLimit]).
+
+`enabled=` can be set from configuration:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:concurrency-enabled"
+```
+
+Code that acquires a slot itself can raise `ConcurrencyLimitExceeded` when none is free, adding response headers with `headers=`:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:concurrency-exceeded"
+```

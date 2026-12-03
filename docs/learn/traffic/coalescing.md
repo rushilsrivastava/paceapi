@@ -25,6 +25,16 @@ Two requests coalesce only when both are `GET` requests (without a body) matchin
 
 If your app identifies callers by another header (e.g., `X-API-Key` or `X-Forwarded-For`), pass the complete list in `credentials=` (replaces the default). Routes that vary on non-header identity (client TLS certificates or peer IP) should not be coalesced.
 
+```python
+--8<-- "tests/examples/test_traffic_options.py:coalescing-credentials"
+```
+
+List request headers that change the response in `vary=`, so requests that differ in them are not coalesced:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:coalescing-vary"
+```
+
 A `GET` that announces a body (`Content-Length` or `Transfer-Encoding`) always reaches the app. A body sent with neither header, which HTTP/2 allows, is not detected: do not coalesce `GET` routes whose response depends on the request body.
 
 If the downstream response includes its own `Vary` header, it is only shared with waiters whose matching request headers equal the leader's.
@@ -37,6 +47,12 @@ Only cacheable responses with a known `Content-Length` ≤ `max_body` (1 MiB def
 - No `Set-Cookie`
 - No `Cache-Control: no-store` or `no-cache`
 - No `Cache-Control: private` unless the request carried credentials
+
+Set the size limit in bytes with `max_body=`:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:coalescing-max-body"
+```
 
 Streaming responses (no `Content-Length`) pass through unshared. If the leader's response is unshareable, fails, or is cancelled before completion, all waiters immediately execute against the app themselves.
 

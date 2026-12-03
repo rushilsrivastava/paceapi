@@ -32,6 +32,12 @@ Attach a `"10/minute"` limit to a router without a `scope=` and each route on th
 --8<-- "examples/tenant_quota.py:quota"
 ```
 
+Outside a route, [`limiter.hit()`][paceapi.ratelimit.limiter.Limiter.hit] takes `scope=` directly, and each scope keeps its own count for a key:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:hit-scope"
+```
+
 ## Combining multiple `limit()` dependencies
 
 When a request passes through multiple separate limits (app, router, and route), they execute in outer-to-inner order:
@@ -76,6 +82,18 @@ Use a dependency to compute cost from request parameters or payloads before the 
 
 If a batch's cost exceeds the remaining quota, it returns 429 without decrementing the bucket, allowing smaller requests to proceed. Keep the maximum validated cost ≤ the rate's limit—a cost larger than the full limit can never succeed and always returns 429.
 
+Outside a route, pass `cost=` to `limiter.hit()` yourself:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:hit-cost"
+```
+
 ### Post-execution costs
 
 When the cost is only known after execution (such as LLM tokens or query rows), use [`limiter.meter()`](counting.md#post-execution-meters).
+
+Outside a route, `limiter.hit(..., force=True)` counts such a cost even when it does not fit:
+
+```python
+--8<-- "tests/examples/test_rate_limit_options.py:hit-force"
+```
