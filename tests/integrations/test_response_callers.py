@@ -265,6 +265,32 @@ def test_a_response_for_a_user_known_by_identity_alone_is_not_one_a_browser_may_
             assert sorted(said(shared)) == ["max-age=30", "private"]
 
 
+def test_what_an_endpoint_says_of_keeping_its_response_does_not_let_a_browser_store_it() -> None:
+    # An endpoint may say for how long its response is good. It cannot know that no
+    # header names this user to a browser, which would show the response to the next.
+    kept = Kept()
+    app = behind_a_gateway(kept)
+
+    @app.get("/own")
+    @kept.pages.response("own")
+    async def own(request: Request) -> PlainTextResponse:
+        return PlainTextResponse("hers", headers={"Cache-Control": "public, max-age=5"})
+
+    @app.get("/never")
+    @kept.pages.response("never")
+    async def never(request: Request) -> PlainTextResponse:
+        return PlainTextResponse("hers", headers={"Cache-Control": "No-Store"})
+
+    with TestClient(app) as client:
+        for _ in range(2):  # as it is made, and as it is sent from what is kept
+            alone = client.get("/own", headers={"X-User": "ada"})
+            assert said(alone) == ["max-age=5", "private", "no-store"]
+            carrying = client.get("/own", headers={**GATEWAY, "X-User": "ada"})
+            assert said(carrying) == ["max-age=5", "private"]
+        # Said already, and not said twice.
+        assert said(client.get("/never", headers={"X-User": "ada"})) == ["no-store", "private"]
+
+
 @pytest.mark.parametrize("user", [Unnamed, Blank, Called, Described, Flagged])
 def test_a_user_with_no_identity_is_not_one_the_cache_can_tell_from_another(
     user: type[Member],

@@ -115,7 +115,7 @@ Responses are cached for the namespace's TTL unless the route passes `ttl=`:
 ## HTTP headers
 
 - **`ETag`:** Generated from content; matching `If-None-Match` requests receive `304 Not Modified` with an empty body.
-- **`Cache-Control`:** `client_ttl=` sets `max-age` independently of the server `ttl=`. Responses to signed-in requests add `private`. A signed-in request that carries no credential header is sent `private, no-store` instead, unless the route is `shared=True`: a browser's cache could not tell that caller from the next. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for signed-in requests.
+- **`Cache-Control`:** `client_ttl=` sets `max-age` independently of the server `ttl=`. Responses to signed-in requests add `private`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for signed-in requests. A signed-in request that carries no credential header is sent `private, no-store`, added to the endpoint's own `Cache-Control` if it set one, unless the route is `shared=True`: a browser's cache could not tell that caller from the next.
     - Server invalidations cannot purge browser caches; only set `client_ttl=` to staleness you can tolerate.
 - **`Vary`:** Appends `vary=` headers to any existing `Vary` header, plus the credential headers on routes without `shared=True` and on any response to a signed-in request.
 - **`Cache-Status`** ([RFC 9211](https://www.rfc-editor.org/rfc/rfc9211)):

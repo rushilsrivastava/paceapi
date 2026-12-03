@@ -185,6 +185,41 @@ def says_public(response: Response) -> bool:
     return "public" in directives(all_of(headers_of(response), "cache-control"))
 
 
+def _control(
+    controls: Sequence[str], said: Said, *, kept: bool, signed: bool, storable: bool
+) -> str | None:
+    """The `Cache-Control` a response is sent with, or `None` to leave it as it is.
+
+    Args:
+        controls: The `Cache-Control` lines the response has already.
+        said: What its route says of its responses.
+        kept: Whether the response is kept here.
+        signed: Whether its request said who it was from.
+        storable: Whether whoever receives it may store it.
+    """
+    if not controls:
+        if not storable:
+            return "private, no-store"
+        ours = said.cache_control if kept else None
+        if said.private or signed:
+            return "private" if ours is None else f"private, {ours}"
+        return ours
+    if signed:
+        stand = [
+            member
+            for member in members(controls)
+            if member.partition("=")[0].strip().lower() != "public"
+        ]
+        if not is_private(controls):
+            stand.append("private")
+        if not storable and "no-store" not in directives(controls):
+            stand.append("no-store")
+        return ", ".join(stand)
+    if said.private and not is_private(controls):
+        return ", ".join([*controls, "private"])
+    return None
+
+
 def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of its own
     response: Response,
     said: Said,
@@ -202,8 +237,9 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
     is from. On a route whose every response is for one caller, `private`
     is added and nothing is taken out.
     A response that is not kept is not said to be good for any length of
-    time. One that is not `storable` is said not to be stored at all. What
-    the response varies by already is added to, never replaced:
+    time. One that is not `storable` is said not to be stored at all,
+    whatever `Cache-Control` it has already. What the response varies by
+    already is added to, never replaced:
     by the headers that tell the route's responses apart, and for a signed
     request by the headers that say who it is from, so that a browser does
     not hand what it kept to a request that carries none.
@@ -220,27 +256,11 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
             of time, a browser may still store it and guess one.
     """
     have = headers_of(response)
-    controls = all_of(have, "cache-control")
-    private = said.private or signed
-    if not controls:
-        ours = said.cache_control if tag is not None else None
-        if not storable:
-            ours = "private, no-store"
-        elif private:
-            ours = "private" if ours is None else f"private, {ours}"
-        if ours is not None:
-            response.headers["cache-control"] = ours
-    elif signed:
-        kept = [
-            member
-            for member in members(controls)
-            if member.partition("=")[0].strip().lower() != "public"
-        ]
-        response.headers["cache-control"] = ", ".join(
-            kept if is_private(controls) else [*kept, "private"]
-        )
-    elif said.private and not is_private(controls):
-        response.headers["cache-control"] = ", ".join([*controls, "private"])
+    control = _control(
+        all_of(have, "cache-control"), said, kept=tag is not None, signed=signed, storable=storable
+    )
+    if control is not None:
+        response.headers["cache-control"] = control
     # Sent to a signed request, a response depends on who asked as far as anything
     # that keeps it further on can tell, whether or not the route shares it.
     by = (*said.varying, *said.credentials) if signed else said.told_apart_by
