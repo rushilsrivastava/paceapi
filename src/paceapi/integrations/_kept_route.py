@@ -36,6 +36,7 @@ from paceapi.integrations._kept_responses import (
 )
 from paceapi.integrations._response_options import SAFE
 from paceapi.integrations._routes import route_scope
+from paceapi.integrations._unkept import Refused, Unkept
 
 _NOT_MODIFIED: Final = 304
 
@@ -98,6 +99,7 @@ class KeptRoute:
         self._keep = keep
         self._codec = Codec(KeptResponses(), None, handle.how.schema)
         self._said = said
+        self._unkept = Unkept(owner)
         self._told_public = False
         self._told_why = False
 
@@ -216,7 +218,8 @@ class KeptRoute:
             )
             mine = headers_of(out)
             sending.headers.raw.extend(out.headers.raw)  # as FastAPI does
-        if kept is None:
+        if isinstance(kept, Refused):
+            self._unkept.tell(kept)
             return self._passed_on(sending, None, request, asking.come)
         life = asking.target.how.spread(self._keep)
         stored = asking.seen is not None and await asking.target.backend.write(

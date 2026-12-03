@@ -10,6 +10,7 @@ from starlette.responses import Response
 from paceapi.cache._http import directives, etag, is_private, members, vary
 from paceapi.cache._kept import Kept
 from paceapi.integrations._callers import NOBODY, Caller, caller
+from paceapi.integrations._unkept import Refused
 
 type Headers = Sequence[tuple[str, str]]
 """A response's headers, names in lower case."""
@@ -120,16 +121,21 @@ def without_a_body(headers: Headers) -> list[tuple[str, str]]:
     return [(name, value) for name, value in headers if name not in _OF_THE_BODY]
 
 
-def may_be_kept(status: int, headers: Headers, *, for_one: bool, varying: Sequence[str]) -> bool:
-    """Whether a response is one to keep.
+def refused(
+    status: int, headers: Headers, *, for_one: bool, varying: Sequence[str]
+) -> Refused | None:
+    """Why a response is not one to keep, or `None` for one that is.
 
     Not one that did not succeed, or is part of something. Not one that
-    sets a cookie: kept, it would hand one caller's cookie to the next.
-    Not one that says `no-store`, or `no-cache`, which is "ask me before
-    this is used again"; nor one that says it is `private`, unless it is
-    kept for one entity. And not one that depends on a request header the
+    says `no-store`, or `no-cache`, which is "ask me before this is used
+    again"; nor one that says it is `private`, unless it is kept for one
+    entity. Not one that sets a cookie: kept, it would hand one caller's
+    cookie to the next. And not one that depends on a request header the
     route did not declare: kept, it would be sent to a request it was
     not made for.
+
+    What a response says of itself is looked at before the rest: where it
+    says not to keep it, nothing else about it is the route's to fix.
 
     Args:
         status: Its status code.
@@ -138,17 +144,23 @@ def may_be_kept(status: int, headers: Headers, *, for_one: bool, varying: Sequen
         varying: The request headers the route says its responses depend on.
     """
     if not 200 <= status < 300 or status == _PARTIAL:  # noqa: PLR2004 - the 2xx statuses
-        return False
-    if all_of(headers, "set-cookie"):
-        return False
+        return Refused("status")
     said = directives(all_of(headers, "cache-control"))
-    if "no-store" in said or "no-cache" in said or ("private" in said and not for_one):
-        return False
-    declared = {name.lower() for name in varying}
     depends_on = [
         name.strip().lower() for line in all_of(headers, "vary") for name in line.split(",")
     ]
-    return all(name in declared for name in depends_on if name)
+    if (
+        "no-store" in said
+        or "no-cache" in said
+        or ("private" in said and not for_one)
+        or "*" in depends_on
+    ):
+        return Refused("said")
+    if all_of(headers, "set-cookie"):
+        return Refused("cookie")
+    declared = {name.lower() for name in varying}
+    undeclared = [name for name in depends_on if name and name not in declared]
+    return Refused("vary", undeclared[0]) if undeclared else None
 
 
 def built(  # noqa: PLR0913 - a response, and what else bears on keeping it
@@ -159,8 +171,8 @@ def built(  # noqa: PLR0913 - a response, and what else bears on keeping it
     also: Headers = (),
     heeded: Headers = (),
     own: bool = True,
-) -> Kept | None:
-    """Keep a response, if it is one to keep.
+) -> Kept | Refused:
+    """Keep a response, if it is one to keep, or say why it is not.
 
     One whose body is in memory, and which has nothing to do after it is
     sent: a streamed response is passed on as it is, and so is one with a
@@ -176,16 +188,15 @@ def built(  # noqa: PLR0913 - a response, and what else bears on keeping it
             it may be kept.
         own: Whether the endpoint built the response itself.
     """
-    body: object = getattr(response, "body", None)
     headers = [*headers_of(response), *also]
-    if (
-        not isinstance(body, (bytes, memoryview))
-        or response.background is not None
-        or not may_be_kept(
-            response.status_code, [*headers, *heeded], for_one=for_one, varying=varying
-        )
-    ):
-        return None
+    no = refused(response.status_code, [*headers, *heeded], for_one=for_one, varying=varying)
+    if no is not None:
+        return no
+    body: object = getattr(response, "body", None)
+    if not isinstance(body, (bytes, memoryview)):
+        return Refused("body")
+    if response.background is not None:
+        return Refused("background")
     theirs = all_of(headers, "etag")
     data = bytes(cast("Buffer", body))
     tag = theirs[0] if theirs else etag(data, weak=False)

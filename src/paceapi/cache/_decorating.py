@@ -183,7 +183,8 @@ class Decorating:
           a cookie, is streamed, has a background task, sends `no-store`
           or `no-cache`, or depends on a request header that `vary` does
           not list. A response that sends `private` is cached only as one
-          caller's own copy.
+          caller's own copy. A cookie, a streamed body, a background task
+          and an unlisted `Vary` header are each logged once per route.
         - **Concurrent misses:** Requests that arrive together on a miss
           each call the endpoint.
         - **HTTP semantics:** Each response has an `ETag`, and a request
