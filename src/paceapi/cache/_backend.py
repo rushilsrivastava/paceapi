@@ -300,10 +300,10 @@ class Backend:
         if len(self._not_refreshed) > _REMEMBERED_FAILURES:
             del self._not_refreshed[next(iter(self._not_refreshed))]
 
-    def not_refreshed(self, where: Place, error: Exception) -> None:
+    def not_refreshed(self, where: Place, error: Exception, what: CacheErrorSource) -> None:
         """Note that a value could not be loaded again, tell observers, and log it now and then."""
         self.put_off(where.key)
-        self._told.not_loaded(where.about, error, _RETRY_REFRESH)
+        self._told.not_loaded(where.about, error, _RETRY_REFRESH, what)
 
     def _now(self) -> float | None:
         return None if self._clock is None else self._clock.now()

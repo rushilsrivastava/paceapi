@@ -67,9 +67,11 @@ class Told:
                 error=error,
             )
 
-    def not_loaded(self, about: About, error: Exception, retry_after: float) -> None:
+    def not_loaded(
+        self, about: About, error: Exception, retry_after: float, what: CacheErrorSource
+    ) -> None:
         """Tell the observers that a value could not be loaded again behind, and log it."""
-        event = CacheErrorEvent(*about, "refresh", "function", error)
+        event = CacheErrorEvent(*about, "refresh", what, error)
         self._each(lambda observer: observer.on_cache_error(event))
         now = self._now()
         if now - self._refresh_logged >= _LOG_EVERY:

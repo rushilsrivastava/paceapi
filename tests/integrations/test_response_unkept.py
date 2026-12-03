@@ -200,8 +200,11 @@ def test_a_middleware_that_keeps_responses_warns_of_none(
         routes=[Route("/cookie", cookie), Route("/stream", stream)],
         middleware=[Middleware(ResponseCacheMiddleware, namespace=kept.pages, resource="all")],
     )
-    with TestClient(app) as client, caplog.at_level(logging.WARNING, logger="paceapi"):
-        for path in ("/cookie", "/stream"):
-            for _ in range(2):  # the second carries the cookie, and is not looked for at all
-                assert "hit" not in client.get(path).headers["cache-status"]
+    with caplog.at_level(logging.WARNING, logger="paceapi"):
+        # A client for each: the cookie one is sent would keep the other from being looked for.
+        with TestClient(app) as client:
+            assert [client.get("/stream").headers["cache-status"] for _ in range(2)] == [MADE] * 2
+        with TestClient(app) as client:
+            assert client.get("/cookie").headers["cache-status"] == MADE
+            assert "hit" not in client.get("/cookie").headers["cache-status"]  # has the cookie
     assert caplog.records == []

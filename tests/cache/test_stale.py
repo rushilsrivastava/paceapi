@@ -129,6 +129,26 @@ async def test_a_load_behind_that_fails_for_many_callers_at_once_is_told_once() 
     assert len(listening.errors) == 1  # one load behind them all, and so one failure
 
 
+async def test_a_value_made_behind_that_cannot_be_written_is_the_serializers_failure() -> None:
+    clock, listening = FrozenClock(), Listening()
+    cache = Cache(clock=clock, observers=[listening])
+    made: list[object] = [1, "not a number"]
+
+    @cache.namespace("user", ttl=60).cached("count", stale=30)
+    async def count() -> int:
+        return cast("int", made.pop(0))
+
+    assert await count() == 1
+    clock.advance(70)
+    assert await count() == 1  # the one running out: nobody waits for the next
+    await cache.drain()
+    # The function gave something back. What would not write it is what failed.
+    (told,) = listening.errors
+    assert (told.operation, told.source) == ("refresh", "serializer")
+    assert isinstance(told.error, TypeError)
+    assert await count() == 1
+
+
 async def test_a_load_behind_that_fails_leaves_the_old_value_and_is_told(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
