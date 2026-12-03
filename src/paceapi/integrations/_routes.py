@@ -40,12 +40,17 @@ def matched(scope: Mapping[str, object]) -> object:
     was included is recorded beside it: its response class and its
     dependencies can be the including router's. That record has the
     route's attributes under the names the route has them.
+
+    The record alone is what there is for a static frontend that a router
+    serves: FastAPI names no route for it.
     """
     route = scope.get("route")
     extras = scope.get("fastapi")
     if isinstance(extras, Mapping):
         included = cast("Mapping[str, object]", extras).get("effective_route_context")
-        if included is not None and getattr(included, "original_route", None) is route:
+        if included is not None and (
+            route is None or getattr(included, "original_route", None) is route
+        ):
             return included
     return route
 

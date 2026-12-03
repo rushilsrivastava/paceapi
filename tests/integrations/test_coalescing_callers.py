@@ -355,3 +355,20 @@ async def test_a_user_that_cannot_be_read_when_the_response_starts_still_gets_it
     answers = [*await asyncio.wait_for(one, 1), *await asyncio.wait_for(other, 1)]
     assert told(answers) == ["ada: authenticated", "ada: authenticated"]
     assert door.inside == 2  # nothing says the two are one user's: each is answered itself
+
+
+class Unreadable(Member):
+    """A user whose identity cannot be read at all, as one whose row has gone cannot."""
+
+    @property
+    def identity(self) -> str:
+        msg = "the user's row has gone"
+        raise RuntimeError(msg)
+
+
+async def test_a_request_whose_user_cannot_be_read_reaches_the_app() -> None:
+    door = Door()
+    door.open.set()
+    app = a_site(door, first="authentication", backend=NamedByTheGateway(Unreadable))
+    (answer,) = await asyncio.wait_for(asking(app, ME, **from_("ada")), 1)
+    assert answer.text == "ada: authenticated"

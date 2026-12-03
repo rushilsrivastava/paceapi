@@ -86,8 +86,11 @@ class CoalescingMiddleware:
       identifies a caller whether or not `credentials` lists it. A
       response is sent only to waiting requests that carry the same
       value of it. Requests with different values still wait for the
-      first response to start, until `credentials` lists the header. A
-      header that a dependency of your own reads is not detected.
+      first response, until `credentials` lists the header. A header
+      that a dependency of your own reads is not detected. Nor is a
+      scheme behind a middleware between this one and the route that
+      copies the scope, or one on a frontend that `app.frontend()`
+      serves directly on the app.
     - **A signed-in user receives only that user's responses:** This
       applies to the user and the scopes Starlette's
       `AuthenticationMiddleware` sets. Where it runs outside this
@@ -210,7 +213,10 @@ class CoalescingMiddleware:
         # not change what was asked.
         headers = Headers(raw=list(scope["headers"]))
         # Read once: what an app's user says of itself may not be there to be read again.
-        whose = None if _its_own(headers) else user_apart(HTTPConnection(scope))
+        try:
+            whose = None if _its_own(headers) else user_apart(HTTPConnection(scope))
+        except Exception:  # noqa: BLE001 - a user's class is the app's, and can fail
+            whose = None
         if whose is None:
             # Whom it is from, or what it may do, nothing here can tell: what is made
             # for it could be handed to another, so it is this request's alone.

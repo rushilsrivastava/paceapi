@@ -69,7 +69,9 @@ This covers `request.user` only. Callers that a FastAPI dependency identifies fr
 
 A header that one of a route's `fastapi.security` schemes reads, such as the `X-API-Key` of `APIKeyHeader(name="X-API-Key")`, identifies a caller whether or not `credentials=` lists it. A response is sent only to waiting requests that carry the same value of that header, so one key never receives another key's response.
 
-The route is not known when a request is matched, so requests with different keys still wait for the first response to start before they reach the app. List the header in [`credentials=`](#request-matching-rules) to match them separately from the start. A header that a dependency of your own reads (`x_token: Annotated[str, Header()]`) is not detected: list it.
+The route is not known when a request is matched, so requests with different keys still wait for the first response before they reach the app. List the header in [`credentials=`](#request-matching-rules) to match them separately from the start.
+
+Not detected, so list the header: a header that a dependency of your own reads (`x_token: Annotated[str, Header()]`), a scheme behind a middleware between `CoalescingMiddleware` and the route that copies the ASGI scope, and the dependencies of a frontend served with `app.frontend()` directly on the app (one served by an included router is detected).
 
 ## Which responses are shared
 

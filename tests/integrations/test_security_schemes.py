@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Annotated
 
 import pytest
@@ -16,10 +17,13 @@ from fastapi.security import (
     OpenIdConnect,
 )
 from fastapi.testclient import TestClient
-from starlette.requests import Request
+from starlette.authentication import AuthCredentials, AuthenticationBackend, BaseUser
+from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.requests import HTTPConnection, Request
 
 from paceapi.integrations.starlette import ResponseCacheMiddleware
 from tests.integrations.responses import ADA, BY_HEADER, BYPASSED, MADE, STORED, Kept, said
+from tests.integrations.test_response_callers import Member
 
 KEY = APIKeyHeader(name="X-API-Key")
 A = {"X-API-Key": "a"}
@@ -228,3 +232,52 @@ def test_why_the_middleware_stored_nothing_is_logged_once(
     assert "GET /me" in logged
     assert "x-api-key" in logged
     assert 'credentials=["Authorization", "Cookie", "x-api-key"]' in logged
+
+
+def current_key() -> str:
+    """Who a request is from, left for an app to say how that is found out."""
+    raise NotImplementedError
+
+
+@pytest.mark.parametrize("real", [key_of, KEY], ids=["a dependency", "the scheme"])
+def test_a_scheme_put_in_place_of_a_dependency_says_who_a_request_is_from(real: Scheme) -> None:
+    kept, app = Kept(), FastAPI()
+    app.dependency_overrides[current_key] = real
+
+    @app.get("/me")
+    @kept.pages.response("me")
+    async def me(key: Annotated[str, Depends(current_key)]) -> dict[str, object]:
+        return {"made": kept.called()}
+
+    with TestClient(app) as client:
+        assert made(client, A, B, A) == [1, 2, 3]
+
+
+@pytest.mark.skipif(not hasattr(APIRouter, "frontend"), reason="this FastAPI serves no frontend")
+def test_the_middleware_stores_nothing_of_a_frontend_behind_a_key(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text("<p>built</p>")
+    kept, pages, app = Kept(), APIRouter(), FastAPI()
+    pages.frontend("/", directory=tmp_path)
+    app.include_router(pages, dependencies=[Security(KEY)])
+    app.add_middleware(ResponseCacheMiddleware, namespace=kept.pages, resource="site")
+    with TestClient(app) as client:
+        assert client.get("/index.html", headers=A).status_code == 200
+        # Not what the request with a key was sent.
+        assert client.get("/index.html").status_code in {401, 403}
+
+
+class KnownByKey(AuthenticationBackend):
+    """Authentication by the key the route's scheme reads. One user may hold two keys."""
+
+    async def authenticate(self, conn: HTTPConnection) -> tuple[AuthCredentials, BaseUser] | None:
+        key = conn.headers.get("x-api-key")
+        return (AuthCredentials(["authenticated"]), Member(key[0])) if key else None
+
+
+def test_a_user_the_apps_authentication_knows_is_kept_for_by_user_and_by_key() -> None:
+    kept = Kept()
+    app = a_site(kept)
+    app.add_middleware(AuthenticationMiddleware, backend=KnownByKey())
+    again = {"X-API-Key": "a2"}  # the same user's other key
+    with TestClient(app) as client:
+        assert made(client, A, B, A, B, again, again) == [1, 2, 1, 2, 3, 3]
