@@ -31,7 +31,7 @@ class Refused(NamedTuple):
 _TO_FIX: Final[Mapping[Why, str]] = {
     "body": (
         "its body is not in memory: it is a StreamingResponse, a FileResponse or another "
-        "response sent in pieces. Only a response whose body is in memory is cached."
+        "response sent in pieces. To cache the response, return one whose body is in memory."
     ),
     "background": (
         "it has a background task, which would not run when the cached response is sent. "

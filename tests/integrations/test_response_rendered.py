@@ -230,6 +230,57 @@ def test_a_hit_is_sent_with_what_this_request_put_on_its_response() -> None:
     assert made.content == again.content
 
 
+def test_a_header_the_endpoint_replaced_is_sent_once_and_is_the_endpoints() -> None:
+    kept, app = Kept(), FastAPI()
+    requests = iter(range(1, 10))
+
+    def defaults(response: Response) -> None:
+        response.headers["Cache-Control"] = "max-age=0"
+        response.headers["X-Tier"] = "default"
+        response.headers["X-Request"] = str(next(requests))
+
+    @app.get("/it", dependencies=[Depends(defaults)])
+    @kept.pages.response("it", shared=True)
+    async def it(response: Response) -> dict[str, int]:
+        response.headers["Cache-Control"] = "max-age=300"
+        response.headers["X-Tier"] = "gold"
+        return {"made": kept.called()}
+
+    with TestClient(app) as client:
+        made, again = client.get("/it"), client.get("/it")
+    assert again.headers["cache-status"].startswith(HIT)
+    for got in (made, again):  # the hit is sent as the miss was, and not with both
+        assert got.headers.get_list("x-tier") == ["gold"]
+        assert got.headers.get_list("cache-control") == ["max-age=300"]
+    assert (made.headers["x-request"], again.headers["x-request"]) == ("1", "2")
+
+
+def test_what_a_dependency_said_and_the_endpoint_took_back_keeps_no_response_out() -> None:
+    kept, app = Kept(), FastAPI()
+
+    def careful(response: Response) -> None:
+        response.headers["Cache-Control"] = "no-store"  # unless the endpoint says otherwise
+
+    @app.get("/it", dependencies=[Depends(careful)])
+    @kept.pages.response("it", shared=True)
+    async def it(response: Response) -> dict[str, int]:
+        response.headers["Cache-Control"] = "max-age=300"
+        return {"made": kept.called()}
+
+    @app.get("/left", dependencies=[Depends(careful)])
+    @kept.pages.response("left", shared=True)
+    async def left() -> dict[str, int]:
+        return {"made": kept.called()}
+
+    with TestClient(app) as client:
+        made, again = client.get("/it"), client.get("/it")
+        assert (made.headers["cache-status"], again.json()) == (STORED, {"made": 1})
+        assert again.headers["cache-status"].startswith(HIT)
+        assert again.headers.get_list("cache-control") == ["max-age=300"]
+        # Left to stand, what the dependency said is heeded: it is about the whole response.
+        assert [client.get("/left").headers["cache-status"] for _ in range(2)] == [MADE] * 2
+
+
 def test_a_hit_validates_and_serializes_nothing() -> None:
     kept, app = Kept(), FastAPI()
     validated: list[int] = []

@@ -95,7 +95,7 @@ A cached response is its status code, headers, and body bytes. A hit sends them 
 --8<-- "tests/examples/test_cache_options.py:response-model"
 ```
 
-Headers a dependency sets on the `Response` parameter before the endpoint runs, such as rate limit headers, are sent with every response and are not stored. Headers the endpoint sets on it are stored with the response.
+Headers a dependency sets on the `Response` parameter before the endpoint runs, such as rate limit headers, are sent with every response and are not stored. Headers the endpoint sets on it are stored with the response and replace a dependency's header of the same name. Headers that describe one request are never stored, whoever set them: rate limit headers, `Retry-After`, `Date`, `Age` and `Server`.
 
 A stored response has no schema fingerprint. After a response model changes, entries stored before the change are served in the old shape until their TTL ends, unless the cache has a [`release=`](deploys.md) or you raise the namespace's `schema=`.
 

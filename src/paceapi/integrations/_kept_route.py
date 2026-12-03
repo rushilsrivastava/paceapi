@@ -152,8 +152,11 @@ class KeptRoute:
         found = await target.look(where, self._codec)
         if found.there:
             there = cast("Kept", found.value)
-            # FastAPI leaves what is on `out` off a response the endpoint built itself.
-            mine = [] if there.built else headers_of(out)
+            # FastAPI leaves what is on `out` off a response the endpoint built itself. On
+            # one it makes, a header the endpoint set stands for whatever was there under
+            # its name: that is how a header is set, and both were not sent when it was made.
+            theirs = {name for name, _ in there.headers}
+            mine = [pair for pair in headers_of(out) if not there.built and pair[0] not in theirs]
             return self._sent(there, request, mine, "hit", ttl=found.fresh_for), None
         return None, Asking(target, where, found.seen, "miss", who)
 
@@ -207,16 +210,16 @@ class KeptRoute:
             sending = sent
             # What the endpoint put on its response is kept with it. What was there before
             # it ran was put there for this request alone, as a rate limit's is: it is not
-            # kept, but what it says of keeping the response is heeded.
+            # kept, but what is left of it that says whether to keep the response is heeded.
+            mine = headers_of(out)
             kept = built(
                 sending,
                 for_one=for_one,
                 varying=said.told_apart_by,
-                also=[pair for pair in headers_of(out) if pair not in before],
-                heeded=[pair for pair in before if pair[0] in _SAID_OF_IT_ALL],
+                also=[pair for pair in mine if pair not in before],
+                heeded=[pair for pair in mine if pair[0] in _SAID_OF_IT_ALL],
                 own=False,
             )
-            mine = headers_of(out)
             sending.headers.raw.extend(out.headers.raw)  # as FastAPI does
         if isinstance(kept, Refused):
             self._unkept.tell(kept)

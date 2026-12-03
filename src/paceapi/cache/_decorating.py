@@ -178,7 +178,8 @@ class Decorating:
           and response class. A cache hit validates and serializes
           nothing. Headers a dependency set on the `Response` parameter,
           such as a rate limit's, are sent with every response and are
-          not stored.
+          not stored. A header the endpoint set on it is stored, and
+          replaces a dependency's header of the same name.
         - **What is not cached:** A response that is not successful, sets
           a cookie, is streamed, has a background task, sends `no-store`
           or `no-cache`, or depends on a request header that `vary` does
@@ -193,8 +194,9 @@ class Decorating:
           computed response, or `no-store` to bypass the cache for both
           reading and storing. `Cache-Status` reports what the cache did.
         - **Sync endpoints:** A sync `def` endpoint runs in a worker
-          thread, as it does under FastAPI, and so does the validation of
-          the value it returned.
+          thread, as it does under FastAPI. So does the validation of the
+          value it returned, unless the request bypassed the cache:
+          FastAPI then validates the value on the event loop.
 
         Args:
             resource: The resource the responses are stored under, for
