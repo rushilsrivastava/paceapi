@@ -72,6 +72,7 @@ All Python shown in these pages is included from `examples/` and `tests/` in the
 
 - [Algorithms](https://rushilsrivastava.github.io/paceapi/concepts/algorithms/): Fixed window, sliding window, and token bucket compared, with burst and boundary behavior.
 - [Consistency guarantees](https://rushilsrivastava.github.io/paceapi/concepts/consistency/): What is exact and what is approximate for each store and feature, and what store failures cost.
+- [Opinionated defaults](https://rushilsrivastava.github.io/paceapi/concepts/defaults/): The defaults the library chooses for rate limiting, caching, and traffic management, and how to change each.
 - [Performance](https://rushilsrivastava.github.io/paceapi/concepts/performance/): Microbenchmarks for rate limits, caching, and traffic middleware, and how to reproduce them.
 
 ## Reference

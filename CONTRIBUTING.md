@@ -24,6 +24,7 @@ Install git hooks with `prek install` or `pre-commit install` to run checks befo
 | `just services` | Start local Redis and Valkey containers |
 | `just test` | Run pytest (extra args forwarded) |
 | `just test-uvloop` | Run pytest on uvloop, as one CI job does |
+| `just smoke` | Serve an example with uvicorn and request three routes, as one CI job does |
 | `just bench` | Run the microbenchmarks behind [Performance](https://rushilsrivastava.github.io/paceapi/concepts/performance/) |
 | `just cov` | Run tests with 100% branch coverage gate (starts Docker services) |
 | `just docs` | Build documentation in strict mode |

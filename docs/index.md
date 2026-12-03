@@ -2,7 +2,7 @@
 
 **Rate limiting, caching, and traffic management for Starlette and FastAPI.**
 
-Async-native, strictly typed (pyright and mypy), zero global state, and one required dependency: Starlette.
+Async-native, strictly typed (pyright and mypy), zero global state, and one required dependency: Starlette. It is [opinionated](concepts/defaults.md): safe defaults, and configuration mistakes raised at startup.
 
 !!! warning "Alpha"
 
@@ -27,7 +27,7 @@ Continue to the [Rate limiting quickstart](learn/rate-limiting/first-steps.md).
 | **Traffic management** | Concurrency limits with bounded queueing, route & app deadlines (`504`), priority load shedding (`503`), and `GET` request coalescing | [Concurrency limits](learn/traffic/concurrency.md) · [Middleware order](learn/traffic/together.md) |
 | **Recipes** | Complete, integration-tested FastAPI applications ready to adapt | [Production API stack](recipes/production-api.md) · [Multi-tenant SaaS caching](recipes/multi-tenant-cache.md) |
 | **Migrating** | Side-by-side API mappings and behavioral differences for `slowapi`, `fastapi-limiter`, `fastapi-cache2`, `cashews`, and `aiocache` | [Migration guides](migrating/index.md) |
-| **Concepts & API** | Algorithm trade-offs, consistency guarantees, microbenchmarks, and full API reference | [Algorithms](concepts/algorithms.md) · [API reference](reference.md) |
+| **Concepts & API** | Algorithm trade-offs, consistency guarantees, opinionated defaults, microbenchmarks, and full API reference | [Algorithms](concepts/algorithms.md) · [Defaults](concepts/defaults.md) · [API reference](reference.md) |
 
 ## Practical recipes
 

@@ -139,6 +139,25 @@ jobs:
       - name: Test
         run: uv run --no-sync pytest
 
+  server:
+    name: Server (uvicorn)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - name: Install
+        run: uv sync --locked --no-default-groups --group test --group server
+      - name: Serve an example and request three routes
+        run: uv run --no-sync python -m tests.smoke_server
+
   coverage:
     name: Coverage
     needs: test
@@ -250,7 +269,7 @@ jobs:
   all-green:
     name: all-green
     if: always()
-    needs: [lint, types, test, uvloop, coverage, docs, package]
+    needs: [lint, types, test, uvloop, server, coverage, docs, package]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

@@ -114,5 +114,6 @@ nav:
       - Algorithms: concepts/algorithms.md
       - Consistency guarantees: concepts/consistency.md
       - Performance: concepts/performance.md
+      - Opinionated defaults: concepts/defaults.md
   - API reference: reference.md
   - Contributing: contributing.md

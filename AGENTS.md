@@ -7,7 +7,7 @@ and FastAPI. It is async-native, strictly typed, and depends only on Starlette.
 
 - `just install` installs every dependency group.
 - `just check` runs every gate CI enforces: lint, types, tests with coverage,
-  docs and the package build.
+  a server smoke test, docs and the package build.
 - `just fmt` formats and applies safe lint fixes.
 - `just test -k name` runs a subset of the tests.
 - `just services` starts the Redis and Valkey servers that the Redis store's
@@ -29,7 +29,8 @@ and FastAPI. It is async-native, strictly typed, and depends only on Starlette.
   library. Where no such primitive is needed, plain `async` and `await` keep
   the code independent of the event loop.
 - No global mutable state, metaclasses or monkeypatching.
-- Keep modules small: one concept each, roughly 300 lines at most.
+- Keep modules small: one concept each, roughly 300 lines of code at most,
+  not counting docstrings and comments.
 - Only modules under `paceapi/integrations/` may import FastAPI.
 - Docs pages show Python only by including it from `examples/` or `tests/`,
   where a test runs it. Never write Python straight into a page under `docs/`.
