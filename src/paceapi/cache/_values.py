@@ -51,6 +51,22 @@ class Codec:
 
 @final
 @dataclass(frozen=True, slots=True)
+class Unwritten:
+    """A value a function made, which the serializer would not write.
+
+    What its load comes to, in place of the value as it is kept. Everyone
+    who waited for the load is handed this, and so knows that the failure
+    is the serializer's and not the function's.
+
+    Attributes:
+        error: What the serializer raised.
+    """
+
+    error: Exception
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class Keeping:
     """How a namespace keeps its values.
 

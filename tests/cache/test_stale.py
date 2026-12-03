@@ -149,6 +149,32 @@ async def test_a_value_made_behind_that_cannot_be_written_is_the_serializers_fai
     assert await count() == 1
 
 
+async def test_a_load_behind_that_joins_a_callers_load_is_told_whose_failure_it_was() -> None:
+    clock, listening = FrozenClock(), Listening()
+    cache = Cache(clock=clock, observers=[listening])
+    made: list[object] = [1, "not a number"]
+    calls = 0
+
+    @cache.namespace("user", ttl=60).cached("count", stale=30)
+    async def count() -> int:
+        nonlocal calls
+        calls += 1
+        return cast("int", made.pop(0))
+
+    assert await count() == 1
+    clock.advance(70)
+    assert await count() == 1  # the one running out: a load is begun behind, and has yet to start
+    clock.advance(30)  # and by then the old value is gone
+    with pytest.raises(TypeError):
+        await count()  # nothing to serve: this caller's load is the one the load behind joins
+    await cache.drain()
+    assert calls == 2  # one load between them
+    # The load was the caller's, and the serializer's error was noted there.
+    (told,) = listening.errors
+    assert (told.operation, told.source) == ("refresh", "serializer")
+    assert isinstance(told.error, TypeError)
+
+
 async def test_a_load_behind_that_fails_leaves_the_old_value_and_is_told(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
