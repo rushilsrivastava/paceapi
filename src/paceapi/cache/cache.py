@@ -190,9 +190,9 @@ class Cache:
 
         Intended for tests that do not exercise caching.
 
-        - **Process-wide:** The cache is disabled for the whole process,
-          not only for the task that entered the block: every other task
-          sees it disabled as well.
+        - **Every task:** This cache is disabled for every task in the
+          process, not only for the task that entered the block: every
+          other task sees it disabled as well.
         - **Nesting:** Blocks can be nested and can overlap. The cache is
           enabled again when the last block exits, if it was enabled
           before.

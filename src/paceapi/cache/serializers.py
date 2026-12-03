@@ -95,8 +95,8 @@ class JSONSerializer:
     - **Pydantic:** Pydantic 2.7 or newer is imported when a type is first
       declared. A recent FastAPI installs it, and so does
       `pip install "paceapi[pydantic]"`.
-    - **Round-trip check:** A value is stored only if it deserializes equal
-      to itself, which is checked when it is written. A value that would
+    - **Round-trip check:** A value with a declared type is stored only if
+      it deserializes equal to itself, which is checked when it is written. A value that would
       not is rejected there: a model with a `SecretStr`, which is
       serialized masked; a field with `exclude=True` that holds a value; a
       model with a private attribute set, which is not serialized; an
@@ -133,9 +133,9 @@ class JSONSerializer:
         """Serialize a value as JSON.
 
         Raises:
-            TypeError: If the value cannot be serialized as JSON, is not of
-                the declared type, or would not deserialize equal to
-                itself.
+            TypeError: If the value cannot be serialized as JSON, or, where
+                a type is declared, is not of that type or would not
+                deserialize equal to itself.
         """
         if kind is not None:
             return self._for(kind).dump(value)

@@ -67,7 +67,7 @@ class Deadline:
 
         Intended for tests that do not exercise the deadline, and for
         stepping through an endpoint in a debugger. The deadline is
-        disabled for the whole process, not only for the task that opened
+        disabled for every task in the process, not only for the one that opened
         the block. Blocks can be nested and can overlap. The deadline is
         enforced again when the last block exits, if it was enabled
         before.

@@ -96,7 +96,9 @@ class Meter:
         Call it after the work is done. A charge that does not fit puts the
         caller over the limit. How that debt is handled depends on the
         limiter's algorithm: a token bucket has it repaid before the caller
-        is allowed again, and a window drops it once the window has passed.
+        is allowed again, a fixed window drops it at the window's boundary,
+        and a sliding window carries a weighted share of it into the next
+        window.
 
         A charge is counted even if the task that makes it is cancelled
         during the store call, as happens when a client disconnects from a

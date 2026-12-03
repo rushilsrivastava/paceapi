@@ -164,7 +164,7 @@ class ConcurrencyLimit:
         """Disable the limit for the duration of a `with` block.
 
         Intended for tests that do not exercise the limit. The limit is
-        disabled for the whole process, not only for the task that opened
+        disabled for every task in the process, not only for the one that opened
         the block. Blocks can be nested and can overlap. The limit is
         enforced again when the last block exits, if it was enabled
         before.

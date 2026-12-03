@@ -324,8 +324,9 @@ class Limiter:
 
         - **Concurrent requests:** Requests in flight at the same time can
           take a caller past the limit. A token bucket has that debt repaid
-          before the caller is allowed again, and a window drops it once
-          the window has passed.
+          before the caller is allowed again. A fixed window drops it at
+          the window's boundary, and a sliding window carries a weighted
+          share of it into the next window.
         - **Disabled limiter:** A meter built while the limiter is disabled
           never counts.
 
@@ -457,8 +458,8 @@ class Limiter:
 
         Intended for tests that do not exercise rate limits.
 
-        - **Process-wide:** Limiting is disabled for the whole process, not
-          only for the task that entered the block.
+        - **Every task:** This limiter is disabled for every task in the
+          process, not only for the task that entered the block.
         - **Nesting:** Blocks can be nested and can overlap. Limiting
           resumes when the last block exits, if it was enabled before.
         - **Limiting one test:** To enforce limits in one test among others
