@@ -112,7 +112,7 @@ def test_from_fastapi_cache_keeps_what_the_app_kept_before() -> None:
     module = load("from_fastapi_cache")
     db = module.Database()
     ada, grace = {"Authorization": "Bearer 1"}, {"Authorization": "Bearer 2"}
-    cache = Cache(credentials=["Authorization"])  # as the example's
+    cache = Cache(credentials=["Authorization", "Cookie"])  # as the example's
     with TestClient(module.create_app(cache, db)) as client:
         # A route kept for everyone, and told apart by the language asked for.
         assert len(client.get("/articles").json()) == 2
@@ -126,7 +126,7 @@ def test_from_fastapi_cache_keeps_what_the_app_kept_before() -> None:
         assert mine.json() == []
         assert mine.headers["cache-control"] == "private, max-age=30"
         # A browser keeps it for them alone.
-        assert mine.headers["vary"] == "Authorization"
+        assert mine.headers["vary"] == "Authorization, Cookie"
         assert client.get("/me/saved", headers=grace).json() == []
         assert client.get("/me/saved").status_code == 401
         client.put("/me/saved/2", headers=ada)

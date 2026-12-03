@@ -37,19 +37,19 @@ A cached response is never sent to a caller it was not made for. A request is si
 - **Not signed in:** Requests share one cached copy.
 - **Signed in, caller unknown (default):** The request is not cached. The endpoint runs, and a warning is logged once per route.
 - **Signed in, caller known:** The request gets its own cached copy. The cache knows the caller in two cases:
-    - **`Cache(credentials=[...])`:** You name the request headers that identify a caller. Copies are keyed on a digest of those headers' values. This relies on the headers identifying the user (see the warning below).
+    - **`Cache(credentials=[...])`:** You name the request headers your callers sign in with. Copies are keyed on a digest of those headers' values. This relies on the headers identifying the user (see the warning below).
     - **Starlette authentication:** `AuthenticationMiddleware` has authenticated the request and the user has an `identity`. Nothing needs configuring. The identity is part of the key, in addition to the credential headers.
 - **`shared=True`:** One copy for every caller the route's dependencies admit. Use it when the response is the same for everyone.
 - **`Cache-Control: private`:** Sent on every response the endpoint returns to a signed-in request, on either kind of route and whether or not it was cached, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route). Two paths are not covered and are sent as they are: an `HTTPException` the endpoint raises, and a request whose method is not in `methods=`.
 - **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None`, the cache is bypassed. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
 
-To cache a copy per caller, name the headers that identify one when you create the cache:
+To cache a copy per caller, name the headers your callers sign in with when you create the cache:
 
 ```python
 --8<-- "examples/cache_responses.py:cache"
 ```
 
-List every header that identifies a caller. A header that is not listed does not mark a request as signed in:
+List every header a caller can sign in with. A request that carries none of them is treated as not signed in and shares the anonymous copy, so leaving `Cookie` out of the list makes a request that carries only a cookie anonymous. An API that also takes keys in another header lists that header too:
 
 ```python
 --8<-- "tests/examples/test_cache_options.py:credentials"
@@ -192,4 +192,4 @@ With `entity=`, each caller the key identifies gets cached responses of their ow
 --8<-- "tests/examples/test_cache_options.py:middleware-entity"
 ```
 
-Rule of thumb: use `@ns.response` for authenticated routes (per-caller by default, runs after auth) and `ResponseCacheMiddleware` for public pages.
+Rule of thumb: use `@ns.response` for authenticated routes (runs after auth, per caller with `credentials=`) and `ResponseCacheMiddleware` for public pages.

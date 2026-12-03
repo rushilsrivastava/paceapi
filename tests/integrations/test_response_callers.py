@@ -124,7 +124,7 @@ def test_a_signed_in_request_is_not_kept_until_the_cache_knows_what_tells_caller
     warned = [record.getMessage() for record in caplog.records]
     assert len(warned) == 2  # once for each route, however many requests
     assert warned[0].startswith("me():")
-    assert 'Cache(credentials=["Authorization"])' in warned[0]
+    assert 'Cache(credentials=["Authorization", "Cookie"])' in warned[0]
     assert "shared=True" in warned[0]
     assert warned[1].startswith("page():")
 

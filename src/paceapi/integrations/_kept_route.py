@@ -210,8 +210,8 @@ class KeptRoute:
                 logging.WARNING,
                 "%s(): a signed-in request was not cached, because the cache does not know "
                 "what identifies a caller. To cache a response for each caller, name the "
-                "request headers that identify one, such as "
-                'Cache(credentials=["Authorization"]), or use Starlette\'s '
+                "request headers your callers sign in with, such as "
+                'Cache(credentials=["Authorization", "Cookie"]), or use Starlette\'s '
                 "AuthenticationMiddleware with a user class that has an identity. To cache "
                 "one response for every caller, pass shared=True to @response. This is "
                 "logged once for each route.",

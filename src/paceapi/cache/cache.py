@@ -114,12 +114,13 @@ class Cache:
         observers: Observers notified of every cache operation and every
             store failure. Their methods are called synchronously. An
             observer that raises is logged, and the call continues.
-        credentials: The request headers that identify a caller, such as
-            `["Authorization"]`. With a list, a route cached with
-            [`response`][paceapi.cache.namespace.Namespace.response]
+        credentials: The request headers your callers sign in with, such
+            as `["Authorization", "Cookie"]`. With a list, a route cached
+            with [`response`][paceapi.cache.namespace.Namespace.response]
             stores a separate copy for each caller whose request carries
-            one of them, and a header that is not listed does not mark a
-            request as signed in. With `None`, a request that carries
+            one of them. List every such header: a request that carries
+            none of them is treated as not signed in, and shares the copy
+            cached for anonymous requests. With `None`, a request that carries
             `Authorization` or `Cookie` is not cached by such a route,
             unless Starlette's `AuthenticationMiddleware` has
             authenticated it as a user with an `identity`.

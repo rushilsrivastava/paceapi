@@ -44,8 +44,8 @@ def create_app(cache: Cache, db: Catalogue) -> FastAPI:
     baskets = cache.namespace("basket", ttl=60)
 
     # In front of the whole app: what is the same for everyone is answered from here
-    # for a minute without the app being reached. A request that carries one of the
-    # cache's credential headers is passed on and nothing is kept for it.
+    # for a minute without the app being reached. A request that says who it is from,
+    # with an Authorization header or a cookie, is passed on and nothing is kept for it.
     app.add_middleware(ResponseCacheMiddleware, namespace=pages, resource="public", client_ttl=30)
 
     @app.get("/products/{product_id}")
@@ -71,6 +71,6 @@ def create_app(cache: Cache, db: Catalogue) -> FastAPI:
     return app
 
 
-# `Authorization` identifies a caller in this app, so the basket is cached per caller.
-cache = Cache(credentials=["Authorization"])
+# The headers callers sign in with, so the basket is cached per caller.
+cache = Cache(credentials=["Authorization", "Cookie"])
 app = create_app(cache, Catalogue())

@@ -441,9 +441,9 @@ def test_a_shared_route_keeps_one_response_for_every_caller_it_lets_in() -> None
 def test_a_cache_told_which_headers_say_who_is_calling_keeps_a_response_for_each() -> None:
     db, app = Database(), FastAPI()
     # --8<-- [start:credentials]
-    # Callers authenticate with an `Authorization` header or an `X-API-Key` header.
-    # Each caller's responses are cached separately, keyed on the values of both.
-    cache = Cache(credentials=["Authorization", "X-API-Key"])
+    # Callers sign in with a bearer token, a session cookie or an `X-API-Key` header.
+    # Each caller's responses are cached separately, keyed on the values of all three.
+    cache = Cache(credentials=["Authorization", "Cookie", "X-API-Key"])
     # --8<-- [end:credentials]
     accounts = cache.namespace("account", ttl=60)
 
@@ -458,7 +458,7 @@ def test_a_cache_told_which_headers_say_who_is_calling_keeps_a_response_for_each
         theirs = client.get("/usage", headers=globex)
         assert theirs.json()["customer"] == "globex"  # not what was cached for acme
         assert theirs.headers["cache-control"] == "private"
-        assert theirs.headers["vary"] == "Authorization, X-API-Key"
+        assert theirs.headers["vary"] == "Authorization, Cookie, X-API-Key"
         assert client.get("/usage", headers=acme).headers["cache-status"].startswith(HIT)
     assert db.reads == ["usage of acme", "usage of globex"]
 
