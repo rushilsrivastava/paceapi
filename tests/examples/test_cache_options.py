@@ -507,36 +507,25 @@ def test_a_user_starlette_authenticates_is_cached_a_response_of_their_own() -> N
     assert db.reads == ["usage of ada", "usage of grace"]
 
 
-def test_a_route_given_a_type_keeps_what_its_annotation_does_not_say() -> None:
+def test_a_route_with_a_response_model_keeps_the_response_made_with_it() -> None:
     db, app = Database(), FastAPI()
     pages = Cache().namespace("page", ttl=60)
 
-    # --8<-- [start:response-type]
-    # The route declares its model with `response_model=`, and the endpoint's return
-    # annotation does not name it. `type=` says what the endpoint returns, so the value
-    # can be cached.
+    # --8<-- [start:response-model]
+    # The route declares its model with `response_model=`. The response FastAPI builds
+    # with it is cached, whatever the endpoint's return annotation says.
     @app.get("/articles/{article_id}", response_model=Article)
-    @pages.response("article", type=Article)
+    @pages.response("article")
     async def article(article_id: int) -> object:
-        return await db.article(article_id)
+        return {**(await db.article(article_id)).model_dump(), "draft": "not in the model"}
 
-    # --8<-- [end:response-type]
-
-    @app.get("/untyped/{article_id}", response_model=Article)
-    @pages.response("untyped")
-    async def untyped(article_id: int) -> object:
-        return await db.article(article_id)
+    # --8<-- [end:response-model]
 
     with TestClient(app) as client:
         made, again = client.get("/articles/7"), client.get("/articles/7")
-        assert made.json() == again.json() == {"id": 7, "title": "Tea"}
+        assert made.content == again.content == b'{"id":7,"title":"Tea"}'
         assert again.headers["cache-status"].startswith(HIT)
-        assert db.reads == ["article 7"]
-        # Without the type the model cannot be written as plain JSON, and nothing is cached.
-        assert [client.get("/untyped/8").json() for _ in range(2)] == [
-            {"id": 8, "title": "Tea"}
-        ] * 2
-    assert db.reads == ["article 7", "article 8", "article 8"]
+    assert db.reads == ["article 7"]
 
 
 def test_a_ttl_on_a_route_comes_before_the_namespaces() -> None:

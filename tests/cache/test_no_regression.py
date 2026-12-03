@@ -118,10 +118,13 @@ def test_values_are_kept_by_a_serializer_of_ones_own() -> None:
     made, app, squeezed = Made(), FastAPI(), Squeezed()
     pages = Cache(ttl=60, serializer=squeezed).namespace("page")
 
-    @app.get("/words")
-    @pages.response("words")
-    async def words() -> dict[str, list[str]]:
+    async def read() -> dict[str, list[str]]:
         return {"words": ["again"] * 200, "made": [str(made.again())]}
+
+    # A route's response is kept as the bytes that are sent. A value is the serializer's.
+    @app.get("/words")
+    async def words() -> dict[str, list[str]]:
+        return await pages.get_or_set("words", read, type=dict[str, list[str]])
 
     with TestClient(app) as client:
         first = client.get("/words")

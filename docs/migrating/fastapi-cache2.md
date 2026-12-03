@@ -15,9 +15,9 @@ See [Migrating to `paceapi`](index.md#general-differences-across-all-migrations)
 | `expire=` on `init` | `ttl=` on `Cache` or `Namespace` |
 | `namespace="articles"` | `pages = cache.namespace("page")` + resource name on decorators |
 | `key_builder=` | `entity=`, `vary=`, and `key=` |
-| `coder=JsonCoder` | Default JSON + automatic Pydantic typed round-trips |
-| `coder=PickleCoder` | `serializer=PickleSerializer()` (trusted stores only) |
-| Custom `Coder` class | [`Serializer`][paceapi.cache.serializers.Serializer] instance |
+| `coder=JsonCoder` | Nothing on a route: `@ns.response` caches the response as sent. `@ns.cached` values default to JSON with Pydantic typed round-trips |
+| `coder=PickleCoder` | Nothing on a route. For `@ns.cached` values, `serializer=PickleSerializer()` (trusted stores only) |
+| Custom `Coder` class | Nothing on a route. For `@ns.cached` values, a [`Serializer`][paceapi.cache.serializers.Serializer] instance |
 | `await FastAPICache.clear(namespace="articles")` | `await pages.invalidate("articles")` or `@pages.invalidates("articles")` ([Invalidation](../learn/caching/invalidation.md)) |
 | `await FastAPICache.clear(key=...)` | `await pages.delete("name")` |
 | `cache_status_header="X-FastAPI-Cache"` | Standard `Cache-Status` header (RFC 9211) |
@@ -76,7 +76,7 @@ Full example: [`examples/from_fastapi_cache.py`](https://github.com/rushilsrivas
 - **Separate server and client TTLs:** `ttl=` controls server storage only; browser `Cache-Control: max-age=` is emitted only when `client_ttl=` is explicitly set.
 - **Deterministic `ETag` & full HTTP parsing:** `ETag` is content-hashed (consistent across workers, unlike Python `hash()`). `If-None-Match` supports tag lists, weak tags, and `*`; request `Cache-Control` parses multi-directive headers properly.
 - **Preserved `Response` status & headers:** Returned `JSONResponse`/`Response` instances preserve status codes and headers on cache hits. Non-2xx, `Set-Cookie`, streamed, background-task, and `no-store` responses are not cached.
-- **Strict typed caching:** Values must match their declared return type (or `type=`); raw dicts returned where a Pydantic model is declared are served uncached and logged.
+- **Responses cached as sent:** `@ns.response` stores the response FastAPI builds, with `response_model=` applied, and a hit serializes nothing. A namespace's `serializer=` applies to `@ns.cached`, `get` and `set` values, which must match their declared return type (or `type=`).
 - **O(1) invalidation:** Replaces a single generation token instead of running blocking `KEYS` + `DEL` Lua loops, and prevents in-flight stale loads from overwriting fresh invalidations.
 - **Additional HTTP methods:** Supports `GET`, `HEAD`, and custom `methods=` (with `key=` for body-bearing methods).
 - **Store error handling:** Reads fail open with rate-limited logging (once/minute) and observer events; invalidations/writes raise store errors.

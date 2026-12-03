@@ -1,6 +1,5 @@
 """What `@ns.response` keeps and what it leaves alone: built responses, and what goes wrong."""
 
-import dataclasses
 from collections.abc import Iterator
 
 import pytest
@@ -193,27 +192,6 @@ def test_a_response_the_endpoint_says_is_not_to_be_kept_is_not() -> None:
         # An entity says what a response is about, and not whose it is.
         assert [client.get("/private/1").text for _ in range(2)] == ["7", "8"]
         assert [client.get("/private/1", headers=ADA).text for _ in range(2)] == ["9", "9"]
-
-
-@dataclasses.dataclass
-class Point:
-    x: int
-
-
-def test_a_value_that_cannot_be_kept_is_sent_all_the_same() -> None:
-    kept, app = Kept(), FastAPI()
-
-    @app.get("/point")
-    @kept.pages.response("point", type=object)
-    async def point() -> Point:
-        return Point(kept.called())  # FastAPI can send it, and plain JSON cannot keep it
-
-    with TestClient(app) as client:
-        assert [client.get("/point").json() for _ in range(2)] == [{"x": 1}, {"x": 2}]
-        assert client.get("/point").headers["cache-status"] == MADE
-    assert [(told.operation, type(told.error)) for told in kept.watching.errors] == [
-        ("set", TypeError)
-    ] * 3
 
 
 class Down:

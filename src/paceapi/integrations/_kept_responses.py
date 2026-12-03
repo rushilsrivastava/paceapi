@@ -151,25 +151,45 @@ def may_be_kept(status: int, headers: Headers, *, for_one: bool, varying: Sequen
     return all(name in declared for name in depends_on if name)
 
 
-def built(response: Response, *, for_one: bool, varying: Sequence[str]) -> Kept | None:
-    """Keep a response the endpoint built itself, if it is one to keep.
+def built(  # noqa: PLR0913 - a response, and what else bears on keeping it
+    response: Response,
+    *,
+    for_one: bool,
+    varying: Sequence[str],
+    also: Headers = (),
+    heeded: Headers = (),
+    own: bool = True,
+) -> Kept | None:
+    """Keep a response, if it is one to keep.
 
     One whose body is in memory, and which has nothing to do after it is
     sent: a streamed response is passed on as it is, and so is one with a
     background task, which would not run when the response is sent again.
+
+    Args:
+        response: The response.
+        for_one: Whether what is kept is kept apart for one entity.
+        varying: The request headers the route says its responses depend on.
+        also: Headers that are kept with it beside its own: what the
+            endpoint put on the response it was handed for them.
+        heeded: Headers that are not kept with it, and still say whether
+            it may be kept.
+        own: Whether the endpoint built the response itself.
     """
     body: object = getattr(response, "body", None)
-    headers = headers_of(response)
+    headers = [*headers_of(response), *also]
     if (
         not isinstance(body, (bytes, memoryview))
         or response.background is not None
-        or not may_be_kept(response.status_code, headers, for_one=for_one, varying=varying)
+        or not may_be_kept(
+            response.status_code, [*headers, *heeded], for_one=for_one, varying=varying
+        )
     ):
         return None
-    own = all_of(headers, "etag")
+    theirs = all_of(headers, "etag")
     data = bytes(cast("Buffer", body))
-    tag = own[0] if own else etag(data, weak=False)
-    return Kept(response.status_code, lasting(headers), tag, data, built=True)
+    tag = theirs[0] if theirs else etag(data, weak=False)
+    return Kept(response.status_code, lasting(headers), tag, data, built=own)
 
 
 def rebuilt(status: int, body: bytes, headers: Headers) -> Response:

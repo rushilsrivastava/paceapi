@@ -1,10 +1,8 @@
-"""A response as a cache keeps it: what was returned, and what it was sent with."""
+"""A response as a cache keeps it: its body, and what it was sent with."""
 
 import json
 from dataclasses import KW_ONLY, dataclass
 from typing import Final, cast, final
-
-from paceapi.cache.serializers import Serializer
 
 _NOT_ONE: Final = "not a kept response"
 
@@ -15,46 +13,43 @@ class Kept:
     """A response as it is kept.
 
     Attributes:
-        status: Its status code, or 0 for a returned value whose endpoint
-            set none: the route's own is sent.
+        status: Its status code.
         headers: The headers it is sent with again, names in lower case.
         etag: Its entity tag.
-        payload: The body of a response the endpoint built itself, or what
-            it returned as the namespace's serializer wrote it.
-        value: What the endpoint returned, where it built no response.
-        built: Whether the endpoint built the response itself.
+        payload: Its body.
+        built: Whether the endpoint built the response itself. Otherwise
+            it returned a value and the framework made the response of
+            it, with what was put on the response it hands out for
+            headers: that goes with it again each time it is sent.
     """
 
     status: int
     headers: tuple[tuple[str, str], ...]
     etag: str
     payload: bytes
-    value: object = None
     _: KW_ONLY
     built: bool = False
 
 
 @final
 class KeptResponses:
-    """Writes and reads kept responses, over the serializer of the values in them.
+    """Writes and reads kept responses.
 
     A kept response is one line that says how it was sent, and after it
-    the bytes: a body as it was, or a value as the serializer underneath
-    wrote it. It has a name of its own, so a response is never read as a
-    plain value kept under the same key, nor the other way about.
+    the body as it was. It has a name of its own, so a response is never
+    read as a plain value kept under the same key, nor the other way
+    about. A namespace's serializer has no part in it: what is sent is
+    what is kept.
     """
-
-    def __init__(self, inner: Serializer) -> None:
-        self._inner = inner
 
     @property
     def name(self) -> str:
-        """The name of the serializer underneath, marked as a response's."""
-        return f"response:{self._inner.name}"
+        """What everything this writes is stamped with: `"response"`."""
+        return "response"
 
-    def fingerprint(self, kind: type[object] | None) -> str:
-        """The fingerprint the serializer underneath gives the type."""
-        return self._inner.fingerprint(kind)
+    def fingerprint(self, kind: type[object] | None) -> str:  # noqa: ARG002 - bytes, whatever made them
+        """The same for every type: a body is read back as the bytes it is."""
+        return "-"
 
     def dumps(self, value: object, kind: type[object] | None) -> bytes:  # noqa: ARG002 - written already
         """Write a kept response.
@@ -68,7 +63,7 @@ class KeptResponses:
         head = [value.status, value.headers, value.etag, value.built]
         return json.dumps(head, separators=(",", ":")).encode() + b"\n" + value.payload
 
-    def loads(self, data: bytes, kind: type[object] | None) -> Kept:
+    def loads(self, data: bytes, kind: type[object] | None) -> Kept:  # noqa: ARG002 - as above
         """Read a kept response back.
 
         Raises:
@@ -78,8 +73,7 @@ class KeptResponses:
         status, headers, tag, built = _head(line)
         if not ended:
             raise ValueError(_NOT_ONE)
-        value = None if built else self._inner.loads(payload, kind)
-        return Kept(status, headers, tag, payload, value, built=built)
+        return Kept(status, headers, tag, payload, built=built)
 
 
 def _head(line: bytes) -> tuple[int, tuple[tuple[str, str], ...], str, bool]:

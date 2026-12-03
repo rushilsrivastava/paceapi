@@ -67,7 +67,7 @@ def test_a_response_has_an_etag_and_a_client_that_has_it_is_told_so() -> None:
     with TestClient(counting(kept, client_ttl=30, vary=["Accept"])) as client:
         made = client.get("/count")
         tag = made.headers["etag"]
-        assert tag.startswith('W/"')  # a value is written anew for each response
+        assert tag.startswith('"')  # of the bytes that are sent, and sent again as they are
         assert client.get("/count").headers["etag"] == tag
         same = client.get("/count", headers={"If-None-Match": tag})
         assert same.status_code == 304
@@ -77,7 +77,7 @@ def test_a_response_has_an_etag_and_a_client_that_has_it_is_told_so() -> None:
         assert same.headers["vary"] == "Accept, Authorization, Cookie"
         assert same.headers["cache-status"].startswith("paceapi; hit")
         assert "content-type" not in same.headers
-        for also in (tag.removeprefix("W/"), f'"other", {tag}', "*"):
+        for also in (f"W/{tag}", f'"other", {tag}', "*"):
             assert client.get("/count", headers={"If-None-Match": also}).status_code == 304
         other = client.get("/count", headers={"If-None-Match": '"other"'})
         assert (other.status_code, other.json()) == (200, 1)
