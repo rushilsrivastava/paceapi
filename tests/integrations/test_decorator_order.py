@@ -41,7 +41,7 @@ async def asked_while_the_place_is_held(
 ) -> tuple[int, float]:
     """What a request is answered, and after how long, when the only place stays held."""
     busy, quick = ConcurrencyLimit(1, wait=0.4), Deadline(0.1)
-    held = await busy.take()
+    held = await busy.acquire()
     assert held is not None
     transport = httpx.ASGITransport(app=make(busy, quick))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

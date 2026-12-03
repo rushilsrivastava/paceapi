@@ -46,14 +46,14 @@ async def test_a_namespace_can_have_a_jitter_of_its_own() -> None:
     cache = Cache(store, clock=clock, ttl=100, jitter=0.5)
     steady = cache.namespace("steady", jitter=0)
     await steady.get_or_set("made", one)
-    await steady.scope(1).get_or_set("made", one)
+    await steady.entity(1).get_or_set("made", one)
     assert await lives(store, clock, ["pace:c:{steady:-:made}", "pace:c:{steady:e=1}:made"]) == [
         100,
         100,
     ]
     spread = Cache(store, clock=clock, ttl=100, prefix="other").namespace("spread", jitter=0.5)
     for number in range(20):
-        await spread.scope(number).get_or_set("made", one)
+        await spread.entity(number).get_or_set("made", one)
     kept = await lives(store, clock, [f"other:c:{{spread:e={n}}}:made" for n in range(20)])
     assert all(50 <= life <= 100 for life in kept)
     assert min(kept) < 80

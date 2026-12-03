@@ -30,7 +30,7 @@ async def test_a_cached_function_is_called_once_for_the_same_arguments() -> None
     users = Cache(ttl=60).namespace("user")
     calls: list[tuple[int, int]] = []
 
-    @users.cached("orders", scope="user_id")
+    @users.cached("orders", entity="user_id")
     async def orders(user_id: int, page: int = 1) -> list[int]:
         calls.append((user_id, page))
         return [user_id, page]
@@ -51,7 +51,7 @@ async def test_a_cached_value_lives_under_its_resource_and_its_arguments() -> No
     store, clock = MemoryStore(), FrozenClock()
     users = Cache(store, clock=clock, ttl=60).namespace("user")
 
-    @users.cached("orders", scope="user_id")
+    @users.cached("orders", entity="user_id")
     async def orders(user_id: int, page: int = 1) -> list[int]:
         return [user_id, page]
 
@@ -69,12 +69,12 @@ async def test_two_functions_on_one_resource_keep_their_values_apart() -> None:
     users = Cache(ttl=60).namespace("user")
     calls: list[str] = []
 
-    @users.cached("orders", scope="user_id")
+    @users.cached("orders", entity="user_id")
     async def list_orders(user_id: int) -> list[int]:
         calls.append("list")
         return [10, 11]
 
-    @users.cached("orders", scope="user_id")
+    @users.cached("orders", entity="user_id")
     async def count_orders(user_id: int) -> list[int]:
         calls.append("count")
         return [2]
@@ -83,7 +83,7 @@ async def test_two_functions_on_one_resource_keep_their_values_apart() -> None:
     assert await count_orders(1) == [2]
     assert await list_orders(1) == [10, 11]
     assert calls == ["list", "count"]
-    await users.scope(1).invalidate("orders")
+    await users.entity(1).invalidate("orders")
     assert await count_orders(1) == [2]
     assert await list_orders(1) == [10, 11]
     assert calls == ["list", "count", "count", "list"]
@@ -92,11 +92,11 @@ async def test_two_functions_on_one_resource_keep_their_values_apart() -> None:
 async def test_a_cached_function_can_call_another_on_the_same_resource() -> None:
     users = Cache(ttl=60).namespace("user")
 
-    @users.cached("orders", scope="user_id")
+    @users.cached("orders", entity="user_id")
     async def list_orders(user_id: int) -> list[int]:
         return [10, 11]
 
-    @users.cached("orders", scope="user_id")
+    @users.cached("orders", entity="user_id")
     async def count_orders(user_id: int) -> int:
         return len(await list_orders(user_id))
 
@@ -108,7 +108,7 @@ async def test_invalidating_the_resource_covers_every_set_of_arguments() -> None
     users = Cache(ttl=60).namespace("user")
     calls: list[int] = []
 
-    @users.cached("orders", scope="user_id")
+    @users.cached("orders", entity="user_id")
     async def orders(user_id: int, page: int = 1) -> list[int]:
         calls.append(page)
         return [user_id, page]
@@ -116,7 +116,7 @@ async def test_invalidating_the_resource_covers_every_set_of_arguments() -> None
     await orders(1, 1)
     await orders(1, 2)
     await orders(2, 1)
-    await users.scope(1).invalidate("orders")
+    await users.entity(1).invalidate("orders")
     await orders(1, 1)
     await orders(1, 2)
     await orders(2, 1)  # another user's, and still cached
@@ -130,7 +130,7 @@ async def test_the_wrapper_is_the_function_to_anyone_who_looks() -> None:
         """Load one user's profile."""
         return Profile(id=user_id)
 
-    wrapped = users.cached("profile", scope="user_id")(load_profile)
+    wrapped = users.cached("profile", entity="user_id")(load_profile)
     assert inspect.signature(wrapped) == inspect.signature(load_profile)
     assert wrapped.__name__ == "load_profile"
     assert wrapped.__doc__ == "Load one user's profile."
@@ -141,7 +141,7 @@ async def test_a_value_comes_back_as_what_the_function_says_it_returns() -> None
     users = Cache(ttl=60).namespace("user")
     made: list[Profile] = []
 
-    @users.cached("profile", scope="user_id")
+    @users.cached("profile", entity="user_id")
     async def load_profile(user_id: int) -> Profile:
         made.append(Profile(id=user_id))
         return made[-1]
@@ -168,7 +168,7 @@ async def test_a_return_type_with_notes_on_it_is_still_the_type() -> None:
 async def test_the_type_can_be_given_where_the_function_does_not_say() -> None:
     users = Cache(ttl=60).namespace("user")
 
-    @users.cached("profile", scope="user_id", type=Profile)
+    @users.cached("profile", entity="user_id", type=Profile)
     async def load_profile(user_id: int):  # type: ignore[no-untyped-def]  # noqa: ANN202
         return Profile(id=user_id)
 
@@ -204,12 +204,12 @@ async def test_the_scope_can_be_worked_out_from_the_arguments() -> None:
     def within_tenant(tenant: str, user_id: int) -> str:
         return f"{tenant}/{user_id}"
 
-    @users.cached("profile", scope=within_tenant)
+    @users.cached("profile", entity=within_tenant)
     async def load_profile(tenant: str, user_id: int) -> dict[str, int]:
         return {"id": user_id}
 
     await load_profile("acme", 7)
-    await users.scope("acme/7").invalidate()  # an entity that can be named, and so reached
+    await users.entity("acme/7").invalidate()  # an entity that can be named, and so reached
     assert await store.sweep("pace:c:{user:e=acme%2F7}:profile:") == 1
 
 
@@ -231,7 +231,7 @@ async def test_a_call_with_no_scope_skips_the_cache_and_shares_nothing() -> None
     users = Cache(store, ttl=60, observers=[listening]).namespace("user")
     calls: list[str] = []
 
-    @users.cached("greeting", scope="user_id")
+    @users.cached("greeting", entity="user_id")
     async def greeting(user_id: int | None, name: str) -> str:
         calls.append(name)
         return f"hello {name}"
@@ -248,17 +248,17 @@ async def test_on_a_handle_with_a_scope_the_values_belong_to_that_entity() -> No
     users = Cache(ttl=60).namespace("user")
     calls: list[str] = []
 
-    @users.scope(7).cached("settings")
+    @users.entity(7).cached("settings")
     async def settings(theme: str) -> str:
         calls.append(theme)
         return theme
 
     await settings("dark")
-    await users.scope(7).invalidate()
+    await users.entity(7).invalidate()
     await settings("dark")
     assert calls == ["dark", "dark"]
-    with pytest.raises(TypeError, match="already has a scope"):
-        users.scope(7).cached("settings", scope="theme")
+    with pytest.raises(TypeError, match="already has an entity"):
+        users.entity(7).cached("settings", entity="theme")
 
 
 async def test_the_key_can_be_some_of_the_arguments_by_name() -> None:
@@ -268,7 +268,7 @@ async def test_the_key_can_be_some_of_the_arguments_by_name() -> None:
     class Session:
         """Something handed to the function that says nothing about what was asked for."""
 
-    @users.cached("orders", scope="user_id", key=("user_id", "page"))
+    @users.cached("orders", entity="user_id", key=("user_id", "page"))
     async def orders(db: Session, user_id: int, page: int = 1) -> list[int]:
         calls.append(page)
         return [user_id, page]
@@ -364,7 +364,7 @@ class Waited:
         return user_id
 
 
-@pytest.mark.parametrize("what", ["scope", "key"])
+@pytest.mark.parametrize("what", ["entity", "key"])
 @pytest.mark.parametrize(
     ("given", "message"),
     [
@@ -440,11 +440,11 @@ async def test_a_static_method_is_decorated_under_its_own_decorator() -> None:
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        ({"scope": "nobody"}, "scope names 'nobody', which is not an argument of load"),
+        ({"entity": "nobody"}, "entity names 'nobody', which is not an argument of load"),
         ({"key": ("user_id", "nothing")}, "key names 'nothing', which is not an argument of load"),
-        ({"scope": by_account}, "scope takes 'account', which is not an argument"),
+        ({"entity": by_account}, "entity takes 'account', which is not an argument"),
         ({"key": by_another}, "key takes 'other', which is not an argument"),
-        ({"scope": 5}, "scope must be the name of an argument or a function of arguments"),
+        ({"entity": 5}, "entity must be the name of an argument or a function of arguments"),
         ({"key": 5}, "key must be names of arguments or a function of arguments"),
         ({"key": ("user_id", 2)}, "key must be names of arguments or a function of arguments"),
     ],
@@ -532,7 +532,7 @@ async def test_callers_at_the_same_moment_share_one_call() -> None:
     calls: list[int] = []
     go = asyncio.Event()
 
-    @users.cached("profile", scope="user_id")
+    @users.cached("profile", entity="user_id")
     async def load(user_id: int) -> int:
         calls.append(user_id)
         await go.wait()

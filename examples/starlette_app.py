@@ -10,7 +10,7 @@ from starlette.routing import Route
 
 # --8<-- [start:imports]
 from paceapi import Limiter, authenticated_user, client_ip, first_of
-from paceapi.integrations.starlette import PaceMiddleware, limited
+from paceapi.integrations.starlette import RateLimitMiddleware
 
 # --8<-- [end:imports]
 
@@ -31,7 +31,7 @@ caller = first_of(authenticated_user, client_ip)
 
 def create_app(limiter: Limiter) -> Starlette:
     # --8<-- [start:endpoint]
-    @limited(limiter, "2/minute", key=caller)
+    @limiter.limited("2/minute", key=caller)
     async def search(request: Request) -> JSONResponse:
         return JSONResponse({"query": request.query_params.get("q", "")})
 
@@ -40,7 +40,7 @@ def create_app(limiter: Limiter) -> Starlette:
     # --8<-- [start:failures]
     # Only a login that ends in a 401 counts. The decorator sees the status
     # of the response, whether the endpoint returns it or raises it.
-    @limited(limiter, "3/minute", count="failures", failures={401})
+    @limiter.limited("3/minute", count="failures", failures={401})
     async def login(request: Request) -> JSONResponse:
         try:
             attempt = (await request.json())["password"]
@@ -65,7 +65,7 @@ def create_app(limiter: Limiter) -> Starlette:
         middleware=[
             # Authentication goes first, so that the limit can see who is calling.
             Middleware(AuthenticationMiddleware, backend=TokenAuth()),
-            Middleware(PaceMiddleware, limiter=limiter, limit="100/minute", key=caller),
+            Middleware(RateLimitMiddleware, limiter=limiter, rates="100/minute", key=caller),
         ],
     )
     # --8<-- [end:app]

@@ -35,7 +35,7 @@ class Site:
         module = load("traffic_together")
         self.db = module.Warehouse()
         self.busy = busy or ConcurrencyLimit(100)
-        self.shedder = shedder or LoadShedder({"anonymous": 0.5}, in_flight=1000)
+        self.shedder = shedder or LoadShedder({"anonymous": 0.5}, max_in_flight=1000)
         self.app = module.create_app(
             shedder=self.shedder,
             deadline=deadline or Deadline(30),
@@ -95,7 +95,7 @@ def test_the_wait_for_a_place_counts_toward_the_deadline() -> None:
     async def a_report(client: httpx.AsyncClient) -> tuple[httpx.Response, int]:
         # The one place is held for the whole of this, by nobody the deadline can stop:
         # the request can only be waiting for it when its time runs out.
-        held = await site.busy.take()
+        held = await site.busy.acquire()
         assert held is not None
         try:
             report = await asyncio.wait_for(client.get("/reports/2026-11"), 5)
@@ -117,7 +117,7 @@ def test_the_wait_for_a_place_counts_toward_the_deadline() -> None:
 
 def test_a_request_that_is_turned_away_is_not_counted_by_the_limit() -> None:
     # At half of what the process can do, the anonymous are turned away. A rate of two.
-    site = Site(shedder=LoadShedder({"anonymous": 0.5}, in_flight=2), rate="2/minute")
+    site = Site(shedder=LoadShedder({"anonymous": 0.5}, max_in_flight=2), rate="2/minute")
 
     async def a_busy_moment(client: httpx.AsyncClient) -> list[httpx.Response]:
         paying = asyncio.create_task(client.get("/reports/2026-10", headers=PAID))
@@ -178,7 +178,7 @@ def test_a_health_check_is_answered_whatever_the_app_is_doing() -> None:
     # balancer asks more often than the rate allows one address.
     module = load("traffic_health_check")
     busy = ConcurrencyLimit(2)
-    shedder = LoadShedder({"anonymous": 0.5}, in_flight=4)
+    shedder = LoadShedder({"anonymous": 0.5}, max_in_flight=4)
     app = module.create_app(
         shedder=shedder,
         deadline=Deadline(30),
@@ -188,7 +188,7 @@ def test_a_health_check_is_answered_whatever_the_app_is_doing() -> None:
     )
 
     async def scene(client: httpx.AsyncClient) -> tuple[list[int], list[int]]:
-        held = [await busy.take("everyone") for _ in range(2)]
+        held = [await busy.acquire("everyone") for _ in range(2)]
         at_work = [shedder.admit("paid") for _ in range(3)]
         checks = [(await client.get("/healthz")).status_code for _ in range(8)]
         # A paying customer is never shed: what turns these away is that no place is free.

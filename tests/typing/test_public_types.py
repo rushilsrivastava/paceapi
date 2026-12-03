@@ -43,27 +43,24 @@ from paceapi import (
 from paceapi.cache.namespace import Namespace
 from paceapi.cache.serializers import JSONSerializer, PickleSerializer, Serializer
 from paceapi.clock import Clock
-from paceapi.integrations.fastapi import keys_signature, rate_limit, too_many_requests
+from paceapi.integrations.fastapi import too_many_requests
 from paceapi.integrations.otel import OTelObserver
 from paceapi.integrations.starlette import (
     CoalescingMiddleware,
     LoadSheddingMiddleware,
-    PaceMiddleware,
+    RateLimitMiddleware,
     ResponseCacheMiddleware,
-    limited,
 )
-from paceapi.keys import ConnectionKey, Key, address_alone, resolve, takes_connection
+from paceapi.keys import ConnectionKey, Key
 from paceapi.observe import (
     CacheErrorEvent,
     CacheEvent,
     CacheObserver,
     DecisionEvent,
-    Observer,
+    LimiterObserver,
     StoreErrorEvent,
 )
 from paceapi.ratelimit.headers import (
-    IETF_RATE_LIMIT,
-    X_RATE_LIMIT,
     HeaderStyle,
     IETFRateLimitHeaders,
     XRateLimitHeaders,
@@ -74,14 +71,13 @@ from paceapi.stores.caching import CacheStore, Entry, LockingStore
 from paceapi.stores.limiting import (
     Algorithm,
     Bucket,
+    BucketState,
     LimiterStore,
     QueueingStore,
-    State,
     evaluate,
 )
 from paceapi.stores.redis import RedisStore
 from paceapi.testing import FrozenClock
-from paceapi.traffic.concurrency import Place
 
 
 def test_version_is_a_str() -> None:
@@ -117,7 +113,7 @@ def test_buckets_and_evaluate_have_the_documented_types() -> None:
     assert_type(bucket.algorithm, Algorithm)
     assert_type(bucket.rate, Rate)
     result = evaluate([bucket], [None], cost=1, force=False, now=0.0)
-    assert_type(result, tuple[list[State] | None, list[Decision]])
+    assert_type(result, tuple[list[BucketState] | None, list[Decision]])
 
 
 def test_a_frozen_clock_has_the_documented_types() -> None:
@@ -132,7 +128,7 @@ def test_events_have_the_documented_types() -> None:
     )
     happened = DecisionEvent("user:1", "search", 1, decision)
     assert_type(happened.key, str)
-    assert_type(happened.scope, str)
+    assert_type(happened.scope, str | None)
     assert_type(happened.cost, int)
     assert_type(happened.decision, Decision)
     assert_type(happened.forced, bool)
@@ -162,7 +158,7 @@ def _as_clock(clock: Clock) -> Clock:
     return clock
 
 
-def _as_observer(observer: Observer) -> Observer:
+def _as_observer(observer: LimiterObserver) -> LimiterObserver:
     return observer
 
 
@@ -182,8 +178,8 @@ class NamedAlgorithm:
         self.name = name
 
     def step(
-        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
-    ) -> tuple[State, Decision]:
+        self, state: BucketState | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[BucketState, Decision]:
         raise NotImplementedError
 
 
@@ -229,9 +225,9 @@ async def test_a_cache_has_the_documented_types() -> None:
     assert_type(cache, Cache)
     users = cache.namespace("user", ttl=30)
     assert_type(users, Namespace)
-    assert_type(users.scope(42), Namespace)
-    assert_type(users.scope("42"), Namespace)
-    assert_type(users.scope(uuid.UUID(int=42)), Namespace)
+    assert_type(users.entity(42), Namespace)
+    assert_type(users.entity("42"), Namespace)
+    assert_type(users.entity(uuid.UUID(int=42)), Namespace)
     assert_type(await users.set("count", 3, ttl=10), None)
     assert_type(await users.get("count"), object)
     assert_type(await users.get("count", default=0), object)
@@ -242,7 +238,7 @@ async def test_a_cache_has_the_documented_types() -> None:
 
     assert_type(await users.get_or_set("count", make, ttl=10), object)
     assert_type(await users.invalidate("count"), None)
-    assert_type(await users.scope(42).invalidate(), None)
+    assert_type(await users.entity(42).invalidate(), None)
     assert_type(await users.purge(), int)
     assert_type(await cache.invalidate(), None)
     assert_type(await cache.purge(), int)
@@ -381,9 +377,6 @@ async def test_keys_have_the_documented_types() -> None:
     assert callable(_as_key(combine(_user_key, client_ip)))
     assert _as_connection_key(paceapi.authenticated_user) is paceapi.authenticated_user
     assert_type(await paceapi.authenticated_user(connection), str | None)
-    assert_type(await resolve(first_of(tenant, client_ip), connection), str | None)
-    assert_type(takes_connection(client_ip), bool)
-    assert_type(address_alone(first_of(tenant, client_ip)), bool)
 
 
 def test_limits_have_the_documented_types() -> None:
@@ -393,8 +386,8 @@ def test_limits_have_the_documented_types() -> None:
     assert_type(limiter.limit(_plan_rate, key=client_ip, cost=_batch_size), RateLimitDependency)
     assert_type(limiter.limit(_plan_rates, scope="plan", cost=2), RateLimitDependency)
     assert_type(limiter.limit("1/minute", on_missing_key="skip"), RateLimitDependency)
-    assert_type(limiter.headers, HeaderStyle | None)
-    assert_type(Limiter(headers=None).headers, HeaderStyle | None)
+    assert_type(limiter.header_style, HeaderStyle | None)
+    assert_type(Limiter(header_style=None).header_style, HeaderStyle | None)
     assert_type(limiter.enabled, bool)
     limiter.enabled = False  # set as an attribute is, though it is a property
     with limiter.disabled() as nothing:
@@ -416,14 +409,14 @@ def test_header_styles_have_the_documented_types() -> None:
     decision = Decision(
         allowed=True, rate=Rate(5, MINUTE), remaining=4, reset_after=60.0, retry_after=0.0
     )
-    assert_type(X_RATE_LIMIT, XRateLimitHeaders)
-    assert_type(X_RATE_LIMIT.headers(decision), Mapping[str, str])
-    assert_type(IETF_RATE_LIMIT, IETFRateLimitHeaders)
-    assert_type(IETF_RATE_LIMIT.headers(decision), Mapping[str, str])
-    assert_type(Limiter(headers=IETFRateLimitHeaders()).headers, HeaderStyle | None)
+    assert_type(XRateLimitHeaders(), XRateLimitHeaders)
+    assert_type(XRateLimitHeaders().headers(decision), Mapping[str, str])
+    assert_type(IETFRateLimitHeaders(), IETFRateLimitHeaders)
+    assert_type(IETFRateLimitHeaders().headers(decision), Mapping[str, str])
+    assert_type(Limiter(header_style=IETFRateLimitHeaders()).header_style, HeaderStyle | None)
     style = _as_style(RemainingOnly())
     assert style.headers(decision) == {"RateLimit-Remaining": "4"}
-    assert_type(Limiter(headers=style).headers, HeaderStyle | None)
+    assert_type(Limiter(header_style=style).header_style, HeaderStyle | None)
 
 
 def test_the_opentelemetry_observer_has_the_documented_types() -> None:
@@ -441,14 +434,19 @@ def test_the_opentelemetry_observer_has_the_documented_types() -> None:
 
 def test_the_fastapi_integration_has_the_documented_types() -> None:
     limiter = Limiter()
-    built = rate_limit(limiter, ["5/minute"], key=None, cost=1, scope=None, on_missing_key="error")
+    built = limiter.limit("5/minute", key=client_ip, cost=1, scope=None, on_missing_key="raise")
     assert_type(built, RateLimitDependency)
-    assert list(keys_signature([client_ip, _user_key]).parameters) == ["key0", "key1"]
+    assert_type(paceapi.Slot(None), paceapi.Slot)
+    assert_type(paceapi.XRateLimitHeaders(), paceapi.XRateLimitHeaders)
+    assert_type(paceapi.IETFRateLimitHeaders(), paceapi.IETFRateLimitHeaders)
+    assert_type(paceapi.JSONSerializer(), paceapi.JSONSerializer)
+    assert_type(paceapi.PickleSerializer(), paceapi.PickleSerializer)
+    assert_type(paceapi.Cache().namespace("user"), paceapi.Namespace)
 
 
 def test_the_documented_429_is_what_fastapi_takes_as_responses() -> None:
     limiter = Limiter()
-    documented = too_many_requests(limiter, Limiter(headers=None))
+    documented = too_many_requests(limiter, Limiter(header_style=None))
     assert_type(documented, dict[int | str, dict[str, object]])
     # FastAPI's own `responses` arguments take it as it is, and merged with others.
     app = FastAPI(responses=documented)
@@ -488,8 +486,8 @@ async def a_meter_counts_and_answers_with_decisions(limiter: Limiter) -> None:
     assert_type(limiter.meter(_plan_rate), MeterDependency)
     meter = paceapi.Meter(limiter, "user:1", ["100/day", Rate(5, SECOND)], scope="chat")
     assert_type(meter, paceapi.Meter)
-    assert_type(await meter.take(), Decision)
-    assert_type(await meter.take(2), Decision)
+    assert_type(await meter.hit(), Decision)
+    assert_type(await meter.hit(2), Decision)
     assert_type(await meter.charge(40), Decision)
     assert_type(paceapi.Meter(limiter, None, "100/day"), paceapi.Meter)
 
@@ -505,43 +503,44 @@ async def _returns_no_response(request: Request) -> dict[str, str]:
 def test_the_starlette_middleware_takes_the_documented_options() -> None:
     limiter = Limiter()
     caller = first_of(paceapi.authenticated_user, client_ip)
-    one = PaceMiddleware(_an_app, limiter=limiter)
-    only_failures = PaceMiddleware(
-        _an_app, limiter=limiter, limit="5/minute", count="failures", failures={401, 403}
+    one = RateLimitMiddleware(_an_app, limiter=limiter)
+    only_failures = RateLimitMiddleware(
+        _an_app, limiter=limiter, rates="5/minute", count="failures", failures={401, 403}
     )
-    assert_type(only_failures, PaceMiddleware)
-    assert_type(one, PaceMiddleware)
-    several = PaceMiddleware(
+    assert_type(only_failures, RateLimitMiddleware)
+    assert_type(one, RateLimitMiddleware)
+    several = RateLimitMiddleware(
         _an_app,
         limiter=limiter,
-        limit=["5/second", Rate(100, MINUTE)],
+        rates=["5/second", Rate(100, MINUTE)],
         key=caller,
         cost=2,
         scope="everything",
         on_missing_key="skip",
     )
-    assert_type(several, PaceMiddleware)
+    assert_type(several, RateLimitMiddleware)
     assert_type(
-        PaceMiddleware(_an_app, limiter=limiter, limit="5/minute", key=None), PaceMiddleware
+        RateLimitMiddleware(_an_app, limiter=limiter, rates="5/minute"),
+        RateLimitMiddleware,
     )
-    listed = Middleware(PaceMiddleware, limiter=limiter, limit=Rate(5, SECOND), key=client_ip)
+    listed = Middleware(RateLimitMiddleware, limiter=limiter, rates=Rate(5, SECOND), key=client_ip)
     assert listed.kwargs["limiter"] is limiter
 
 
 def test_a_limited_endpoint_is_async_and_keeps_its_parameters() -> None:
     limiter = Limiter()
 
-    @limited(limiter, "5/minute")
+    @limiter.limited("5/minute")
     async def search(request: Request) -> JSONResponse:
         return JSONResponse({})
 
-    @limited(limiter, "5/second", Rate(100, MINUTE), key=client_ip, cost=2, scope="reports")
-    @limited(limiter, "5/minute", count="failures", failures=[401], scope="failed reports")
+    @limiter.limited("5/second", Rate(100, MINUTE), key=client_ip, cost=2, scope="reports")
+    @limiter.limited("5/minute", count="failures", failures=[401], scope="failed reports")
     def blocking(request: Request) -> PlainTextResponse:
         return PlainTextResponse("done")
 
     class Items(HTTPEndpoint):
-        @limited(limiter, "5/minute", key=None, on_missing_key="skip")
+        @limiter.limited("5/minute", on_missing_key="skip")
         async def get(self, request: Request) -> Response:
             return PlainTextResponse("items")
 
@@ -560,7 +559,7 @@ if TYPE_CHECKING:
     RedisStore("redis://localhost:6379")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     _line: QueueingStore = MemoryStore()  # type: ignore[assignment]  # pyright: ignore[reportAssignmentType]
     Limiter(on_store_error="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter(headers="none")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter(header_style="none")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter(fallback="memory")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter(store_timeout="1")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter(on_store_error="fallback")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
@@ -573,15 +572,15 @@ if TYPE_CHECKING:
     Limiter().limit("1/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter().limit("1/minute", count="failures", failures=401)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     paceapi.Meter(Limiter(), "user:1", 100)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    PaceMiddleware(_an_app, limit="5/minute")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
-    PaceMiddleware(_an_app, limiter=Limiter(), limit=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    PaceMiddleware(_an_app, limiter=Limiter(), cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    PaceMiddleware(_an_app, limiter=Limiter(), on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    PaceMiddleware(_an_app, limiter=Limiter(), count="failures", failures=401)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    limited(Limiter(), "5/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    limited(Limiter(), 5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    limited(Limiter(), "5/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    limited(Limiter(), "5/minute")(_returns_no_response)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    RateLimitMiddleware(_an_app, limit="5/minute")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    RateLimitMiddleware(_an_app, limiter=Limiter(), rates=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    RateLimitMiddleware(_an_app, limiter=Limiter(), cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    RateLimitMiddleware(_an_app, limiter=Limiter(), on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    RateLimitMiddleware(_an_app, limiter=Limiter(), count="failures", failures=401)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter().limited("5/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter().limited(5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter().limited("5/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Limiter().limited("5/minute")(_returns_no_response)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
 
 class _Reversing:
@@ -659,7 +658,7 @@ async def test_a_scope_can_be_worked_out_as_a_uuid() -> None:
     def of_account(account: uuid.UUID) -> uuid.UUID:
         return account
 
-    @accounts.cached("plan", scope=of_account, type=object)
+    @accounts.cached("plan", entity=of_account, type=object)
     async def plan(account: uuid.UUID) -> str:
         return "free"
 
@@ -670,7 +669,7 @@ async def test_a_scope_can_be_worked_out_as_a_uuid() -> None:
 async def test_cached_functions_keep_their_signatures() -> None:
     users = Cache(ttl=60).namespace("user")
 
-    @users.cached("profile", scope="user_id", key=("user_id",), ttl=30)
+    @users.cached("profile", entity="user_id", key=("user_id",), ttl=30)
     async def load_profile(user_id: int, *, fresh: bool = False) -> _Profile:
         return _Profile("Ada")
 
@@ -682,7 +681,7 @@ async def test_cached_functions_keep_their_signatures() -> None:
     def whose(user_id: int) -> int:
         return user_id
 
-    @users.cached("names", scope=whose, key=whose, type=object)
+    @users.cached("names", entity=whose, key=whose, type=object)
     async def names(user_id: int) -> list[str]:
         return ["Ada"]
 
@@ -690,7 +689,7 @@ async def test_cached_functions_keep_their_signatures() -> None:
     # What comes back is a coroutine, as from any async function, so it can be made a task.
     assert await asyncio.create_task(names(1)) == ["Ada"]
 
-    @users.invalidates("profile", scope="user_id")
+    @users.invalidates("profile", entity="user_id")
     async def rename(user_id: int, name: str) -> bool:
         return True
 
@@ -698,7 +697,7 @@ async def test_cached_functions_keep_their_signatures() -> None:
     with pytest.raises(TypeError):
         await rename(1)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
 
-    @users.scope(1).invalidates()
+    @users.entity(1).invalidates()
     async def close() -> None: ...
 
     assert_type(await close(), None)
@@ -732,7 +731,7 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
     def whose(user_id: int) -> int:
         return user_id
 
-    @users.response("profile", scope=whose, key="user_id", ttl=30, client_ttl=5, private=True)
+    @users.response("profile", entity=whose, key="user_id", ttl=30, client_ttl=5)
     async def profile(user_id: int, *, fresh: bool = False) -> _Profile:
         return _Profile("Ada")
 
@@ -740,6 +739,11 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
         assert_type(await profile(1, fresh=True), _Profile)
     with pytest.raises(TypeError):
         await profile()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    # Who a response is for is not an option: it is the caller's own, or `shared`.
+    with pytest.raises(TypeError):
+        users.response("profile", private=True)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    assert callable(users.response("catalog", shared=True))
+    assert_type(Cache(ttl=60, credentials=["Authorization", "X-API-Key"]), Cache)
 
     # An endpoint that is not async is run in a thread, and what is given back is async.
     @users.response("page", vary=["Accept-Language"], methods=["GET"], type=object)
@@ -773,7 +777,7 @@ def test_a_middleware_that_keeps_responses_takes_a_namespace() -> None:
         namespace=pages,
         resource="public",
         ttl=30,
-        scope=RequestHeader("X-API-Key"),
+        entity=RequestHeader("X-API-Key"),
         client_ttl=10,
         vary=["Accept-Language"],
         credentials=["Authorization", "Cookie", "X-API-Key"],
@@ -803,8 +807,8 @@ async def test_a_concurrency_limit_gives_places_and_keeps_an_endpoints_type() ->
     assert_type(limit.limit, int)
     assert_type(limit.wait, float)
     assert_type(limit.in_flight, int)
-    place = await limit.take("user:1")
-    assert_type(place, Place | None)
+    place = await limit.acquire("user:1")
+    assert_type(place, paceapi.Slot | None)
     assert place is not None
     assert_type(place.release(), None)
 
@@ -854,18 +858,20 @@ async def test_a_deadline_keeps_an_endpoints_type() -> None:
 
 
 def test_a_load_shedder_admits_or_turns_away() -> None:
-    shedder = paceapi.LoadShedder({"anonymous": 0.5}, in_flight=100, lag=0.25, retry_after=2)
+    shedder = paceapi.LoadShedder(
+        {"anonymous": 0.5}, max_in_flight=100, max_lag=0.25, retry_after=2
+    )
     assert_type(shedder.load, float)
     assert_type(shedder.in_flight, int)
     assert_type(shedder.retry_after, float)
     place = shedder.admit("anonymous")
-    assert_type(place, Place | None)
+    assert_type(place, paceapi.Slot | None)
     error = paceapi.Overloaded(shedder)
     assert_type(error.shedder, paceapi.LoadShedder)
     with shedder.disabled() as nothing:
         assert_type(nothing, None)
     # A share is a number, and there has to be something to tell load by.
-    with pytest.raises(TypeError, match="Give in_flight, lag or both"):
+    with pytest.raises(TypeError, match="Give max_in_flight, max_lag or both"):
         paceapi.LoadShedder({"anonymous": 0.5})
 
 
@@ -878,7 +884,7 @@ async def _plan_later(connection: HTTPConnection) -> str | None:
 
 
 def test_load_shedding_middleware_takes_a_shedder_and_a_key() -> None:
-    shedder = paceapi.LoadShedder({"anonymous": 0.5, "free": 1}, in_flight=100)
+    shedder = paceapi.LoadShedder({"anonymous": 0.5, "free": 1}, max_in_flight=100)
     assert_type(
         LoadSheddingMiddleware(_an_app, shedder=shedder, priority=_plan), LoadSheddingMiddleware
     )
@@ -896,7 +902,7 @@ def test_load_shedding_middleware_takes_a_shedder_and_a_key() -> None:
     with pytest.raises(TypeError):
         LoadSheddingMiddleware(_an_app, shedder=shedder, priority="plan")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     with pytest.raises(TypeError):
-        paceapi.LoadShedder({"anonymous": "half"}, in_flight=100)  # type: ignore[dict-item]  # pyright: ignore[reportArgumentType]
+        paceapi.LoadShedder({"anonymous": "half"}, max_in_flight=100)  # type: ignore[dict-item]  # pyright: ignore[reportArgumentType]
     with pytest.raises(TypeError):
         shedder.admit(7)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
@@ -914,3 +920,28 @@ def test_the_coalescing_middleware_takes_header_names_and_a_size() -> None:
     assert listed.kwargs == {"vary": ["Accept-Language"]}
     with pytest.raises(TypeError, match="max_body must be a whole number of bytes"):
         CoalescingMiddleware(_an_app, max_body="1MB")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.anyio
+async def test_what_changed_before_the_first_release_is_typed_as_it_is_checked() -> None:
+    limiter = Limiter()
+    # A rate limit is always counted against someone: an address by default, and never `None`.
+    with pytest.raises(TypeError):
+        limiter.limit("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        limiter.meter("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        limiter.limited("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        RateLimitMiddleware(
+            _an_app,
+            limiter=limiter,
+            key=None,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        )
+    # No scope is `None`, for a count and for a meter.
+    assert_type(await limiter.hit("user:1", "5/minute", scope=None), paceapi.Decision)
+    assert_type(paceapi.Meter(limiter, "user:1", "5/minute", scope=None), paceapi.Meter)
+    # A middleware that is not told which headers say who takes its cache's.
+    pages = paceapi.Cache(ttl=60).namespace("page")
+    front = ResponseCacheMiddleware(_an_app, namespace=pages, resource="page", credentials=None)
+    assert_type(front, ResponseCacheMiddleware)

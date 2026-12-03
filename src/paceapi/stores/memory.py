@@ -9,7 +9,7 @@ from typing import final
 
 from paceapi.stores._memory_cache import CacheTable, LockTable
 from paceapi.stores.caching import Entry
-from paceapi.stores.limiting import Bucket, Decision, State, evaluate
+from paceapi.stores.limiting import Bucket, BucketState, Decision, evaluate
 
 _SLACK = 64
 """How many out-of-date heap items to tolerate before rebuilding the heap."""
@@ -56,7 +56,7 @@ class MemoryStore:
         self._cached = CacheTable(max_cached)
         self._locks = LockTable(max_cached + _SLACK)
         # Ordered by when each key was last written, oldest first.
-        self._entries: OrderedDict[str, tuple[State, float]] = OrderedDict()
+        self._entries: OrderedDict[str, tuple[BucketState, float]] = OrderedDict()
         # A heap of (expires_at, key), soonest first. An item can be out of
         # date, because its key was rewritten or dropped since; _expire checks.
         self._expiries: list[tuple[float, str]] = []
@@ -144,7 +144,7 @@ class MemoryStore:
             await asyncio.sleep(0)
         return removed
 
-    def _state(self, key: str) -> State | None:
+    def _state(self, key: str) -> BucketState | None:
         entry = self._entries.get(key)
         return None if entry is None else entry[0]
 
@@ -157,7 +157,7 @@ class MemoryStore:
             if entry is not None and entry[1] <= moment:
                 del self._entries[key]
 
-    def _write(self, key: str, state: State, expires_at: float, moment: float) -> None:
+    def _write(self, key: str, state: BucketState, expires_at: float, moment: float) -> None:
         self._entries.pop(key, None)
         if expires_at > moment:
             self._entries[key] = (state, expires_at)

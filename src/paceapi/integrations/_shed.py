@@ -16,7 +16,7 @@ class LoadSheddingMiddleware:
     """Turn away the requests that matter least while an app has too much to do.
 
     ```python
-    shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, in_flight=200, lag=0.25)
+    shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, max_in_flight=200, max_lag=0.25)
     app.add_middleware(LoadSheddingMiddleware, shedder=shedder, priority=plan)
     ```
 
@@ -32,9 +32,9 @@ class LoadSheddingMiddleware:
 
     **Put it outermost**, so that a request is turned away before anything
     else has worked for it: with `add_middleware`, add it last. Inside
-    `PaceMiddleware` a request that is turned away has already been
+    `RateLimitMiddleware` a request that is turned away has already been
     counted against its caller, and where only failures are counted its
-    503 is one. Inside `ConcurrencyMiddleware` it has waited for a place
+    503 is one. Inside `ConcurrencyLimitMiddleware` it has waited for a place
     first. Only two things belong outside it. Whatever `priority` reads
     from: authentication middleware, if the class comes from
     `scope["user"]`. And CORS middleware, or a browser is not shown the

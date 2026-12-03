@@ -32,24 +32,24 @@ async def test_each_resource_keeps_its_own_value() -> None:
 
 async def test_each_entity_keeps_its_own_values() -> None:
     users = new_cache().namespace("user")
-    await users.scope(42).set("profile", "ada")
-    await users.scope(43).set("profile", "grace")
-    assert await users.scope(42).get("profile") == "ada"
-    assert await users.scope(43).get("profile") == "grace"
+    await users.entity(42).set("profile", "ada")
+    await users.entity(43).set("profile", "grace")
+    assert await users.entity(42).get("profile") == "ada"
+    assert await users.entity(43).get("profile") == "grace"
 
 
 async def test_a_namespace_and_its_entities_are_apart() -> None:
     users = new_cache().namespace("user")
     await users.set("profile", "everyone's")
-    await users.scope(42).set("profile", "ada's")
+    await users.entity(42).set("profile", "ada's")
     assert await users.get("profile") == "everyone's"
-    assert await users.scope(42).get("profile") == "ada's"
+    assert await users.entity(42).get("profile") == "ada's"
 
 
 async def test_the_same_handle_made_twice_is_the_same_place() -> None:
     cache = new_cache()
-    await cache.namespace("user").scope(42).set("profile", "ada")
-    assert await cache.namespace("user").scope("42").get("profile") == "ada"
+    await cache.namespace("user").entity(42).set("profile", "ada")
+    assert await cache.namespace("user").entity("42").get("profile") == "ada"
 
 
 @pytest.mark.parametrize(
@@ -72,12 +72,12 @@ async def test_names_that_look_alike_once_joined_are_still_apart(
     async def put(where: tuple[str, str | None, str], value: str) -> None:
         namespace, entity, resource = where
         handle = cache.namespace(namespace)
-        await (handle if entity is None else handle.scope(entity)).set(resource, value)
+        await (handle if entity is None else handle.entity(entity)).set(resource, value)
 
     async def got(where: tuple[str, str | None, str]) -> object:
         namespace, entity, resource = where
         handle = cache.namespace(namespace)
-        return await (handle if entity is None else handle.scope(entity)).get(resource)
+        return await (handle if entity is None else handle.entity(entity)).get(resource)
 
     await put(one, "one")
     await put(other, "other")
@@ -87,11 +87,11 @@ async def test_names_that_look_alike_once_joined_are_still_apart(
 async def test_a_scope_keeps_its_namespaces_time_to_live() -> None:
     clock = FrozenClock()
     users = Cache(clock=clock).namespace("user", ttl=30)
-    await users.scope(42).set("profile", "ada")
+    await users.entity(42).set("profile", "ada")
     clock.advance(29)
-    assert await users.scope(42).get("profile") == "ada"
+    assert await users.entity(42).get("profile") == "ada"
     clock.advance(1)
-    assert await users.scope(42).get("profile") is None
+    assert await users.entity(42).get("profile") is None
 
 
 def test_mistakes_in_names_are_refused_when_they_are_made() -> None:
@@ -101,14 +101,14 @@ def test_mistakes_in_names_are_refused_when_they_are_made() -> None:
     with pytest.raises(TypeError, match="namespace must be text"):
         cache.namespace(cast("str", 7))
     users = cache.namespace("user")
-    with pytest.raises(TypeError, match="scope must be text, a whole number or a UUID"):
-        users.scope(cast("int", 4.2))
-    with pytest.raises(TypeError, match="scope must be text, a whole number or a UUID"):
-        users.scope(cast("int", True))  # noqa: FBT003 - the mistake under test
-    with pytest.raises(ValueError, match="scope must not be empty"):
-        users.scope("")
-    with pytest.raises(TypeError, match="already has a scope"):
-        users.scope(42).scope(7)
+    with pytest.raises(TypeError, match="entity must be text, a whole number or a UUID"):
+        users.entity(cast("int", 4.2))
+    with pytest.raises(TypeError, match="entity must be text, a whole number or a UUID"):
+        users.entity(cast("int", True))  # noqa: FBT003 - the mistake under test
+    with pytest.raises(ValueError, match="entity must not be empty"):
+        users.entity("")
+    with pytest.raises(TypeError, match="already has an entity"):
+        users.entity(42).entity(7)
 
 
 async def test_a_resource_has_to_be_named() -> None:
@@ -122,7 +122,7 @@ async def test_a_resource_has_to_be_named() -> None:
 def test_a_handle_says_where_it_points() -> None:
     cache = new_cache()
     assert repr(cache.namespace("user")) == "Namespace('user')"
-    assert repr(cache.namespace("user").scope(42)) == "Namespace('user', scope='42')"
+    assert repr(cache.namespace("user").entity(42)) == "Namespace('user', entity='42')"
 
 
 async def test_the_names_in_the_store_are_readable_and_stay_as_they_are() -> None:
@@ -130,7 +130,7 @@ async def test_the_names_in_the_store_are_readable_and_stay_as_they_are() -> Non
     store, clock = MemoryStore(), FrozenClock()
     cache = Cache(store, clock=clock, ttl=60, prefix="shop")
     await cache.namespace("user").set("count", 1)
-    await cache.namespace("user").scope(42).set("profile", "ada")
+    await cache.namespace("user").entity(42).set("profile", "ada")
     now = clock.now()
     plain, _ = await store.read("shop:c:{user:-:count}", [], now=now)
     scoped, _ = await store.read("shop:c:{user:e=42}:profile", [], now=now)
@@ -171,20 +171,20 @@ async def test_a_uuid_is_a_scope_as_text_and_a_whole_number_are() -> None:
     cache = Cache(ttl=60)
     users = cache.namespace("user")
     who = uuid.UUID("12345678-1234-5678-1234-567812345678")
-    await users.scope(who).set("profile", "Ada")
-    assert await users.scope(who).get("profile") == "Ada"
+    await users.entity(who).set("profile", "Ada")
+    assert await users.entity(who).get("profile") == "Ada"
     # The same one written as text is the same scope.
-    assert await users.scope(str(who)).get("profile") == "Ada"
+    assert await users.entity(str(who)).get("profile") == "Ada"
 
     loads: list[uuid.UUID] = []
 
-    @users.cached("plan", scope="user_id")
+    @users.cached("plan", entity="user_id")
     async def plan(user_id: uuid.UUID) -> str:
         loads.append(user_id)
         return "free"
 
     assert [await plan(who), await plan(who)] == ["free", "free"]
     assert loads == [who]
-    await users.scope(who).invalidate()
+    await users.entity(who).invalidate()
     assert await plan(who) == "free"
     assert loads == [who, who]

@@ -7,7 +7,7 @@ import logging
 
 import pytest
 
-from paceapi.flight import Flight
+from paceapi._flight import Flight
 
 pytestmark = pytest.mark.anyio
 

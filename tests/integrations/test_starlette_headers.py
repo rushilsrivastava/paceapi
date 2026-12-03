@@ -14,7 +14,7 @@ from starlette.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
 from paceapi import FixedWindow, Limiter, RateLimitExceeded
-from paceapi.integrations.starlette import PaceMiddleware
+from paceapi.integrations.starlette import RateLimitMiddleware
 from paceapi.testing import FrozenClock
 
 
@@ -28,7 +28,7 @@ class HasHeaders(Protocol):
 def new_limiter(*, headers: bool = True) -> Limiter:
     if headers:
         return Limiter(clock=FrozenClock(), algorithm=FixedWindow())
-    return Limiter(clock=FrozenClock(), algorithm=FixedWindow(), headers=None)
+    return Limiter(clock=FrozenClock(), algorithm=FixedWindow(), header_style=None)
 
 
 def rate_limit_headers(response: HasHeaders) -> dict[str, str]:
@@ -40,7 +40,7 @@ def rate_limit_headers(response: HasHeaders) -> dict[str, str]:
 def app_with(limiter: Limiter, *, app_wide: str | None = None) -> tuple[FastAPI, list[str]]:
     """A FastAPI app whose routes answer in every way a route can, each limited to 5 a minute."""
     app = FastAPI()
-    app.add_middleware(PaceMiddleware, limiter=limiter, limit=app_wide)
+    app.add_middleware(RateLimitMiddleware, limiter=limiter, rates=app_wide)
     limited = [Depends(limiter.limit("5/minute"))]
     ran: list[str] = []
 
@@ -157,7 +157,7 @@ def test_a_plain_starlette_app_gets_the_headers_of_its_app_wide_limit() -> None:
 
     app = Starlette(
         routes=[Route("/", hello)],
-        middleware=[Middleware(PaceMiddleware, limiter=new_limiter(), limit="3/minute")],
+        middleware=[Middleware(RateLimitMiddleware, limiter=new_limiter(), rates="3/minute")],
     )
     with TestClient(app) as client:
         remaining = [client.get("/").headers.get("x-ratelimit-remaining") for _ in range(3)]
@@ -179,7 +179,7 @@ def test_a_429_from_a_route_keeps_the_headers_of_the_limit_that_turned_it_away()
 def test_a_routes_429_answered_without_headers_gets_those_of_the_limit_that_denied() -> None:
     limiter = new_limiter()
     app = FastAPI()
-    app.add_middleware(PaceMiddleware, limiter=limiter, limit="100/minute")
+    app.add_middleware(RateLimitMiddleware, limiter=limiter, rates="100/minute")
 
     @app.exception_handler(RateLimitExceeded)
     async def slow_down(request: Request, error: RateLimitExceeded) -> JSONResponse:
@@ -202,8 +202,8 @@ def test_a_quiet_limit_on_the_app_does_not_hide_the_headers_of_a_route() -> None
     # Two limiters: the one on the whole app sends no headers, the one on the route does.
     quiet, talkative = new_limiter(headers=False), new_limiter()
     app = FastAPI()
-    app.add_middleware(PaceMiddleware, limiter=talkative)
-    app.add_middleware(PaceMiddleware, limiter=quiet, limit="3/minute")
+    app.add_middleware(RateLimitMiddleware, limiter=talkative)
+    app.add_middleware(RateLimitMiddleware, limiter=quiet, rates="3/minute")
 
     @app.get("/own", dependencies=[Depends(talkative.limit("10/minute"))])
     async def own() -> Response:
@@ -221,7 +221,7 @@ def test_headers_under_another_spelling_are_not_sent_twice() -> None:
         await send({"type": "http.response.start", "status": 200, "headers": headers})
         await send({"type": "http.response.body", "body": b""})
 
-    wrapped = PaceMiddleware(shouting, limiter=new_limiter(), limit="3/minute")
+    wrapped = RateLimitMiddleware(shouting, limiter=new_limiter(), rates="3/minute")
     response = TestClient(wrapped).get("/")
     assert response.headers.get_list("x-ratelimit-remaining") == ["7"]
     # They are the app's numbers, so ours are not mixed in with them.
@@ -238,7 +238,7 @@ async def test_the_apps_own_messages_are_left_as_they_were() -> None:
         await send(start)  # the very same objects for every request
         await send(body)
 
-    wrapped = PaceMiddleware(constant, limiter=new_limiter(), limit="3/minute")
+    wrapped = RateLimitMiddleware(constant, limiter=new_limiter(), rates="3/minute")
     remaining: list[bytes] = []
     for _ in range(2):
         sent: list[Message] = []
@@ -274,7 +274,7 @@ def test_headers_survive_a_server_with_no_state_and_a_layer_that_copies_the_scop
     async def copying(scope: Scope, receive: Receive, send: Send) -> None:
         await inner(dict(scope), receive, send)  # as some middleware does
 
-    wrapped = PaceMiddleware(copying, limiter=limiter)
+    wrapped = RateLimitMiddleware(copying, limiter=limiter)
 
     async def stateless(scope: Scope, receive: Receive, send: Send) -> None:
         scope.pop("state", None)  # a server that offers no lifespan state
@@ -289,7 +289,7 @@ def test_a_response_that_starts_without_any_headers_still_gets_them() -> None:
         await send({"type": "http.response.start", "status": 204})
         await send({"type": "http.response.body", "body": b""})
 
-    wrapped = PaceMiddleware(bare, limiter=new_limiter(), limit="3/minute")
+    wrapped = RateLimitMiddleware(bare, limiter=new_limiter(), rates="3/minute")
     response = TestClient(wrapped).get("/")
     assert response.status_code == 204
     assert response.headers["x-ratelimit-remaining"] == "2"

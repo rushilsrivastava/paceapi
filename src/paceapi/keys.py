@@ -22,6 +22,17 @@ from starlette.requests import HTTPConnection
 from paceapi._addresses import Address, read_address, read_network
 from paceapi._signatures import takes_one_connection
 
+__all__ = [
+    "ClientIP",
+    "ConnectionKey",
+    "Key",
+    "RequestHeader",
+    "authenticated_user",
+    "client_ip",
+    "combine",
+    "first_of",
+]
+
 type Key = Callable[..., str | None] | Callable[..., Awaitable[str | None]]
 """Something that names the caller of a request, or returns `None`.
 

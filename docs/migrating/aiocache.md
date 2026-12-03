@@ -11,12 +11,12 @@ See [Migrating to `paceapi`](index.md#general-differences-across-all-migrations)
 | `caches.set_config(...)` / `caches.set_default_cache(...)` | `cache = Cache(RedisStore(client))` (explicit instance) |
 | `Cache.MEMORY` | `Cache()` (default `MemoryStore`) |
 | `Cache.REDIS` + `endpoint=` / `port=` | `Cache(RedisStore(client))` with your own `redis.asyncio` client |
-| `@cached(ttl=60, namespace="products", serializer=JsonSerializer())` | `@products.cached("detail", scope="sku", key=("sku",))` |
+| `@cached(ttl=60, namespace="products", serializer=JsonSerializer())` | `@products.cached("detail", entity="sku", key=("sku",))` |
 | `serializer=PickleSerializer()` | `serializer=PickleSerializer()` on `Cache` or `Namespace` (trusted stores only) |
 | Custom `BaseSerializer` | [`Serializer`][paceapi.cache.serializers.Serializer] protocol |
-| `key_builder=` | `scope=` + `key=` (explicit parameter names or key callable) |
+| `key_builder=` | `entity=` + `key=` (explicit parameter names or key callable) |
 | `plugins=[HitMissRatioPlugin(), TimingPlugin()]` | `Cache(observers=[...])` ([Observability](../learn/observability.md#observing-caches)) |
-| `await cache.get(k)` / `set(k, v)` / `delete(k)` | `await ns.scope(id).get(r)` / `set(r, v)` / `delete(r)` (or `get_or_set`) |
+| `await cache.get(k)` / `set(k, v)` / `delete(k)` | `await ns.entity(id).get(r)` / `set(r, v)` / `delete(r)` (or `get_or_set`) |
 | `await cache.clear(namespace="products")` | `await products.invalidate()` (O(1)) |
 
 ## Migrated app example

@@ -1,4 +1,4 @@
-"""So many requests in flight for a whole app: `ConcurrencyMiddleware`."""
+"""So many requests in flight for a whole app: `ConcurrencyLimitMiddleware`."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -16,7 +16,7 @@ from starlette.websockets import WebSocket
 
 from paceapi import RequestHeader, client_ip
 from paceapi.errors import MissingKeyError
-from paceapi.integrations.starlette import ConcurrencyMiddleware
+from paceapi.integrations.starlette import ConcurrencyLimitMiddleware
 from paceapi.traffic.concurrency import ConcurrencyLimit
 from tests.integrations.test_held_places import Door, Sent, asking, until
 
@@ -34,7 +34,7 @@ def a_site(door: Door, **options: object) -> Starlette:
 
     return Starlette(
         routes=[Route("/a", page), Route("/b", page), WebSocketRoute("/ws", echo)],
-        middleware=[Middleware(ConcurrencyMiddleware, **options)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - passed through as given
+        middleware=[Middleware(ConcurrencyLimitMiddleware, **options)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - passed through as given
     )
 
 
@@ -72,7 +72,7 @@ async def test_with_a_key_each_caller_has_places_of_their_own() -> None:
 async def test_a_place_is_held_for_everything_the_app_does_with_a_request() -> None:
     limit = ConcurrencyLimit(5)
     sent, app = Sent(limit), FastAPI()
-    app.add_middleware(ConcurrencyMiddleware, limit=limit)
+    app.add_middleware(ConcurrencyLimitMiddleware, limit=limit)
 
     @app.get("/value")
     async def value(tasks: BackgroundTasks) -> dict[str, int]:
@@ -101,7 +101,7 @@ async def test_a_place_is_held_for_everything_the_app_does_with_a_request() -> N
 
 async def test_an_app_that_fails_lets_its_place_go() -> None:
     limit, app = ConcurrencyLimit(1), FastAPI()
-    app.add_middleware(ConcurrencyMiddleware, limit=limit)
+    app.add_middleware(ConcurrencyLimitMiddleware, limit=limit)
 
     @app.get("/broken")
     async def broken() -> None:
@@ -139,7 +139,7 @@ async def test_a_request_that_names_nobody_fails_unless_the_middleware_is_told_t
         return 7 if "x-user" in connection.headers else None
 
     strict = a_site(door, limit=limit, key=RequestHeader("X-API-Key"))
-    with pytest.raises(MissingKeyError, match="The key of ConcurrencyMiddleware named nobody"):
+    with pytest.raises(MissingKeyError, match="The key of ConcurrencyLimitMiddleware named nobody"):
         await asking(strict, "/a")
     with limit.disabled():
         assert [answer.status_code for answer in await asking(strict, "/a")] == [200]
@@ -162,14 +162,14 @@ def by_tenant(x_tenant: Annotated[str | None, Header()] = None) -> str | None:
         ({"limit": ConcurrencyLimit}, "limit must be a ConcurrencyLimit"),
         ({"limit": ConcurrencyLimit(1), "key": "user"}, "key must be a key"),
         ({"limit": ConcurrencyLimit(1), "key": by_tenant}, "by_tenant needs more than the conn"),
-        ({"limit": ConcurrencyLimit(1), "on_missing_key": "x"}, "on_missing_key must be 'error'"),
+        ({"limit": ConcurrencyLimit(1), "on_missing_key": "x"}, "on_missing_key must be 'raise'"),
     ],
 )
 def test_options_that_make_no_sense_are_refused(options: dict[str, object], message: str) -> None:
     async def app(scope: object, receive: object, send: object) -> None: ...
 
     with pytest.raises((TypeError, ValueError), match=message):
-        ConcurrencyMiddleware(app, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        ConcurrencyLimitMiddleware(app, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
 
 async def test_an_address_is_a_key_like_any_other() -> None:

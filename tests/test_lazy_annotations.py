@@ -28,7 +28,7 @@ def test_an_annotation_only_the_type_checker_has_is_left_as_its_text() -> None:
 async def test_a_function_annotated_so_can_be_cached() -> None:
     priced = importlib.import_module("tests.annotated_lazily").priced
     users = Cache(ttl=60).namespace("user")
-    kept = users.cached("price", scope="user_id")(priced)
+    kept = users.cached("price", entity="user_id")(priced)
     assert await kept(3, user_id=1) == "1:3"
 
 

@@ -6,13 +6,17 @@ import math
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
-from typing import Final, Literal, Protocol, final, overload
+from typing import Final, Protocol, final, overload
+
+from paceapi.policies import MissingKeyPolicy
+
+__all__ = [
+    "ConcurrencyLimit",
+    "Slot",
+]
 
 type Key = str | Callable[..., str | int | None]
 """Whose place a request takes: the name of an argument of its endpoint, or a function of some."""
-
-type MissingKeyPolicy = Literal["error", "skip"]
-"""What to do with a request whose key names nobody: fail it, or let it by with no place."""
 
 
 class HeldEndpoint(Protocol):
@@ -33,10 +37,10 @@ class HeldEndpoint(Protocol):
 
 
 @final
-class Place:
+class Slot:
     """A place among the requests in flight, held until it is let go.
 
-    [`ConcurrencyLimit.take`][paceapi.traffic.concurrency.ConcurrencyLimit.take]
+    [`ConcurrencyLimit.acquire`][paceapi.traffic.concurrency.ConcurrencyLimit.acquire]
     gives one, and so does
     [`LoadShedder.admit`][paceapi.traffic.shed.LoadShedder.admit]. Let it
     go in a `finally`, so that it is let go however the work ends.
@@ -73,7 +77,7 @@ class ConcurrencyLimit:
     ```python
     reports = ConcurrencyLimit(10, wait=0.5)
 
-    place = await reports.take()
+    place = await reports.acquire()
     if place is None:
         # Busy: all ten places are held, and none came free in half a second.
         raise ConcurrencyLimitExceeded(reports)
@@ -89,7 +93,7 @@ class ConcurrencyLimit:
     own memory.
 
     With a key each caller has places of their own:
-    `await limit.take("user:42")`. Nothing is remembered of a key that
+    `await limit.acquire("user:42")`. Nothing is remembered of a key that
     nobody holds a place for or waits on, so the keys cost nothing to keep.
 
     The places are this process's own. With several worker processes each
@@ -172,7 +176,7 @@ class ConcurrencyLimit:
             self._blocks -= 1
 
     def held(
-        self, *, key: Key | None = None, on_missing_key: MissingKeyPolicy = "error"
+        self, *, key: Key | None = None, on_missing_key: MissingKeyPolicy = "raise"
     ) -> HeldEndpoint:
         """Hold a place for each request to an endpoint.
 
@@ -214,7 +218,7 @@ class ConcurrencyLimit:
                 of their own: the name of an argument of the endpoint, or
                 a function of some, giving text or a whole number.
             on_missing_key: What to do with a request the key gives `None`
-                or blank text for, which is about nobody. `"error"` fails
+                or blank text for, which is about nobody. `"raise"` fails
                 it with [`MissingKeyError`][paceapi.errors.MissingKeyError],
                 so that a key which names nobody cannot switch the limit
                 off unnoticed. `"skip"` lets it by, with no place taken.
@@ -234,7 +238,7 @@ class ConcurrencyLimit:
 
         return _places.held(self, key=key, on_missing_key=on_missing_key)
 
-    async def take(self, key: str | None = None) -> Place | None:
+    async def acquire(self, key: str | None = None) -> Slot | None:
         """Take a place, waiting for one if the limit says to.
 
         Args:
@@ -250,7 +254,7 @@ class ConcurrencyLimit:
         """
         _text_or_none(key)
         if not self.enabled:
-            return Place(None)  # holds nothing, and letting it go frees nothing
+            return Slot(None)  # holds nothing, and letting it go frees nothing
         pool = self._pools.get(key)
         if pool is None:
             pool = self._pools[key] = _Pool()
@@ -280,8 +284,8 @@ class ConcurrencyLimit:
             raise
         return self._place(key, pool)
 
-    def _place(self, key: str | None, pool: _Pool) -> Place:
-        return Place(functools.partial(self._let_go, key, pool))
+    def _place(self, key: str | None, pool: _Pool) -> Slot:
+        return Slot(functools.partial(self._let_go, key, pool))
 
     def _let_go(self, key: str | None, pool: _Pool) -> None:
         """Hand a place to whoever is next in line, or free it if nobody is."""

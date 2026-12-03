@@ -62,7 +62,7 @@ def test_a_kept_response_is_never_sent_to_someone_who_has_not_been_let_in() -> N
     kept, app = Kept(), FastAPI()
 
     @app.get("/me")
-    @kept.users.response("profile", scope=user_id)
+    @kept.users.response("profile", entity=user_id)
     async def me(user: CurrentUser) -> Profile:
         kept.called()
         return Profile(id=user.id)
@@ -87,12 +87,12 @@ def test_each_entity_has_a_response_of_its_own() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/me")
-    @kept.users.response("profile", scope=user_id)
+    @kept.users.response("profile", entity=user_id)
     async def me(user: CurrentUser) -> dict[str, object]:
         return {"name": user.name, "made": kept.called()}
 
     @app.get("/users/{user_id}")
-    @kept.users.response("public", scope="user_id")
+    @kept.users.response("public", entity="user_id")
     async def public(user_id: int) -> dict[str, int]:
         return {"user": user_id, "made": kept.called()}
 
@@ -109,18 +109,18 @@ def test_what_is_kept_for_an_entity_is_invalidated_with_it() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/me")
-    @kept.users.response("profile", scope=user_id)
+    @kept.users.response("profile", entity=user_id)
     async def me(user: CurrentUser) -> int:
         return kept.called()
 
     @app.put("/me")
-    @kept.users.invalidates("profile", scope=user_id)
+    @kept.users.invalidates("profile", entity=user_id)
     async def change(user: CurrentUser) -> str:
         return "changed"
 
     @app.delete("/users/{user_id}/profile")
     async def forget(user_id: int) -> None:
-        await kept.users.scope(user_id).invalidate("profile")  # as a service or a worker would
+        await kept.users.entity(user_id).invalidate("profile")  # as a service or a worker would
 
     with TestClient(app) as client:
         assert client.get("/me", headers=ADA).json() == 1
@@ -136,7 +136,7 @@ def test_with_nobody_to_keep_it_for_nothing_is_kept() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/greeting")
-    @kept.users.response("greeting", scope="user_id")
+    @kept.users.response("greeting", entity="user_id")
     async def greeting(user_id: int | None = None) -> int:
         return kept.called()
 
@@ -192,12 +192,12 @@ def test_a_response_can_depend_on_a_header_of_the_request() -> None:
     with TestClient(app) as client:
         english = client.get("/hello", headers={"Accept-Language": "en"})
         assert english.json() == 1
-        assert english.headers["vary"] == "Accept-Language"
+        assert english.headers["vary"] == "Accept-Language, Authorization, Cookie"
         assert client.get("/hello", headers={"accept-language": "fr"}).json() == 2
         assert client.get("/hello", headers={"Accept-Language": "en"}).json() == 1
         assert client.get("/hello").json() == 3  # sent with none at all
         assert client.get("/hello", headers={"Accept-Language": "en"}).headers["vary"] == (
-            "Accept-Language"
+            "Accept-Language, Authorization, Cookie"
         )
 
 
@@ -257,7 +257,7 @@ def test_an_endpoint_that_is_not_async_is_run_as_fastapi_runs_it() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/sync/{item_id}")
-    @kept.users.response("sync", scope=user_id)
+    @kept.users.response("sync", entity=user_id)
     def sync(item_id: int, user: CurrentUser) -> dict[str, object]:
         return {"item": item_id, "user": user.name, "made": kept.called()}
 
@@ -299,7 +299,7 @@ def test_what_was_added_to_the_endpoint_does_not_show_in_the_api() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/me")
-    @kept.users.response("profile", scope=user_id)
+    @kept.users.response("profile", entity=user_id)
     async def me(user: CurrentUser, q: str | None = None) -> Profile:
         return Profile(id=user.id)
 
@@ -322,7 +322,7 @@ def test_a_cache_that_is_off_keeps_no_response() -> None:
         return kept.called()
 
     @app.get("/me")
-    @kept.users.response("me", scope=user_id, private=True)
+    @kept.users.response("me", entity=user_id)
     async def me(user: CurrentUser) -> int:
         return kept.called()
 

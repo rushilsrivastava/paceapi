@@ -13,11 +13,13 @@ from starlette.testclient import WebSocketDenialResponse
 from paceapi import Decision, FixedWindow, InvalidRateError, Limiter
 from paceapi.errors import MissingKeyError
 from paceapi.observe import DecisionEvent, StoreErrorEvent
-from paceapi.ratelimit.limiter import MissingKeyPolicy, RateLimitDependency
+from paceapi.ratelimit.limiter import RateLimitDependency
 from paceapi.testing import FrozenClock
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+
+    from paceapi.policies import MissingKeyPolicy
 
 
 class Scopes:
@@ -27,6 +29,7 @@ class Scopes:
         self.seen: list[str] = []
 
     def on_decision(self, event: DecisionEvent) -> None:
+        assert event.scope is not None  # a limit on a route always has one
         self.seen.append(event.scope)
 
     def on_store_error(self, event: StoreErrorEvent) -> None:
@@ -39,7 +42,9 @@ def new_limiter(**options: object) -> tuple[Limiter, FrozenClock]:
     headers = options.pop("headers", "default")
     if headers == "default":
         return Limiter(clock=clock, algorithm=FixedWindow(), observers=observers), clock
-    return Limiter(clock=clock, algorithm=FixedWindow(), observers=observers, headers=None), clock
+    return Limiter(
+        clock=clock, algorithm=FixedWindow(), observers=observers, header_style=None
+    ), clock
 
 
 def app_with(policy: RateLimitDependency) -> FastAPI:
@@ -306,7 +311,7 @@ def test_a_policy_with_an_empty_scope_fails_when_it_is_defined() -> None:
 
 def test_a_policy_with_an_unknown_missing_key_policy_fails_when_it_is_defined() -> None:
     # cast: the value a typo would produce in code the type checker never saw.
-    with pytest.raises(ValueError, match="'error' or 'skip'"):
+    with pytest.raises(ValueError, match="'raise' or 'skip'"):
         Limiter().limit("1/minute", on_missing_key=cast("MissingKeyPolicy", "ignore"))
 
 
@@ -319,3 +324,11 @@ def test_limit_explains_itself_when_fastapi_is_not_installed(
     monkeypatch.delitem(sys.modules, "paceapi.integrations._request_keys", raising=False)
     with pytest.raises(ImportError, match="needs FastAPI installed"):
         Limiter().limit("1/minute")
+
+
+def test_a_key_of_none_is_refused_when_the_limit_is_declared() -> None:
+    limiter, _ = new_limiter()
+    with pytest.raises(TypeError, match="key cannot be None"):
+        limiter.limit("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError, match="key cannot be None"):
+        limiter.meter("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

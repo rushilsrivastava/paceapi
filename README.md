@@ -7,7 +7,7 @@
 [![Typed: strict](https://img.shields.io/badge/typed-strict-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/LICENSE)
 
-Async-native, strictly typed (pyright and mypy), zero global state, and one required dependency: **Starlette**.
+Async-native, strictly typed (pyright and mypy), zero global state, and one required dependency: **Starlette**. It is [opinionated](https://rushilsrivastava.github.io/paceapi/concepts/defaults/): safe defaults, and configuration mistakes raised at startup.
 
 > **Status: alpha.** Rate limiting, caching, and traffic management are ready to try. Public APIs may change until `1.0`.
 
@@ -114,7 +114,7 @@ async def reports(user: Annotated[str, Depends(current_user)]) -> dict[str, str]
 
 ### 2. Structured caching with O(1) invalidation
 
-Organize cached values by `namespace`, `scope` (entity), and `resource`. Invalidate a single resource, an entire entity, a namespace, or the whole cache in one constant-time write—no key scanning:
+Organize cached values by `namespace`, `entity`, and `resource`. Invalidate a single resource, an entire entity, a namespace, or the whole cache in one constant-time write—no key scanning:
 
 ```python
 from fastapi import FastAPI
@@ -135,19 +135,19 @@ DB: dict[int, Profile] = {1: Profile(name="Ada")}
 
 
 @app.get("/users/{user_id}")
-@users.response("profile", scope="user_id", shared=True)
+@users.response("profile", entity="user_id", shared=True)
 async def get_profile(user_id: int) -> Profile:
     return DB[user_id]
 
 
 @app.put("/users/{user_id}")
-@users.invalidates("profile", scope="user_id")
+@users.invalidates("profile", entity="user_id")
 async def update_profile(user_id: int, profile: Profile) -> Profile:
     DB[user_id] = profile
     return profile
 ```
 
-- **Function & response decorators:** `@ns.cached` for async functions (explicit key selection so DB sessions never leak into keys) and `@ns.response` for endpoints (runs after auth, handles `ETag`/`304`, `Cache-Control`, `Vary`, and `Cache-Status`).
+- **Function & response decorators:** `@ns.cached` for async functions (explicit key selection so DB sessions never leak into keys) and `@ns.response` for endpoints (runs after auth, keeps each signed-in caller's responses separate by default, handles `ETag`/`304`, `Cache-Control`, `Vary`, and `Cache-Status`).
 - **Response middleware:** `ResponseCacheMiddleware` caches public responses before requests reach the app.
 - **Typed values & safe deploys:** Pydantic round-trip serialization with schema fingerprinting and `release=` isolation so rolling deploys never serve incompatible cached data.
 - **Stampede protection:** in-process single-flight deduplication, best-effort distributed locks (`lock=True`, bounded by `lock_wait` and `lock_ttl`), `stale=` / `refresh_after=` background refresh, and TTL `jitter=`.
@@ -165,12 +165,12 @@ from starlette.requests import HTTPConnection
 from paceapi import ConcurrencyLimit, Deadline, LoadShedder
 from paceapi.integrations.starlette import (
     CoalescingMiddleware,
-    ConcurrencyMiddleware,
+    ConcurrencyLimitMiddleware,
     DeadlineMiddleware,
     LoadSheddingMiddleware,
 )
 
-shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, in_flight=200, lag=0.25)
+shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, max_in_flight=200, max_lag=0.25)
 deadline = Deadline(30)
 concurrency = ConcurrencyLimit(50, wait=0.5)
 
@@ -187,7 +187,7 @@ def priority(conn: HTTPConnection) -> str | None:
 
 app = FastAPI()
 # Added inner-to-outer: requests pass through shedding -> deadline -> coalescing -> concurrency
-app.add_middleware(ConcurrencyMiddleware, limit=concurrency)
+app.add_middleware(ConcurrencyLimitMiddleware, limit=concurrency)
 app.add_middleware(CoalescingMiddleware)
 app.add_middleware(DeadlineMiddleware, deadline=deadline)
 app.add_middleware(LoadSheddingMiddleware, shedder=shedder, priority=priority)

@@ -23,7 +23,8 @@ from paceapi.cache._keys import arguments
 from paceapi.errors import MissingKeyError
 from paceapi.integrations._endpoints import is_async_endpoint
 from paceapi.integrations._threads import in_a_thread
-from paceapi.traffic.concurrency import ConcurrencyLimit, HeldEndpoint, Key, MissingKeyPolicy
+from paceapi.policies import MissingKeyPolicy
+from paceapi.traffic.concurrency import ConcurrencyLimit, HeldEndpoint, Key
 from paceapi.traffic.exceeded import ConcurrencyLimitExceeded
 
 
@@ -107,7 +108,7 @@ def held(
                     if not skip:
                         raise MissingKeyError(nobody(f"the concurrency limit on {owner}()"))
                     return await _call(endpoint, args, kwargs, is_async=is_async)
-            place = await limit.take(name)
+            place = await limit.acquire(name)
             if place is None:
                 raise ConcurrencyLimitExceeded(limit)
             made = await _holding(endpoint, args, kwargs, place.release, is_async=is_async)
@@ -213,8 +214,8 @@ def skips(on_missing_key: object) -> bool:
     Raises:
         ValueError: If it is neither choice.
     """
-    if on_missing_key not in ("error", "skip"):
-        msg = f"on_missing_key must be 'error' or 'skip', not {on_missing_key!r}."
+    if on_missing_key not in ("raise", "skip"):
+        msg = f"on_missing_key must be 'raise' or 'skip', not {on_missing_key!r}."
         raise ValueError(msg)
     return on_missing_key == "skip"
 

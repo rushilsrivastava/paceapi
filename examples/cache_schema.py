@@ -26,7 +26,7 @@ def create_app(cache: Cache, *, in_cents: bool = True) -> FastAPI:
             LOADS.append(order_id)
             return 1999 if in_cents else 20
 
-        return await orders.scope(order_id).get_or_set("total", work_out, type=int)
+        return await orders.entity(order_id).get_or_set("total", work_out, type=int)
 
     return app
 

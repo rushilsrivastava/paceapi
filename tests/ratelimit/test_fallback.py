@@ -9,7 +9,7 @@ import pytest
 
 from paceapi import Decision, Limiter, MemoryStore
 from paceapi.errors import StoreUnavailableError
-from paceapi.observe import StoreErrorPolicy
+from paceapi.policies import StoreErrorPolicy
 from paceapi.stores.limiting import Bucket
 from tests.ratelimit.failing import (
     FIRST_REST,

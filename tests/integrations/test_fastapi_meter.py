@@ -67,7 +67,7 @@ def test_each_route_has_a_budget_of_its_own_unless_they_share_a_scope() -> None:
     apart, shared = limiter.meter("1/day"), limiter.meter("1/day", scope="ai")
 
     async def use(meter: Meter) -> dict[str, bool]:
-        return {"fitted": (await meter.take()).allowed}
+        return {"fitted": (await meter.hit()).allowed}
 
     @app.post("/a")
     async def a(meter: Annotated[Meter, Depends(apart)]) -> dict[str, bool]:
@@ -134,7 +134,7 @@ def test_each_message_on_a_websocket_can_be_counted() -> None:
     async def talk(websocket: WebSocket, meter: Annotated[Meter, Depends(messages)]) -> None:
         await websocket.accept()
         async for text in websocket.iter_text():
-            allowed = (await meter.take()).allowed
+            allowed = (await meter.hit()).allowed
             await websocket.send_text(text.upper() if allowed else "slow down")
 
     with TestClient(app) as client:

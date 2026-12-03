@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI
 
 from paceapi import Limiter
-from paceapi.stores.limiting import Bucket, Decision, State, evaluate
+from paceapi.stores.limiting import Bucket, BucketState, Decision, evaluate
 
 TABLE = "CREATE TABLE IF NOT EXISTS buckets (key TEXT PRIMARY KEY, state TEXT, expires REAL)"
 # Every call deletes expired rows; the index avoids a full table scan under the lock.
@@ -81,7 +81,7 @@ class SQLiteStore:
         return db
 
     @staticmethod
-    def _read(db: sqlite3.Connection, key: str) -> State | None:
+    def _read(db: sqlite3.Connection, key: str) -> BucketState | None:
         row = db.execute("SELECT state FROM buckets WHERE key = ?", (key,)).fetchone()
         return None if row is None else tuple(json.loads(row[0]))
 

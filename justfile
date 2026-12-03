@@ -64,8 +64,12 @@ bench *args:
     uv run python benchmarks/cache.py {{ args }}
     uv run python benchmarks/traffic.py {{ args }}
 
+# Serve an example with uvicorn and request three routes, as one CI job does.
+smoke:
+    uv run python -m tests.smoke_server
+
 # Run every gate, as CI does.
-check: lint types cov docs build
+check: lint types cov smoke docs build
 
 # Build the documentation in strict mode.
 docs:

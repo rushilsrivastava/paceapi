@@ -24,7 +24,7 @@ class Look:
     paid: int
 
 
-async def look(limiter: Limiter, key: str, rates: Sequence[RateLike], *, scope: str) -> Look:
+async def look(limiter: Limiter, key: str, rates: Sequence[RateLike], *, scope: str | None) -> Look:
     """Ask whether a caller is out, and until when, without counting a request.
 
     A cost of zero says what is left, and is denied only for a caller in

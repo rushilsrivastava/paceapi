@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, final
 
 from paceapi.ratelimit._guard import open_decision
-from paceapi.ratelimit._options import whole_cost
+from paceapi.ratelimit._options import scope_text, whole_cost
 from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Decision
 
@@ -39,10 +39,13 @@ class Meter:
             and allows everything, for a caller no limit applies to.
         rates: The rate to count against, or several.
         scope: What is being counted, as for
-            [`Limiter.hit`][paceapi.ratelimit.limiter.Limiter.hit].
+            [`Limiter.hit`][paceapi.ratelimit.limiter.Limiter.hit]. `None` is
+            no scope.
 
     Raises:
-        TypeError: If no rate is given.
+        TypeError: If no rate is given, or the scope is neither a string
+            nor `None`.
+        ValueError: If the scope is empty.
         InvalidRateError: If a rate given as text cannot be read.
     """
 
@@ -52,7 +55,7 @@ class Meter:
         key: str | None,
         rates: RateLike | Sequence[RateLike],
         *,
-        scope: str = "",
+        scope: str | None = None,
     ) -> None:
         self._limiter = limiter
         self._key = key
@@ -62,13 +65,14 @@ class Meter:
         if not self._rates:
             msg = "Meter needs at least one rate, such as '100000/day'."
             raise TypeError(msg)
+        scope_text(scope)
         self._scope = scope
 
     def __repr__(self) -> str:
         rates = tuple(str(rate) for rate in self._rates)
         return f"Meter(key={self._key!r}, rates={rates!r}, scope={self._scope!r})"
 
-    async def take(self, cost: int = 1) -> Decision:
+    async def hit(self, cost: int = 1) -> Decision:
         """Count a cost if it fits, and say whether it did.
 
         Use it before doing something, such as handling one more message.

@@ -52,7 +52,7 @@ class Deadline:
         """Whether the deadline is enforced at this moment.
 
         False while it is switched off, and inside a
-        [`disabled`][paceapi.traffic.timeout.Deadline.disabled] block.
+        [`disabled`][paceapi.traffic.deadline.Deadline.disabled] block.
         Setting it inside such a block takes effect when the block is over.
         """
         return self._on and not self._blocks

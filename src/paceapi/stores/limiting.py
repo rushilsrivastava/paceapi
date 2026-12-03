@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 
 from paceapi.rates import Rate
 
-type State = tuple[float, ...]
+type BucketState = tuple[float, ...]
 """What an algorithm remembers about one bucket: a short tuple of numbers."""
 
 
@@ -62,8 +62,8 @@ class Algorithm(Protocol):
         ...
 
     def step(
-        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
-    ) -> tuple[State, Decision]:
+        self, state: BucketState | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[BucketState, Decision]:
         """Apply a cost at a point in time.
 
         Args:
@@ -166,12 +166,12 @@ class QueueingStore(LimiterStore, Protocol):
 
 def evaluate(
     buckets: Sequence[Bucket],
-    states: Sequence[State | None],
+    states: Sequence[BucketState | None],
     *,
     cost: int,
     force: bool,
     now: float,
-) -> tuple[list[State] | None, list[Decision]]:
+) -> tuple[list[BucketState] | None, list[Decision]]:
     """Step every bucket, and say whether the results may be stored.
 
     This is the all-or-nothing rule in one place, for stores that run

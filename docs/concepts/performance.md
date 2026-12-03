@@ -40,7 +40,7 @@ Single-call microbenchmarks measured with the scripts in [`benchmarks/`](https:/
 | Benchmark | Median (µs/call, 3 runs) | Range across all rounds (µs) |
 |---|---|---|
 | FastAPI route (baseline, no middleware) | 118 | 117 – 120 |
-| + `ConcurrencyMiddleware` | 121 | 119 – 126 |
+| + `ConcurrencyLimitMiddleware` | 121 | 119 – 126 |
 | + `DeadlineMiddleware` | 126 | 123 – 152 |
 | + `LoadSheddingMiddleware` | 123 | 122 – 125 |
 | + `CoalescingMiddleware` | 127 | 126 – 129 |

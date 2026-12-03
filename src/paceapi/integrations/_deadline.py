@@ -13,8 +13,8 @@ from starlette.websockets import WebSocket
 from paceapi._deadlines import under
 from paceapi._signatures import evaluated
 from paceapi.integrations._endpoints import is_async_endpoint
+from paceapi.traffic.deadline import Deadline
 from paceapi.traffic.exceeded import DeadlineExceeded
-from paceapi.traffic.timeout import Deadline
 
 type _Endpoint[**P, T] = Callable[P, Coroutine[object, object, T]]
 

@@ -7,11 +7,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from paceapi._headers import names_of_headers
 from paceapi.cache._http import Come, cache_status, vary
 from paceapi.cache.namespace import Namespace
 from paceapi.integrations._held import Held, saying
 from paceapi.integrations._kept_responses import all_of, may_be_kept
-from paceapi.integrations._response_options import names_of_headers, whole_bytes
+from paceapi.integrations._response_options import whole_bytes
 from paceapi.integrations._responses import route_of
 from paceapi.keys import Key, address_alone, resolve, takes_connection
 
@@ -45,7 +46,13 @@ class ResponseCacheMiddleware:
     [`Namespace.response`][paceapi.cache.namespace.Namespace.response],
     which runs after the route's dependencies.
 
-    With `scope`, each caller it names has responses of their own, sent
+    A route behind this that keeps its own responses with
+    `Namespace.response` sends `Vary` with the cache's credential headers
+    unless it is `shared=True`. What depends on a header that `vary` here
+    does not name is not kept here, so name them, or keep such a route in
+    one place.
+
+    With `entity`, each caller it names has responses of their own, sent
     with `Cache-Control: private`. The key decides alone then: the
     headers above are no longer looked at, so it must name the user, as a
     token or an API key does, and never an address many users share.
@@ -66,7 +73,7 @@ class ResponseCacheMiddleware:
 
     Each caller's responses are filed under that caller, so
     `namespace.invalidate(resource)` does not reach them. Invalidate one
-    caller's with `namespace.scope(whose).invalidate(resource)`, where
+    caller's with `namespace.entity(whose).invalidate(resource)`, where
     `whose` is what the key gives for them, and everyone's with
     `namespace.invalidate()`.
 
@@ -99,18 +106,19 @@ class ResponseCacheMiddleware:
         namespace: Where the responses are kept.
         resource: What they are filed under, for
             [`invalidate`][paceapi.cache.namespace.Namespace.invalidate].
-            With `scope`, under each caller: see above.
+            With `entity`, under each caller: see above.
         ttl: How many seconds to keep a response, if not the namespace's
             own.
-        scope: Who a request is from: a key, as a limit's, called with the
+        entity: Who a request is from: a key, as a limit's, called with the
             request alone. Each caller it names has responses of their
             own, and a request it names nobody for is passed on.
         client_ttl: How many seconds whoever receives a response may keep
             it, sent as `Cache-Control: max-age`.
         vary: Request headers the responses depend on.
         credentials: The request headers that say who a request is from,
-            all of them: the list takes the place of the default.
-            Without `scope`, a request that carries one is passed on. With
+            all of them: the list takes the place of the cache's own,
+            which is what is used when none is given.
+            Without `entity`, a request that carries one is passed on. With
             or without, they are sent as `Vary` on every response, so that
             a browser or a cache further on does not hand one caller what
             it kept for another.
@@ -118,7 +126,7 @@ class ResponseCacheMiddleware:
 
     Raises:
         TypeError: If an option is of the wrong kind, no time to live is
-            known, or `scope` is a key that needs more than the request,
+            known, or `entity` is a key that needs more than the request,
             or an address.
         ValueError: If a time is out of range, `max_body` is less than 1,
             or `vary` or `credentials` holds what could never be a
@@ -132,34 +140,37 @@ class ResponseCacheMiddleware:
         namespace: Namespace,
         resource: str,
         ttl: float | None = None,
-        scope: Key | None = None,
+        entity: Key | None = None,
         client_ttl: float | None = None,
         vary: Sequence[str] = (),
-        credentials: Sequence[str] = ("Authorization", "Cookie"),
+        credentials: Sequence[str] | None = None,
         max_body: int = 1_048_576,
     ) -> None:
         self._app = app
-        self._key = _a_key(scope)
+        self._key = _a_key(entity)
         self._most = whole_bytes(max_body)
-        self._credentials = names_of_headers("credentials", credentials)
+        named = None if credentials is None else names_of_headers("credentials", credentials)
         # Checked here and by itself: text is a sequence of letters, each a name.
         varying = names_of_headers("vary", vary)
-        # What tells kept responses apart: with a key, the key and not those headers.
-        self._varying = (*varying, *(() if scope is not None else self._credentials))
-        # Whatever keeps a response further on, a browser two callers share for one, is
-        # told by `Vary` which headers a response was answered by: on every response.
-        self._told = (*varying, *self._credentials)
         kept = _a_namespace(namespace).response(
             resource,
-            scope=None if scope is None else "whose",
+            entity=None if entity is None else "whose",
             key=_asked_for,
             ttl=ttl,
             client_ttl=client_ttl,
-            private=scope is not None,
-            vary=self._varying,
+            shared=True,
+            vary=varying,
             methods=("GET",),
         )
         self._route = route_of(kept(_asked))
+        self._credentials = self._route.credentials if named is None else named
+        # What tells kept responses apart: with a key, the key and not those headers.
+        self._varying = (*varying, *(() if entity is not None else self._credentials))
+        # Whatever keeps a response further on, a browser two callers share for one, is
+        # told by `Vary` which headers a response was answered by: on every response.
+        self._told = (*varying, *self._credentials)
+        # Which requests are answered from what is kept is decided here, before the route.
+        self._route.answers_for(self._varying, private=entity is not None)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Answer a request with what is kept, or pass it on to the app."""
@@ -197,7 +208,7 @@ class ResponseCacheMiddleware:
     def _passed(self, come: Come) -> Callable[[Message], Message]:
         """Make what marks the start of a response that is passed on and not kept.
 
-        It says how the response was come by. With a `scope` it also says the
+        It says how the response was come by. With an `entity` it also says the
         response is for one caller, as a kept one does: it was made for
         whoever the key names, whether or not it could be kept.
         """
@@ -279,12 +290,12 @@ def _a_key(given: object) -> Key | None:
     if given is None:
         return None
     if not callable(given):
-        msg = f"scope must be a key, something to call with the request; got {given!r}."
+        msg = f"entity must be a key, something to call with the request; got {given!r}."
         raise TypeError(msg)
     key = cast("Key", given)
     if address_alone(key):
         msg = (
-            "scope must say whose a response is, and an address does not say whose a response "
+            "entity must say whose a response is, and an address does not say whose a response "
             "is: everyone behind it would be sent the first one's. Use a key that names the "
             "user, such as RequestHeader('X-API-Key'), and does not fall back to an address "
             "for whoever it names nobody for, as first_of(..., client_ip) does."
@@ -295,7 +306,7 @@ def _a_key(given: object) -> Key | None:
         msg = (
             f"The key {name} needs more than the connection, and here a key is called with "
             "the request alone. A key that takes other parameters is resolved by FastAPI: "
-            "keep such a route on its endpoint, with Namespace.response and scope=."
+            "keep such a route on its endpoint, with Namespace.response and entity=."
         )
         raise TypeError(msg)
     return key

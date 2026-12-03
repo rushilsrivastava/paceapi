@@ -39,7 +39,7 @@ from paceapi import (
 from paceapi.integrations.otel import OTelObserver
 from paceapi.integrations.starlette import CoalescingMiddleware
 from paceapi.observe import DecisionEvent, StoreErrorEvent
-from paceapi.ratelimit.headers import IETF_RATE_LIMIT
+from paceapi.ratelimit.headers import IETFRateLimitHeaders
 from paceapi.testing import FrozenClock
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -199,12 +199,13 @@ def test_cache_responses_keeps_each_users_response_and_drops_it_when_they_change
         assert first.headers["cache-control"] == "private, max-age=30"
         # A browser keeps it for half a minute, and for whoever sent this header only:
         # not for the next person to sign in on it.
-        assert first.headers["vary"] == "Authorization"
+        assert first.headers["vary"] == "Authorization, Cookie"
         assert first.headers["cache-status"] == "paceapi; fwd=miss; stored"
         again = client.get("/preferences", headers=ada)
         assert again.json() == first.json()
         assert again.headers["cache-status"] == "paceapi; hit; ttl=300"
-        assert again.headers["vary"] == "Authorization"  # on what is kept as on what is made
+        # On what is kept as on what is made.
+        assert again.headers["vary"] == "Authorization, Cookie"
         assert client.get("/preferences", headers=grace).json() == first.json()
         assert db.reads == [1, 2]  # once for each of them
 
@@ -388,7 +389,7 @@ def test_coalescing_answers_everyone_who_asks_together_with_one_call() -> None:
 def test_load_shedding_turns_away_the_anonymous_first_and_never_who_pays() -> None:
     module = load("load_shedding")
     kitchen = module.Kitchen()
-    app = module.create_app(LoadShedder({"anonymous": 0.5, "free": 1.0}, in_flight=4), kitchen)
+    app = module.create_app(LoadShedder({"anonymous": 0.5, "free": 1.0}, max_in_flight=4), kitchen)
     paid, free = {"X-API-Key": "key-paid"}, {"X-API-Key": "key-free"}
 
     async def at_work(count: int) -> None:
@@ -443,7 +444,7 @@ def test_cache_typed_gives_orders_back_as_orders() -> None:
     orders_type = cast("type[list[BaseModel]]", GenericAlias(list, (module.Order,)))
 
     async def cached() -> list[BaseModel]:
-        orders = await cache.namespace("user").scope(1).get("orders", type=orders_type)
+        orders = await cache.namespace("user").entity(1).get("orders", type=orders_type)
         assert orders is not None
         return orders
 
@@ -603,7 +604,7 @@ def test_every_response_carries_the_headers_even_one_the_endpoint_built_itself()
 def test_openapi_429_documents_the_limited_routes_and_sends_the_drafts_headers() -> None:
     module = load("openapi_429")
     app = module.create_app(
-        Limiter(clock=FrozenClock(), algorithm=FixedWindow(), headers=IETF_RATE_LIMIT)
+        Limiter(clock=FrozenClock(), algorithm=FixedWindow(), header_style=IETFRateLimitHeaders())
     )
     paths = app.openapi()["paths"]
     documented = paths["/reports/{year}"]["get"]["responses"]["429"]

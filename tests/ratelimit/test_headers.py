@@ -5,8 +5,6 @@ from starlette.exceptions import HTTPException
 from paceapi.errors import PaceError
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.headers import (
-    IETF_RATE_LIMIT,
-    X_RATE_LIMIT,
     IETFRateLimitHeaders,
     XRateLimitHeaders,
 )
@@ -22,16 +20,16 @@ DENIED = Decision(
 
 
 def test_the_default_style_reports_limit_remaining_and_reset() -> None:
-    assert X_RATE_LIMIT.headers(ALLOWED) == {
+    assert XRateLimitHeaders().headers(ALLOWED) == {
         "X-RateLimit-Limit": "100",
         "X-RateLimit-Remaining": "42",
         "X-RateLimit-Reset": "18",
     }
-    assert XRateLimitHeaders() == X_RATE_LIMIT
+    assert XRateLimitHeaders() == XRateLimitHeaders()
 
 
 def test_exceeding_a_limit_is_a_429_that_says_when_to_retry() -> None:
-    error = RateLimitExceeded(DENIED, headers=X_RATE_LIMIT.headers(DENIED))
+    error = RateLimitExceeded(DENIED, headers=XRateLimitHeaders().headers(DENIED))
     assert error.status_code == 429
     assert error.detail == "Rate limit exceeded. Try again in 12 seconds."
     assert error.headers == {
@@ -58,17 +56,17 @@ def test_the_wait_is_never_reported_as_zero() -> None:
 
 
 def test_the_ietf_style_names_the_policy_after_its_rate() -> None:
-    assert IETF_RATE_LIMIT.headers(ALLOWED) == {
+    assert IETFRateLimitHeaders().headers(ALLOWED) == {
         "RateLimit-Policy": '"100/60s";q=100;w=60',
         "RateLimit": '"100/60s";a=42;w=18',
     }
-    assert IETFRateLimitHeaders() == IETF_RATE_LIMIT
+    assert IETFRateLimitHeaders() == IETFRateLimitHeaders()
 
 
 def test_for_a_request_turned_away_the_ietf_window_is_the_wait() -> None:
     # The draft asks that Retry-After not point to before the window's end. The time
     # until the whole allowance is back, 30 seconds here, would be later than the wait.
-    headers = IETF_RATE_LIMIT.headers(DENIED)
+    headers = IETFRateLimitHeaders().headers(DENIED)
     assert headers == {
         "RateLimit-Policy": '"100/60s";q=100;w=60',
         "RateLimit": '"100/60s";a=0;w=12',
@@ -83,7 +81,7 @@ def test_the_ietf_wait_is_never_reported_as_zero_either() -> None:
         soon = Decision(
             allowed=False, rate=Rate(1, SECOND), remaining=0, reset_after=0.2, retry_after=wait
         )
-        assert IETF_RATE_LIMIT.headers(soon) == {
+        assert IETFRateLimitHeaders().headers(soon) == {
             "RateLimit-Policy": '"1/1s";q=1;w=1',
             "RateLimit": '"1/1s";a=0;w=1',
         }
@@ -95,7 +93,7 @@ def test_a_full_allowance_is_described_without_a_window() -> None:
     fresh = Decision(
         allowed=True, rate=Rate(5, SECOND), remaining=5, reset_after=0.0, retry_after=0.0
     )
-    assert IETF_RATE_LIMIT.headers(fresh)["RateLimit"] == '"5/1s";a=5'
+    assert IETFRateLimitHeaders().headers(fresh)["RateLimit"] == '"5/1s";a=5'
 
 
 def test_numbers_too_long_for_a_structured_field_are_brought_down_to_the_longest() -> None:
@@ -108,7 +106,7 @@ def test_numbers_too_long_for_a_structured_field_are_brought_down_to_the_longest
         retry_after=0.0,
     )
     longest = "9" * 15
-    assert IETF_RATE_LIMIT.headers(vast) == {
+    assert IETFRateLimitHeaders().headers(vast) == {
         "RateLimit-Policy": f'"{vast.rate}";q={longest};w={longest}',
         "RateLimit": f'"{vast.rate}";a={longest};w={longest}',
     }
@@ -119,7 +117,7 @@ def test_a_period_that_is_whole_but_for_rounding_keeps_its_window() -> None:
     rate = Rate(100, 1.1 * HOUR)
     odd = Decision(allowed=True, rate=rate, remaining=99, reset_after=10.0, retry_after=0.0)
     assert rate.period != 3960
-    assert IETF_RATE_LIMIT.headers(odd)["RateLimit-Policy"] == f'"{rate}";q=100;w=3960'
+    assert IETFRateLimitHeaders().headers(odd)["RateLimit-Policy"] == f'"{rate}";q=100;w=3960'
 
 
 def test_a_period_that_is_not_whole_seconds_is_left_out_of_the_policy() -> None:
@@ -129,7 +127,7 @@ def test_a_period_that_is_not_whole_seconds_is_left_out_of_the_policy() -> None:
         quick = Decision(
             allowed=True, rate=Rate(10, period), remaining=9, reset_after=0.05, retry_after=0.0
         )
-        assert IETF_RATE_LIMIT.headers(quick) == {
+        assert IETFRateLimitHeaders().headers(quick) == {
             "RateLimit-Policy": f'"{name}";q=10',
             "RateLimit": f'"{name}";a=9;w=1',
         }

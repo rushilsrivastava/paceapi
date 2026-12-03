@@ -28,7 +28,7 @@ from starlette.types import ASGIApp, Message, Scope
 
 from paceapi import Cache, ConcurrencyLimit
 from paceapi.integrations._places import Sent, at_the_latest
-from paceapi.integrations.starlette import ConcurrencyMiddleware
+from paceapi.integrations.starlette import ConcurrencyLimitMiddleware
 from paceapi.testing import FrozenClock
 
 pytestmark = pytest.mark.anyio
@@ -248,7 +248,7 @@ async def test_a_request_cancelled_while_its_response_is_sent_lets_its_place_go(
 
 
 async def test_the_middleware_lets_its_place_go_when_the_request_is_cancelled() -> None:
-    # Stops: the `finally` in ConcurrencyMiddleware.__call__ becoming `except Exception`.
+    # Stops: the `finally` in ConcurrencyLimitMiddleware.__call__ becoming `except Exception`.
     limit = ConcurrencyLimit(1)
     inside = asyncio.Event()
 
@@ -258,7 +258,8 @@ async def test_the_middleware_lets_its_place_go_when_the_request_is_cancelled() 
         return PlainTextResponse("never")
 
     app = Starlette(
-        routes=[Route("/slow", slow)], middleware=[Middleware(ConcurrencyMiddleware, limit=limit)]
+        routes=[Route("/slow", slow)],
+        middleware=[Middleware(ConcurrencyLimitMiddleware, limit=limit)],
     )
     request = Served(app, "/slow")
     await inside.wait()
@@ -283,7 +284,7 @@ async def test_the_middleware_takes_a_key_of_nothing_but_spaces_for_nobody() -> 
     app = Starlette(
         routes=[Route("/", page)],
         middleware=[
-            Middleware(ConcurrencyMiddleware, limit=limit, key=blank, on_missing_key="skip")
+            Middleware(ConcurrencyLimitMiddleware, limit=limit, key=blank, on_missing_key="skip")
         ],
     )
     assert await Served(app, "/").over() is None
@@ -306,10 +307,10 @@ async def test_a_place_handed_over_in_the_turn_its_wait_runs_out_is_kept() -> No
     # place is let go and the wait runs out in one turn of the loop, the place first.
     loop = asyncio.get_running_loop()
     limit = ConcurrencyLimit(1, wait=0.05)
-    held = await limit.take()
+    held = await limit.acquire()
     assert held is not None
     began = loop.time()
-    late = asyncio.create_task(limit.take())
+    late = asyncio.create_task(limit.acquire())
     await asyncio.sleep(0)
     loop.call_at(began + 0.03, time.sleep, 0.04)
     loop.call_at(began + 0.045, held.release)
@@ -325,17 +326,17 @@ async def test_someone_who_leaves_a_line_that_is_gone_takes_nothing_from_who_cam
     # Stops: a key being forgotten again by whoever leaves a line, without a look at
     # whether the line is still the key's (as 8e0f39a's _forget had to check).
     limit = ConcurrencyLimit(1, wait=30)
-    held = await limit.take("ada")
+    held = await limit.acquire("ada")
     assert held is not None
-    gone = asyncio.create_task(limit.take("ada"))
+    gone = asyncio.create_task(limit.acquire("ada"))
     await asyncio.sleep(0)
     gone.cancel()  # stopped waiting, and has not yet run to leave the line
     held.release()  # passes them over: nobody holds a place, and the key is forgotten
-    again = await limit.take("ada")  # the key's one place, counted afresh
+    again = await limit.acquire("ada")  # the key's one place, counted afresh
     assert again is not None
     with pytest.raises(asyncio.CancelledError):
         await gone  # leaves the old line now
-    late = asyncio.create_task(limit.take("ada"))
+    late = asyncio.create_task(limit.acquire("ada"))
     await asyncio.sleep(0)
     assert not late.done()  # the place is still held, and still counted
     assert limit.in_flight == 1

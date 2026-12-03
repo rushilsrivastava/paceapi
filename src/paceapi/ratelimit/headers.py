@@ -44,10 +44,6 @@ class XRateLimitHeaders:
         }
 
 
-X_RATE_LIMIT: Final = XRateLimitHeaders()
-"""The default header style."""
-
-
 _LONGEST: Final = 999_999_999_999_999
 """The largest Integer a structured field can carry, which is fifteen digits."""
 
@@ -96,7 +92,3 @@ class IETFRateLimitHeaders:
             "RateLimit-Policy": f'"{rate}";q={min(rate.limit, _LONGEST)}{window}',
             "RateLimit": f'"{rate}";a={min(decision.remaining, _LONGEST)}{left}',
         }
-
-
-IETF_RATE_LIMIT: Final = IETFRateLimitHeaders()
-"""The header style of the IETF draft. Experimental."""

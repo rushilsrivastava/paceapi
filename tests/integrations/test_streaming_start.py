@@ -14,10 +14,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from paceapi import Cache, ConcurrencyLimit, Deadline, Limiter, LoadShedder
 from paceapi.integrations.starlette import (
     CoalescingMiddleware,
-    ConcurrencyMiddleware,
+    ConcurrencyLimitMiddleware,
     DeadlineMiddleware,
     LoadSheddingMiddleware,
-    PaceMiddleware,
+    RateLimitMiddleware,
     ResponseCacheMiddleware,
 )
 
@@ -76,11 +76,11 @@ async def sent_before_the_first_chunk(
 
 
 def rate_limited(app: ASGIApp) -> ASGIApp:
-    return PaceMiddleware(app, limiter=Limiter(), limit="100/minute")
+    return RateLimitMiddleware(app, limiter=Limiter(), rates="100/minute")
 
 
 def failures_counted(app: ASGIApp) -> ASGIApp:
-    return PaceMiddleware(app, limiter=Limiter(), limit="100/minute", count="failures")
+    return RateLimitMiddleware(app, limiter=Limiter(), rates="100/minute", count="failures")
 
 
 def under_a_deadline(app: ASGIApp) -> ASGIApp:
@@ -88,7 +88,7 @@ def under_a_deadline(app: ASGIApp) -> ASGIApp:
 
 
 def concurrency_limited(app: ASGIApp) -> ASGIApp:
-    return ConcurrencyMiddleware(app, limit=ConcurrencyLimit(5))
+    return ConcurrencyLimitMiddleware(app, limit=ConcurrencyLimit(5))
 
 
 def never_shed(connection: HTTPConnection) -> str | None:
@@ -97,7 +97,7 @@ def never_shed(connection: HTTPConnection) -> str | None:
 
 
 def shedding(app: ASGIApp) -> ASGIApp:
-    shedder = LoadShedder({"anonymous": 0.5}, in_flight=100)
+    shedder = LoadShedder({"anonymous": 0.5}, max_in_flight=100)
     return LoadSheddingMiddleware(app, shedder=shedder, priority=never_shed)
 
 

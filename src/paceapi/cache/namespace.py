@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import final, overload
 
-from paceapi.cache import decorators
+from paceapi.cache import _decorators as decorators
 from paceapi.cache._checks import entity_text
 from paceapi.cache._decorating import Decorating
 from paceapi.cache._handle import Handle
@@ -15,7 +15,7 @@ class Namespace(Decorating):
     """The values of one namespace, or of one entity within it.
 
     Made by [`Cache.namespace`][paceapi.cache.cache.Cache.namespace], and
-    narrowed to one entity by [`scope`][paceapi.cache.namespace.Namespace.scope].
+    narrowed to one entity by [`entity`][paceapi.cache.namespace.Namespace.entity].
     A handle holds nothing itself, so it can be made once and shared, or
     made each time it is needed.
     """
@@ -24,10 +24,10 @@ class Namespace(Decorating):
         self._handle = handle
 
     def __repr__(self) -> str:
-        scope = "" if self._handle.entity is None else f", scope={self._handle.entity!r}"
-        return f"Namespace({self._handle.name!r}{scope})"
+        entity = "" if self._handle.entity is None else f", entity={self._handle.entity!r}"
+        return f"Namespace({self._handle.name!r}{entity})"
 
-    def scope(self, entity: str | int | uuid.UUID) -> "Namespace":
+    def entity(self, entity: str | int | uuid.UUID) -> "Namespace":
         """Narrow the handle to one entity, such as one user.
 
         Args:
@@ -37,11 +37,11 @@ class Namespace(Decorating):
 
         Raises:
             TypeError: If the entity is none of these, or this handle
-                already has a scope.
+                already has an entity.
             ValueError: If the entity is empty.
         """
         if self._handle.entity is not None:
-            msg = f"{self!r} already has a scope; call scope() on the namespace itself."
+            msg = f"{self!r} already has an entity; call entity() on the namespace itself."
             raise TypeError(msg)
         return Namespace(self._handle.narrowed(entity_text(entity)))
 
@@ -192,9 +192,9 @@ class Namespace(Decorating):
         """Make what is cached here stale, in one step.
 
         On a namespace that is everything in it, for every entity and for
-        none. On a handle with a scope it is everything of that entity.
+        none. On a handle with an entity it is everything of that entity.
         With a resource it is that one resource: on a handle without a
-        scope, the one that belongs to no entity, and not every entity's
+        entity, the one that belongs to no entity, and not every entity's
         resource of that name. Nothing is removed from the store: what was
         cached can no longer be read.
 

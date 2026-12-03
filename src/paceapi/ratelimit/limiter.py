@@ -2,11 +2,14 @@
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Generator, Sequence
 from contextlib import contextmanager
-from typing import Final, Literal, final
+from typing import Final, final
+
+from starlette.responses import Response
 
 from paceapi.clock import Clock
-from paceapi.keys import Key
-from paceapi.observe import DecisionEvent, Observer, StoreErrorPolicy
+from paceapi.keys import Key, client_ip
+from paceapi.observe import DecisionEvent, LimiterObserver
+from paceapi.policies import CountPolicy, MissingKeyPolicy, StoreErrorPolicy
 from paceapi.ratelimit._behind import Behind
 from paceapi.ratelimit._buckets import combine, part
 from paceapi.ratelimit._guard import Guard, open_decision
@@ -14,13 +17,14 @@ from paceapi.ratelimit._options import (
     check_kinds,
     check_options,
     check_text,
+    scope_text,
     whole_cost,
     yes_or_no,
 )
 from paceapi.ratelimit._reporting import Reporter
 from paceapi.ratelimit._timing import can_time
 from paceapi.ratelimit.algorithms import SlidingWindow
-from paceapi.ratelimit.headers import X_RATE_LIMIT, HeaderStyle
+from paceapi.ratelimit.headers import HeaderStyle, XRateLimitHeaders
 from paceapi.ratelimit.meter import Meter
 from paceapi.rates import Rate, RateLike, as_rate
 from paceapi.stores.limiting import Algorithm, Bucket, Decision, LimiterStore
@@ -40,14 +44,11 @@ type RateSource = (
 type CostSource = Callable[..., int] | Callable[..., Awaitable[int]]
 """A dependency that returns what the request at hand costs."""
 
-type MissingKeyPolicy = Literal["error", "skip"]
-"""What a limit does when its key returns `None`: fail loudly, or not apply."""
-
-type CountPolicy = Literal["all", "failures"]
-"""Which requests a limit counts: every one, or only those that end in an error."""
-
 type MeterDependency = Callable[..., Awaitable[Meter]]
 """What `Limiter.meter()` returns: something to wrap in FastAPI's `Depends`."""
+
+_X_RATE_LIMIT: Final = XRateLimitHeaders()
+"""The header style a limiter uses unless it is given another."""
 
 
 @final
@@ -96,20 +97,20 @@ class Limiter:
         observers: Told about every decision and every store failure. Their
             methods are called synchronously. An observer that raises is
             logged, at most once a minute, and otherwise ignored.
-        headers: How web integrations describe a decision in response
+        header_style: How web integrations describe a decision in response
             headers. `None` sends none, apart from `Retry-After` on a denial.
 
     Raises:
         TypeError: If `store`, `fallback` or `algorithm` is a class instead
-            of an instance or is not one of its kind at all, `headers` is
-            neither a header style nor `None`, an observer's methods are
+            of an instance or is not one of its kind at all, `header_style`
+            is neither a header style nor `None`, an observer's methods are
             async, a timeout is not a number, or `enabled` is not `True`
             or `False`.
         ValueError: If `on_store_error` is not one of the three policies,
             or a timeout is not more than zero.
 
     Attributes:
-        headers: The header style web integrations use, or `None`.
+        header_style: The header style web integrations use, or `None`.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and keyword-only
@@ -121,17 +122,17 @@ class Limiter:
         prefix: str = "pace",
         enabled: bool = True,
         on_store_error: StoreErrorPolicy = "allow",
-        observers: Sequence[Observer] = (),
-        headers: HeaderStyle | None = X_RATE_LIMIT,
+        observers: Sequence[LimiterObserver] = (),
+        header_style: HeaderStyle | None = _X_RATE_LIMIT,
         store_timeout: float | None = 1.0,
         store_cooldown: float | None = 1.0,
         fallback: LimiterStore | None = None,
     ) -> None:
         check_options(store, fallback, algorithm, on_store_error, observers)
-        check_kinds(algorithm, headers)
+        check_kinds(algorithm, header_style)
         self._on = yes_or_no(enabled)
         self._blocks = 0
-        self.headers: Final[HeaderStyle | None] = headers
+        self.header_style: Final[HeaderStyle | None] = header_style
         self._report = Reporter()
         self._algorithm: Algorithm = SlidingWindow() if algorithm is None else algorithm
         self._clock = clock
@@ -155,7 +156,12 @@ class Limiter:
         )
 
     async def hit(
-        self, key: str, *rates: RateLike, cost: int = 1, scope: str = "", force: bool = False
+        self,
+        key: str,
+        *rates: RateLike,
+        cost: int = 1,
+        scope: str | None = None,
+        force: bool = False,
     ) -> Decision:
         """Count a cost against one or more rates and say whether it fits.
 
@@ -168,7 +174,7 @@ class Limiter:
                 objects or text such as `"100/minute"`. At least one.
             cost: How much this counts for. Zero looks without counting.
             scope: What is being limited, such as a route. Each scope keeps
-                its own counts for the same key.
+                its own counts for the same key. `None` is no scope.
             force: Count the cost even if it does not fit. Use it for costs
                 that are only known after the work is done. Such a cost is
                 counted even if whoever is waiting for the answer is
@@ -183,22 +189,24 @@ class Limiter:
             the longest wait, or else the one with the least remaining.
 
         Raises:
-            TypeError: If no rate is given, the key or scope is not a
-                string, or the cost is not a whole number.
-            ValueError: If the cost is negative.
+            TypeError: If no rate is given, the key is not a string, the
+                scope is neither a string nor `None`, or the cost is not a
+                whole number.
+            ValueError: If the cost is negative, or the scope is empty.
             InvalidRateError: If a rate given as text cannot be read.
         """
         if not rates:
             msg = "hit() needs at least one rate, such as '100/minute'."
             raise TypeError(msg)
         cost = whole_cost(cost)
-        check_text(key=key, scope=scope)
+        check_text(key=key)
+        where = scope_text(scope)
         distinct = tuple(dict.fromkeys(as_rate(rate) for rate in rates))
         if not self.enabled:
             return open_decision(distinct[0])
 
         buckets = [
-            Bucket(self._bucket_key(scope, key, rate), self._algorithm, rate) for rate in distinct
+            Bucket(self._bucket_key(where, key, rate), self._algorithm, rate) for rate in distinct
         ]
         counting = self._counted(key, scope, buckets, cost=cost, force=force)
         if force and self._waits and can_time():
@@ -209,7 +217,7 @@ class Limiter:
         return await counting
 
     async def _counted(
-        self, key: str, scope: str, buckets: Sequence[Bucket], *, cost: int, force: bool
+        self, key: str, scope: str | None, buckets: Sequence[Bucket], *, cost: int, force: bool
     ) -> Decision:
         now = None if self._clock is None else self._clock.now()
         counted, seconds = await self._guard.apply(buckets, cost=cost, force=force, now=now)
@@ -224,10 +232,10 @@ class Limiter:
     def limit(  # noqa: PLR0913 - each option is independent and keyword-only
         self,
         *rates: RateLike | RateSource,
-        key: Key | None = None,
+        key: Key = client_ip,
         cost: int | CostSource = 1,
         scope: str | None = None,
-        on_missing_key: MissingKeyPolicy = "error",
+        on_missing_key: MissingKeyPolicy = "raise",
         count: CountPolicy = "all",
         failures: Collection[int] | None = None,
     ) -> RateLimitDependency:
@@ -256,7 +264,7 @@ class Limiter:
             scope: By default each route keeps a bucket of its own. Give a
                 scope to share one across every route the limit is on.
             on_missing_key: What to do when the key returns `None` or an
-                empty string. `"error"` fails the request with
+                empty string. `"raise"` fails the request with
                 [`MissingKeyError`][paceapi.errors.MissingKeyError], so a key
                 that names nobody cannot switch a limit off unnoticed.
                 `"skip"` means the limit does not apply to that request.
@@ -295,9 +303,9 @@ class Limiter:
     def meter(
         self,
         *rates: RateLike | RateSource,
-        key: Key | None = None,
+        key: Key = client_ip,
         scope: str | None = None,
-        on_missing_key: MissingKeyPolicy = "error",
+        on_missing_key: MissingKeyPolicy = "raise",
     ) -> MeterDependency:
         """Make a meter for FastAPI routes, for costs only known as the request goes on.
 
@@ -312,11 +320,11 @@ class Limiter:
         Args:
             *rates: The rates to count against, or one dependency that
                 returns them.
-            key: Who is counted, resolved as a FastAPI dependency. `None`
-                means the caller's address.
+            key: Who is counted, resolved as a FastAPI dependency. Defaults
+                to [`client_ip`][paceapi.keys.client_ip].
             scope: A name for one bucket shared across routes. By default
                 each route keeps its own.
-            on_missing_key: `"error"` fails a request whose key names
+            on_missing_key: `"raise"` fails a request whose key names
                 nobody. `"skip"` hands it a meter that counts nothing.
 
         Returns:
@@ -331,6 +339,81 @@ class Limiter:
         from paceapi.integrations.fastapi import meter  # noqa: PLC0415 - only this needs FastAPI
 
         return meter(self, rates, key=key, scope=scope, on_missing_key=on_missing_key)
+
+    def limited[**P](  # noqa: PLR0913 - the same independent options as a limit anywhere else
+        self,
+        *rates: RateLike,
+        key: Key = client_ip,
+        cost: int = 1,
+        scope: str | None = None,
+        on_missing_key: MissingKeyPolicy = "raise",
+        count: CountPolicy = "all",
+        failures: Collection[int] | None = None,
+    ) -> Callable[[Callable[P, Response | Awaitable[Response]]], Callable[P, Awaitable[Response]]]:
+        """Limit one Starlette endpoint.
+
+        ```python
+        @limiter.limited("10/second")
+        async def search(request: Request) -> Response: ...
+        ```
+
+        It works on a function that takes the request, `async` or not, and on
+        a method of an `HTTPEndpoint` class. A request over the limit raises
+        [`RateLimitExceeded`][paceapi.ratelimit.exceeded.RateLimitExceeded],
+        which Starlette sends as a 429 and which your app can handle its own
+        way. The others carry the limiter's rate limit headers.
+
+        In a FastAPI app, use [`limit`][paceapi.ratelimit.limiter.Limiter.limit]
+        instead.
+
+        Args:
+            *rates: The rates to enforce, as [`Rate`][paceapi.rates.Rate]
+                objects or text such as `"100/minute"`. At least one.
+            key: Who each request is counted against. It is called with the
+                request and nothing else.
+            cost: How much each request counts for.
+            scope: By default each endpoint keeps a bucket of its own, named
+                after the function. Give a scope to share one bucket between
+                endpoints, or to keep apart endpoints that share a name
+                because one function made them all.
+            on_missing_key: What to do when the key returns `None` or an
+                empty string: `"raise"` fails the request with
+                [`MissingKeyError`][paceapi.errors.MissingKeyError], and
+                `"skip"` means the limit does not apply to it.
+            count: `"failures"` counts a request only if it fails, whether
+                the endpoint returns the error or raises it.
+            failures: The statuses that are failures, such as `{401, 403}`.
+                By default any status of 400 or above other than 429.
+
+        Returns:
+            A decorator. The endpoint it returns is always `async`; one that
+            was not is still run on a worker thread.
+
+        Raises:
+            TypeError: If no rate is given, an argument is of the wrong kind,
+                or the key needs more than the request.
+            ValueError: If the cost is negative or could never fit the
+                rates, the scope is empty, `on_missing_key` or `count` is not
+                a known choice, or `failures` is given without
+                `count="failures"` or holds something other than error
+                statuses.
+            InvalidRateError: If a rate given as text cannot be read.
+        """
+        from paceapi.integrations._limited import limited  # noqa: PLC0415 - it imports this module
+
+        if not rates:
+            msg = "limited() needs at least one rate, such as '100/minute'."
+            raise TypeError(msg)
+        return limited(
+            self,
+            rates,
+            key=key,
+            cost=cost,
+            scope=scope,
+            on_missing_key=on_missing_key,
+            count=count,
+            failures=failures,
+        )
 
     @property
     def enabled(self) -> bool:
@@ -369,7 +452,7 @@ class Limiter:
         finally:
             self._blocks -= 1
 
-    def _tell(self, send: Callable[[Observer], None]) -> None:
+    def _tell(self, send: Callable[[LimiterObserver], None]) -> None:
         for observer in self._observers:
             try:
                 send(observer)

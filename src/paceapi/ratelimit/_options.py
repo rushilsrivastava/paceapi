@@ -5,7 +5,7 @@ import math
 from collections.abc import Sequence
 from typing import Final
 
-from paceapi.observe import Observer
+from paceapi.observe import LimiterObserver
 
 _POLICIES: Final[frozenset[str]] = frozenset({"allow", "deny", "raise"})
 
@@ -19,7 +19,7 @@ def check_options(
     fallback: object,
     algorithm: object,
     on_store_error: str,
-    observers: Sequence[Observer],
+    observers: Sequence[LimiterObserver],
 ) -> None:
     """Refuse configuration that could only fail, or fail silently, at request time.
 
@@ -53,7 +53,7 @@ def check_options(
                 raise TypeError(msg)
 
 
-def check_kinds(algorithm: object, headers: object) -> None:
+def check_kinds(algorithm: object, header_style: object) -> None:
     """Refuse an algorithm, or a header style, that is not one.
 
     A name where an algorithm goes, or `False` where a header style does,
@@ -62,11 +62,11 @@ def check_kinds(algorithm: object, headers: object) -> None:
     if algorithm is not None and not callable(getattr(algorithm, "step", None)):
         msg = f"algorithm must be an algorithm, as TokenBucket() is; got {algorithm!r}."
         raise TypeError(msg)
-    if isinstance(headers, type):
-        msg = f"headers must be an instance, not a class; write {headers.__name__}()."
+    if isinstance(header_style, type):
+        msg = f"header_style must be an instance, not a class; write {header_style.__name__}()."
         raise TypeError(msg)
-    if headers is not None and not callable(getattr(headers, "headers", None)):
-        msg = f"headers must be a header style, or None for no headers; got {headers!r}."
+    if header_style is not None and not callable(getattr(header_style, "headers", None)):
+        msg = f"header_style must be a header style, or None for no headers; got {header_style!r}."
         raise TypeError(msg)
 
 
@@ -113,6 +113,27 @@ def yes_or_no(value: object) -> bool:
         msg = f"enabled must be True or False; got {value!r}."
         raise TypeError(msg)
     return value
+
+
+def scope_text(scope: object) -> str:
+    """Read the scope of a count, where `None` is none, as the text its bucket is named by.
+
+    Raises:
+        TypeError: If it is neither text nor `None`.
+        ValueError: If it is empty.
+    """
+    if scope is None:
+        return ""
+    if not isinstance(scope, str):
+        msg = (
+            f"scope must be a string or None, not {type(scope).__name__}; "
+            "convert it first, for example with str()."
+        )
+        raise TypeError(msg)
+    if not scope.strip():
+        msg = "scope must not be empty; leave it out, or pass None, for a count with no scope."
+        raise ValueError(msg)
+    return scope
 
 
 def check_text(**parts: object) -> None:

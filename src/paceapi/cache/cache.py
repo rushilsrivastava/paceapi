@@ -4,6 +4,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from typing import final
 
+from paceapi._headers import names_of_headers
 from paceapi.cache._backend import Backend
 from paceapi.cache._checks import (
     a_cache_store,
@@ -37,8 +38,8 @@ class Cache:
     cache = Cache()
     users = cache.namespace("user")
 
-    await users.scope(42).set("profile", profile, ttl=600)
-    profile = await users.scope(42).get("profile")
+    await users.entity(42).set("profile", profile, ttl=600)
+    profile = await users.entity(42).get("profile")
     ```
 
     A value lives under a namespace, an entity within it if there is one,
@@ -105,6 +106,11 @@ class Cache:
         observers: Told about everything the cache does, and every failure
             of its store. Their methods are called synchronously. One that
             raises is logged, and the call carries on.
+        credentials: The request headers that say who a request is from.
+            A route whose responses are kept with
+            [`response`][paceapi.cache.namespace.Namespace.response] keeps a
+            copy for each caller whose request carries one of them. What is
+            given takes the place of the two that are looked at otherwise.
 
     A store that fails is logged on the `paceapi` logger, at most once a
     minute while it lasts, whether or not anything observes the cache.
@@ -112,7 +118,8 @@ class Cache:
     Raises:
         TypeError: If the store or the serializer is a class instead of
             an instance or is not one a cache can use, an observer's
-            methods are async, or an argument is of the wrong kind.
+            methods are async, `credentials` is not a list of header names,
+            or an argument is of the wrong kind.
         ValueError: If a time is not more than zero and finite, the prefix
             or the release is empty, or the jitter is not from 0 up to 1.
     """
@@ -132,6 +139,7 @@ class Cache:
         lock_wait: float = 5.0,
         enabled: bool = True,
         observers: Sequence[CacheObserver] = (),
+        credentials: Sequence[str] = ("Authorization", "Cookie"),
     ) -> None:
         an_instance("store", store)
         self._ttl = None if ttl is None else lifetime(ttl)
@@ -152,6 +160,7 @@ class Cache:
             lock_ttl=seconds("lock_ttl", lock_ttl),
             lock_wait=seconds("lock_wait", lock_wait),
             enabled=yes_or_no("enabled", enabled),
+            credentials=names_of_headers("credentials", credentials),
         )
 
     @property

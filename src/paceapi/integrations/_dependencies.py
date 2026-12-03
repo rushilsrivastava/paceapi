@@ -123,7 +123,7 @@ class Resolved:
         """
         connection = cast("HTTPConnection", resolved["connection"])
         response = cast("Response | None", resolved["response"])
-        style = self._limiter.headers
+        style = self._limiter.header_style
         headers = {} if style is None else dict(style.headers(decision))
         if not decision.allowed:
             # Noted for the middleware, in case the app answers the 429 in a

@@ -18,7 +18,7 @@ While rate limits bound *frequency* (requests per period), concurrency limits bo
 
 Place `@limit.held()` below the route decorator. A slot is acquired before the endpoint runs and released when it completes. Placed above the route decorator it has no effect and raises no error, because FastAPI has already registered the undecorated endpoint.
 
-**Slots are acquired after route dependencies resolve.** A request that fails authentication never takes a slot, but anything a `Depends(...)` opens (such as a database session) is not bounded by the limit: 30 concurrent requests against `ConcurrencyLimit(10)` still open 30 sessions. Open the protected resource inside the endpoint, or use [`ConcurrencyMiddleware`](#app-wide-middleware), which acquires before the app runs.
+**Slots are acquired after route dependencies resolve.** A request that fails authentication never takes a slot, but anything a `Depends(...)` opens (such as a database session) is not bounded by the limit: 30 concurrent requests against `ConcurrencyLimit(10)` still open 30 sessions. Open the protected resource inside the endpoint, or use [`ConcurrencyLimitMiddleware`](#app-wide-middleware), which acquires before the app runs.
 
 Full example: [`examples/concurrency_limit.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/concurrency_limit.py).
 
@@ -56,7 +56,7 @@ When combining with [`@ns.response`][paceapi.cache.namespace.Namespace.response]
 --8<-- "examples/traffic_together.py:concurrency"
 ```
 
-[`ConcurrencyMiddleware`][paceapi.integrations.starlette.ConcurrencyMiddleware] (imported from `paceapi.integrations.starlette`) takes a `ConcurrencyLimit` such as `busy = ConcurrencyLimit(50, wait=0.5)` and caps in-flight HTTP requests across the whole app (releasing after the last response byte). Its `key=` receives the `HTTPConnection` (e.g., `client_ip` or `RequestHeader`). WebSockets pass through untouched.
+[`ConcurrencyLimitMiddleware`][paceapi.integrations.starlette.ConcurrencyLimitMiddleware] (imported from `paceapi.integrations.starlette`) takes a `ConcurrencyLimit` such as `busy = ConcurrencyLimit(50, wait=0.5)` and caps in-flight HTTP requests across the whole app (releasing after the last response byte). Its `key=` receives the `HTTPConnection` (e.g., `client_ip` or `RequestHeader`). WebSockets pass through untouched.
 
 The middleware's 503 is generated outside the app, so app exception handlers are not invoked (unlike `@limit.held()`). To exempt a route such as a health check, see [Always-answered routes](together.md#always-answered-routes).
 
@@ -69,4 +69,4 @@ The middleware's 503 is generated outside the app, so app exception handlers are
 ## Testing and standalone usage
 
 - Disable in tests with `with limit.disabled():` or `ConcurrencyLimit(10, enabled=False)`.
-- Acquire manually outside HTTP routes with `place = await limit.take()` (returns `None` when saturated) and `place.release()` (see [`ConcurrencyLimit`][paceapi.traffic.concurrency.ConcurrencyLimit]).
+- Acquire manually outside HTTP routes with `slot = await limit.acquire()` (returns `None` when saturated) and `slot.release()` (see [`ConcurrencyLimit`][paceapi.traffic.concurrency.ConcurrencyLimit]).

@@ -1,12 +1,12 @@
 """Which responses are kept, as what, and how a kept one is built again."""
 
-from collections.abc import Buffer, Sequence
+from collections.abc import Buffer, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
 from typing import Final, cast, final
 
 from starlette.responses import Response
 
-from paceapi.cache._http import directives, etag, is_private, vary
+from paceapi.cache._http import directives, etag, is_private, members, vary
 from paceapi.cache._kept import Kept
 
 type Headers = Sequence[tuple[str, str]]
@@ -21,12 +21,15 @@ class Said:
     Attributes:
         cache_control: The `Cache-Control` of a response that is kept, if
             nothing else has given it one.
-        private: Whether every response is for one user.
+        private: Whether every response is for one caller, whatever its
+            request carries.
         varying: The request headers the responses depend on.
         allowed: The methods whose responses are kept.
-        outside: The request headers that put a request outside what the
-            route keeps: those that say who it is from, where nothing
-            tells one caller's response from another's.
+        credentials: The request headers that say who a request is from.
+            A request that carries one is signed.
+        shared: Whether one response is kept for everyone, signed or not.
+            Otherwise what a signed request carries in those headers is
+            part of what tells kept responses apart.
     """
 
     cache_control: str | None
@@ -34,7 +37,17 @@ class Said:
     private: bool
     varying: tuple[str, ...]
     allowed: frozenset[str]
-    outside: tuple[str, ...]
+    credentials: tuple[str, ...]
+    shared: bool
+
+    @property
+    def told_apart_by(self) -> tuple[str, ...]:
+        """The request headers that tell one kept response of the route from another."""
+        return self.varying if self.shared else (*self.varying, *self.credentials)
+
+    def signed(self, headers: Mapping[str, str]) -> bool:
+        """Whether a request's headers say who it is from."""
+        return any(name in headers for name in self.credentials)
 
 
 _NOT_KEPT: Final = frozenset(
@@ -156,30 +169,58 @@ def rebuilt(status: int, body: bytes, headers: Headers) -> Response:
     return response
 
 
-def dressed(response: Response, said: Said, status: str, tag: str | None) -> Response:
+def says_public(response: Response) -> bool:
+    """Whether a response's own `Cache-Control` says that any cache may keep it."""
+    return "public" in directives(all_of(headers_of(response), "cache-control"))
+
+
+def dressed(
+    response: Response, said: Said, status: str, tag: str | None, *, signed: bool = False
+) -> Response:
     """Put on a response what the route says of it, and how this cache came by it.
 
-    A `Cache-Control` that is there already stands, with `private`
-    added if the route says so and it does not. A response that is
-    not kept is not said to be good for any length of time. What the
-    response varies by already is added to, never replaced.
+    A `Cache-Control` that is there already stands. One sent to a signed
+    request has `private` added if it does not say so, and `public` taken
+    out: a cache between here and the caller does not ask who a request
+    is from. On a route whose every response is for one caller, `private`
+    is added and nothing is taken out.
+    A response that is not kept is not said to be good for any length of
+    time. What the response varies by already is added to, never replaced:
+    by the headers that tell the route's responses apart, and for a signed
+    request by the headers that say who it is from, so that a browser does
+    not hand what it kept to a request that carries none.
 
     Args:
         response: The response.
         said: What its route says of its responses.
         status: Its `Cache-Status`, as far as this cache goes.
         tag: Its entity tag, or `None` for a response that is not kept.
+        signed: Whether its request said who it was from.
     """
     have = headers_of(response)
     controls = all_of(have, "cache-control")
+    private = said.private or signed
     if not controls:
         ours = said.cache_control if tag is not None else None
-        ours = ours or ("private" if said.private else None)
+        if private:
+            ours = "private" if ours is None else f"private, {ours}"
         if ours is not None:
             response.headers["cache-control"] = ours
+    elif signed:
+        kept = [
+            member
+            for member in members(controls)
+            if member.partition("=")[0].strip().lower() != "public"
+        ]
+        response.headers["cache-control"] = ", ".join(
+            kept if is_private(controls) else [*kept, "private"]
+        )
     elif said.private and not is_private(controls):
         response.headers["cache-control"] = ", ".join([*controls, "private"])
-    varied = vary(", ".join(all_of(have, "vary")) or None, said.varying)
+    # Sent to a signed request, a response depends on who asked as far as anything
+    # that keeps it further on can tell, whether or not the route shares it.
+    by = (*said.varying, *said.credentials) if signed else said.told_apart_by
+    varied = vary(", ".join(all_of(have, "vary")) or None, by)
     if varied is not None:
         response.headers["vary"] = varied
     if tag is not None:

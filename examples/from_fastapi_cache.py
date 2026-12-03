@@ -77,7 +77,7 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     # `client_ttl` is for the browser, which does not hear of what is cleared here: leave
     # it out where a user must see their own change at once.
     @app.get("/me/saved")
-    @users.response("saved", scope=user_id, client_ttl=30, private=True, vary=["Authorization"])
+    @users.response("saved", entity=user_id, client_ttl=30)
     async def saved(user: CurrentUser) -> list[Article]:
         return await db.saved_by(user.id)
 
@@ -86,7 +86,7 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     # --8<-- [start:clear]
     # Was a call to FastAPICache.clear in the endpoint, which cleared it for every user.
     @app.put("/me/saved/{article_id}")
-    @users.invalidates("saved", scope=user_id)
+    @users.invalidates("saved", entity=user_id)
     async def save(user: CurrentUser, article_id: int) -> list[int]:
         if article_id not in db.articles:
             raise HTTPException(404, "No such article")

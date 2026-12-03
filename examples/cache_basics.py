@@ -25,13 +25,13 @@ def create_app(cache: Cache) -> FastAPI:
         if user_id not in PROFILES:
             raise HTTPException(status_code=404, detail="No such user.")
         # Returns the cached profile or loads and caches it on a miss.
-        return await users.scope(user_id).get_or_set("profile", lambda: load_profile(user_id))
+        return await users.entity(user_id).get_or_set("profile", lambda: load_profile(user_id))
 
     @app.put("/users/{user_id}")
     async def rename(user_id: int, name: str) -> dict[str, str]:
         PROFILES[user_id] = {"name": name}
         # Invalidates all cached entries for this user in O(1); other users are unaffected.
-        await users.scope(user_id).invalidate()
+        await users.entity(user_id).invalidate()
         return PROFILES[user_id]
 
     # --8<-- [end:cache]

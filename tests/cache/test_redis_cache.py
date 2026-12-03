@@ -40,7 +40,7 @@ async def locks_held(client: Redis | RedisCluster, prefix: str) -> list[object]:
 async def everything_a_cache_does(client: Redis | RedisCluster, prefix: str) -> None:
     cache = Cache(RedisStore(client), prefix=prefix, ttl=60)
     users = cache.namespace("user")
-    ada, grace = users.scope(1), users.scope(2)
+    ada, grace = users.entity(1), users.entity(2)
     loads: list[int] = []
 
     async def load() -> Profile:
@@ -101,14 +101,14 @@ async def test_pickled_values_and_cached_functions_work_in_redis(
     assert await points.get("origin") == Point(0, 0)
     calls: list[int] = []
 
-    @cache.namespace("user").cached("orders", scope="user_id")
+    @cache.namespace("user").cached("orders", entity="user_id")
     async def orders(user_id: int, page: int = 1) -> list[int]:
         calls.append(page)
         return [user_id, page]
 
     assert await orders(1) == await orders(1) == [1, 1]
     assert await orders(1, page=2) == [1, 2]
-    await cache.namespace("user").scope(1).invalidate("orders")
+    await cache.namespace("user").entity(1).invalidate("orders")
     assert await orders(1) == [1, 1]
     assert calls == [1, 2, 1]
 
@@ -137,7 +137,7 @@ async def test_on_a_cluster_nobody_is_given_what_an_invalidation_made_stale(
     # after an invalidation had finished must not be given what was loaded before it.
     cache = Cache(RedisStore(cluster_client), prefix=prefix, ttl=60)
     users = cache.namespace("user")
-    ada = users.scope(1)
+    ada = users.entity(1)
     version = 0  # what the database holds
     finished = 0  # the newest version whose invalidation has finished
     stale: list[tuple[int, int]] = []
@@ -187,7 +187,7 @@ async def test_on_a_cluster_two_processes_that_ask_together_make_a_value_once(
         return len(loads)
 
     asking = [
-        cache.namespace("user").scope(1).get_or_set("report", load, type=int, lock=True)
+        cache.namespace("user").entity(1).get_or_set("report", load, type=int, lock=True)
         for cache in (one, other, one, other, one, other, one, other)
     ]
     assert await asyncio.gather(*asking) == [1] * 8
@@ -197,7 +197,7 @@ async def test_on_a_cluster_two_processes_that_ask_together_make_a_value_once(
 
 async def test_a_purge_leaves_the_locks_alone(redis_client: Redis, prefix: str) -> None:
     cache = Cache(RedisStore(redis_client), prefix=prefix, ttl=60)
-    ada = cache.namespace("user").scope(1)
+    ada = cache.namespace("user").entity(1)
     await ada.set("name", "Ada")
     may_finish = asyncio.Event()
 

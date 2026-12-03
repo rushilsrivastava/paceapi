@@ -14,7 +14,7 @@ See [Migrating to `paceapi`](index.md#general-differences-across-all-migrations)
 | `@cache(expire=60)` on a helper function | `@pages.cached("rates", ttl=60)` (`async def` only; [Caching functions](../learn/caching/functions.md)) |
 | `expire=` on `init` | `ttl=` on `Cache` or `Namespace` |
 | `namespace="articles"` | `pages = cache.namespace("page")` + resource name on decorators |
-| `key_builder=` | `scope=`, `vary=`, and `key=` |
+| `key_builder=` | `entity=`, `vary=`, and `key=` |
 | `coder=JsonCoder` | Default JSON + automatic Pydantic typed round-trips |
 | `coder=PickleCoder` | `serializer=PickleSerializer()` (trusted stores only) |
 | Custom `Coder` class | [`Serializer`][paceapi.cache.serializers.Serializer] instance |
@@ -72,7 +72,7 @@ Full example: [`examples/from_fastapi_cache.py`](https://github.com/rushilsrivas
 ## Behavioral differences
 
 - **Request-based response keys:** `@ns.response` keys on method, route template, path/query params, and `vary=`—not `str()` of all endpoint arguments—so DB sessions never cause cache misses.
-- **Credential safety by default:** Requests with `Authorization` or `Cookie` bypass unscoped `@ns.response` caches unless `scope=`, `key=`, `vary=`, or `shared=True` is specified.
+- **Per-caller by default:** Requests with `Authorization` or `Cookie` get their own cached copy on `@ns.response` routes, sent as `Cache-Control: private`. Pass `shared=True` where every caller gets the same response.
 - **Separate server and client TTLs:** `ttl=` controls server storage only; browser `Cache-Control: max-age=` is emitted only when `client_ttl=` is explicitly set.
 - **Deterministic `ETag` & full HTTP parsing:** `ETag` is content-hashed (consistent across workers, unlike Python `hash()`). `If-None-Match` supports tag lists, weak tags, and `*`; request `Cache-Control` parses multi-directive headers properly.
 - **Preserved `Response` status & headers:** Returned `JSONResponse`/`Response` instances preserve status codes and headers on cache hits. Non-2xx, `Set-Cookie`, streamed, background-task, and `no-store` responses are not cached.

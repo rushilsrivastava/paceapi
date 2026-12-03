@@ -14,29 +14,28 @@ from starlette.requests import HTTPConnection, Request
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.testclient import TestClient, WebSocketDenialResponse
+from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket
 
 from paceapi import FixedWindow, InvalidRateError, Limiter, RateLimitExceeded, RequestHeader
 from paceapi.errors import MissingKeyError
-from paceapi.integrations.starlette import PaceMiddleware, limited
+from paceapi.integrations.starlette import RateLimitMiddleware
 from paceapi.testing import FrozenClock
 
 if TYPE_CHECKING:
-    from starlette.types import Scope
-
-    from paceapi.ratelimit.limiter import MissingKeyPolicy
+    from paceapi.policies import MissingKeyPolicy
 
 
 def new_limiter(*, headers: bool = True) -> Limiter:
     if headers:
         return Limiter(clock=FrozenClock(), algorithm=FixedWindow())
-    return Limiter(clock=FrozenClock(), algorithm=FixedWindow(), headers=None)
+    return Limiter(clock=FrozenClock(), algorithm=FixedWindow(), header_style=None)
 
 
 def test_the_request_over_the_limit_gets_a_429_and_the_rest_carry_the_headers() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "2/minute")
+    @limiter.limited("2/minute")
     async def search(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
@@ -53,7 +52,7 @@ def test_the_request_over_the_limit_gets_a_429_and_the_rest_carry_the_headers() 
 def test_the_app_can_answer_a_denial_in_its_own_way() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "1/minute")
+    @limiter.limited("1/minute")
     async def search(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
@@ -73,7 +72,7 @@ def test_an_endpoint_that_is_not_async_still_runs_off_the_event_loop() -> None:
     limiter = new_limiter()
     threads: list[int] = []
 
-    @limited(limiter, "2/minute")
+    @limiter.limited("2/minute")
     def blocking(request: Request) -> PlainTextResponse:
         threads.append(threading.get_ident())
         return PlainTextResponse("done")
@@ -94,7 +93,7 @@ def test_a_method_of_an_endpoint_class_can_be_limited() -> None:
     limiter = new_limiter()
 
     class Items(HTTPEndpoint):
-        @limited(limiter, "1/minute")
+        @limiter.limited("1/minute")
         async def get(self, request: Request) -> PlainTextResponse:
             return PlainTextResponse("items")
 
@@ -109,19 +108,19 @@ def test_a_method_of_an_endpoint_class_can_be_limited() -> None:
 def test_each_endpoint_keeps_its_own_count_unless_they_share_a_scope() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "1/minute")
+    @limiter.limited("1/minute")
     async def one(request: Request) -> PlainTextResponse:
         return PlainTextResponse("one")
 
-    @limited(limiter, "1/minute")
+    @limiter.limited("1/minute")
     async def other(request: Request) -> PlainTextResponse:
         return PlainTextResponse("other")
 
-    @limited(limiter, "1/minute", scope="reports")
+    @limiter.limited("1/minute", scope="reports")
     async def daily(request: Request) -> PlainTextResponse:
         return PlainTextResponse("daily")
 
-    @limited(limiter, "1/minute", scope="reports")
+    @limiter.limited("1/minute", scope="reports")
     async def weekly(request: Request) -> PlainTextResponse:
         return PlainTextResponse("weekly")
 
@@ -139,7 +138,7 @@ def test_each_endpoint_keeps_its_own_count_unless_they_share_a_scope() -> None:
 def test_a_key_and_a_cost_work_as_they_do_everywhere_else() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "4/minute", key=RequestHeader("X-Tenant"), cost=2)
+    @limiter.limited("4/minute", key=RequestHeader("X-Tenant"), cost=2)
     async def export(request: Request) -> PlainTextResponse:
         return PlainTextResponse("exported")
 
@@ -154,7 +153,7 @@ def test_a_key_and_a_cost_work_as_they_do_everywhere_else() -> None:
 def test_a_key_that_names_nobody_can_mean_the_limit_does_not_apply() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "1/minute", key=RequestHeader("X-Tenant"), on_missing_key="skip")
+    @limiter.limited("1/minute", key=RequestHeader("X-Tenant"), on_missing_key="skip")
     async def export(request: Request) -> PlainTextResponse:
         return PlainTextResponse("exported")
 
@@ -167,14 +166,14 @@ def test_a_key_that_names_nobody_can_mean_the_limit_does_not_apply() -> None:
 def test_with_the_middleware_as_well_the_headers_are_sent_once_and_show_the_tighter() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "5/minute")
+    @limiter.limited("5/minute")
     async def search(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
     def app_with(app_wide: str | None) -> Starlette:
         return Starlette(
             routes=[Route("/search", search)],
-            middleware=[Middleware(PaceMiddleware, limiter=limiter, limit=app_wide)],
+            middleware=[Middleware(RateLimitMiddleware, limiter=limiter, rates=app_wide)],
         )
 
     with TestClient(app_with(None)) as client:
@@ -189,13 +188,13 @@ def test_with_the_middleware_as_well_the_headers_are_sent_once_and_show_the_tigh
 def test_two_limits_on_one_endpoint_show_the_tighter_whichever_is_outside() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "2/minute", scope="tight")
-    @limited(limiter, "100/minute", scope="roomy")
+    @limiter.limited("2/minute", scope="tight")
+    @limiter.limited("100/minute", scope="roomy")
     async def tight_outside(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
-    @limited(limiter, "100/minute", scope="roomy too")
-    @limited(limiter, "2/minute", scope="tight too")
+    @limiter.limited("100/minute", scope="roomy too")
+    @limiter.limited("2/minute", scope="tight too")
     async def tight_inside(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
@@ -211,7 +210,7 @@ def test_a_response_object_sent_again_and_again_shows_the_count_of_the_day() -> 
     limiter = new_limiter()
     always = PlainTextResponse("the same object every time")
 
-    @limited(limiter, "5/minute")
+    @limiter.limited("5/minute")
     async def search(request: Request) -> PlainTextResponse:
         return always
 
@@ -223,13 +222,13 @@ def test_a_response_object_sent_again_and_again_shows_the_count_of_the_day() -> 
 def test_an_error_from_a_limited_endpoint_carries_the_headers_behind_the_middleware() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "5/minute")
+    @limiter.limited("5/minute")
     async def missing(request: Request) -> PlainTextResponse:
         raise HTTPException(status_code=404)
 
     app = Starlette(
         routes=[Route("/missing", missing)],
-        middleware=[Middleware(PaceMiddleware, limiter=limiter)],
+        middleware=[Middleware(RateLimitMiddleware, limiter=limiter)],
     )
     with TestClient(app) as client:
         response = client.get("/missing")
@@ -241,7 +240,7 @@ def test_an_error_from_a_limited_endpoint_carries_the_headers_behind_the_middlew
 def test_a_denial_answered_without_headers_gets_those_of_the_limit_that_denied() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "1/minute")
+    @limiter.limited("1/minute")
     async def search(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
@@ -251,7 +250,7 @@ def test_a_denial_answered_without_headers_gets_those_of_the_limit_that_denied()
     app = Starlette(
         routes=[Route("/search", search)],
         exception_handlers={RateLimitExceeded: slow_down},
-        middleware=[Middleware(PaceMiddleware, limiter=limiter, limit="100/minute")],
+        middleware=[Middleware(RateLimitMiddleware, limiter=limiter, rates="100/minute")],
     )
     with TestClient(app) as client:
         client.get("/search")
@@ -267,7 +266,7 @@ def test_an_endpoint_that_does_not_return_a_response_is_limited_all_the_same() -
     app = FastAPI()
 
     @app.get("/items")
-    @limited(limiter, "2/minute")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    @limiter.limited("2/minute")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     async def items(request: Request) -> dict[str, str]:
         return {"items": "none"}
 
@@ -280,7 +279,7 @@ def test_an_endpoint_that_does_not_return_a_response_is_limited_all_the_same() -
 def test_a_websocket_endpoint_is_limited_when_it_connects() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "1/minute")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    @limiter.limited("1/minute")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     async def echo(socket: WebSocket) -> None:
         await socket.accept()
         await socket.send_text("hello")
@@ -303,8 +302,8 @@ class Greeter:
 
 def test_an_endpoint_that_is_an_object_is_awaited_too() -> None:
     limiter = new_limiter()
-    greet = limited(limiter, "1/minute", scope="greeting")(Greeter())
-    wrapped = limited(limiter, "1/minute", scope="wrapped")(functools.partial(Greeter()))
+    greet = limiter.limited("1/minute", scope="greeting")(Greeter())
+    wrapped = limiter.limited("1/minute", scope="wrapped")(functools.partial(Greeter()))
     with TestClient(Starlette(routes=[Route("/", greet), Route("/wrapped", wrapped)])) as client:
         first, second = client.get("/"), client.get("/")
         assert client.get("/wrapped").text == "hello"
@@ -319,8 +318,8 @@ def test_an_endpoint_with_no_name_of_its_own_has_to_be_given_a_scope() -> None:
     limiter = new_limiter()
     weekly = functools.partial(report, kind="weekly")
     with pytest.raises(TypeError, match=r"no name of its own.*scope="):
-        limited(limiter, "1/minute")(weekly)
-    named = limited(limiter, "1/minute", scope="weekly reports")(weekly)
+        limiter.limited("1/minute")(weekly)
+    named = limiter.limited("1/minute", scope="weekly reports")(weekly)
     with TestClient(Starlette(routes=[Route("/weekly", named)])) as client:
         assert [client.get("/weekly").status_code for _ in range(2)] == [200, 429]
 
@@ -333,12 +332,12 @@ def test_a_class_is_refused_because_the_limit_goes_on_its_methods() -> None:
             return PlainTextResponse("items")
 
     with pytest.raises(TypeError, match="on a method of Items"):
-        limited(limiter, "1/minute")(Items)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.limited("1/minute")(Items)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.anyio
 async def test_the_request_is_found_when_it_is_passed_by_name() -> None:
-    @limited(new_limiter(), "1/minute")
+    @new_limiter().limited("1/minute")
     async def search(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
@@ -354,13 +353,13 @@ async def test_the_request_is_found_when_it_is_passed_by_name() -> None:
 def test_no_key_means_the_callers_address_as_it_does_for_a_fastapi_limit() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "1/minute", key=None)
+    @limiter.limited("1/minute")
     async def search(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
     app = Starlette(
         routes=[Route("/search", search)],
-        middleware=[Middleware(PaceMiddleware, limiter=limiter, limit="5/minute", key=None)],
+        middleware=[Middleware(RateLimitMiddleware, limiter=limiter, rates="5/minute")],
     )
     with TestClient(app, client=("203.0.113.7", 50000)) as one:
         assert [one.get("/search").status_code for _ in range(2)] == [200, 429]
@@ -368,16 +367,34 @@ def test_no_key_means_the_callers_address_as_it_does_for_a_fastapi_limit() -> No
         assert another.get("/search").status_code == 200
 
 
+def test_a_key_of_none_is_refused_when_the_limit_is_made() -> None:
+    # A rate limit always counts against someone. None used to mean the caller's address,
+    # which is what leaving the key out says, and what a reader could not have guessed.
+    limiter = new_limiter()
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None: ...
+
+    with pytest.raises(TypeError, match="key cannot be None"):
+        limiter.limited("1/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError, match="key cannot be None"):
+        RateLimitMiddleware(
+            app,
+            limiter=limiter,
+            rates="5/minute",
+            key=None,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        )
+
+
 def test_a_quiet_limit_on_an_endpoint_does_not_speak_through_another_limiters_headers() -> None:
     quiet, talkative = new_limiter(headers=False), new_limiter()
 
-    @limited(quiet, "2/minute")
+    @quiet.limited("2/minute")
     async def search(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
     app = Starlette(
         routes=[Route("/search", search)],
-        middleware=[Middleware(PaceMiddleware, limiter=talkative, limit="100/minute")],
+        middleware=[Middleware(RateLimitMiddleware, limiter=talkative, rates="100/minute")],
     )
     with TestClient(app) as client:
         response = client.get("/search")
@@ -388,7 +405,7 @@ def test_a_quiet_limit_on_an_endpoint_does_not_speak_through_another_limiters_he
 def test_a_limiter_told_to_send_no_headers_sends_none() -> None:
     limiter = new_limiter(headers=False)
 
-    @limited(limiter, "1/minute")
+    @limiter.limited("1/minute")
     async def search(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
@@ -402,7 +419,7 @@ def test_a_limiter_told_to_send_no_headers_sends_none() -> None:
 def test_a_disabled_limiter_limits_nothing() -> None:
     limiter = new_limiter()
 
-    @limited(limiter, "1/minute")
+    @limiter.limited("1/minute")
     async def search(request: Request) -> PlainTextResponse:
         return PlainTextResponse("found")
 
@@ -413,7 +430,7 @@ def test_a_disabled_limiter_limits_nothing() -> None:
 
 
 def test_the_endpoint_keeps_its_name_and_its_docstring() -> None:
-    @limited(new_limiter(), "1/minute")
+    @new_limiter().limited("1/minute")
     async def search(request: Request) -> PlainTextResponse:
         """Find things."""
         return PlainTextResponse("found")
@@ -423,7 +440,7 @@ def test_the_endpoint_keeps_its_name_and_its_docstring() -> None:
 
 @pytest.mark.anyio
 async def test_a_function_that_is_not_given_a_request_says_what_is_wrong() -> None:
-    @limited(new_limiter(), "1/minute")
+    @new_limiter().limited("1/minute")
     async def not_an_endpoint(name: str) -> PlainTextResponse:
         return PlainTextResponse(name)
 
@@ -440,18 +457,18 @@ def needs_fastapi(connection: HTTPConnection, user: str) -> str:
 def test_mistakes_are_refused_where_the_decorator_is_written() -> None:
     limiter = new_limiter()
     with pytest.raises(TypeError, match="at least one rate"):
-        limited(limiter)
+        limiter.limited()
     with pytest.raises(InvalidRateError):
-        limited(limiter, "twice a minute")
+        limiter.limited("twice a minute")
     with pytest.raises(TypeError, match="A rate must be a Rate"):
-        limited(limiter, cast("str", 5))
+        limiter.limited(cast("str", 5))
     with pytest.raises(TypeError, match=r"needs_fastapi.*connection alone"):
-        limited(limiter, "1/minute", key=needs_fastapi)
+        limiter.limited("1/minute", key=needs_fastapi)
     with pytest.raises(ValueError, match="could never fit"):
-        limited(limiter, "1/minute", cost=2)
+        limiter.limited("1/minute", cost=2)
     with pytest.raises(ValueError, match="scope must not be empty"):
-        limited(limiter, "1/minute", scope=" ")
+        limiter.limited("1/minute", scope=" ")
     with pytest.raises(ValueError, match="on_missing_key must be"):
-        limited(limiter, "1/minute", on_missing_key=cast("MissingKeyPolicy", "ignore"))
+        limiter.limited("1/minute", on_missing_key=cast("MissingKeyPolicy", "ignore"))
     with pytest.raises(TypeError, match="limiter must be a Limiter"):
-        limited(cast("Limiter", "limiter"), "1/minute")
+        Limiter.limited(cast("Limiter", "limiter"), "1/minute")

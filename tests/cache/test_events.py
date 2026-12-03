@@ -46,7 +46,7 @@ def watched(store: object = None) -> tuple[Cache, Recorder]:
 
 async def test_each_thing_a_cache_does_is_told_once() -> None:
     cache, recorder = watched()
-    ada = cache.namespace("user").scope(42)
+    ada = cache.namespace("user").entity(42)
     await ada.get("profile")
     await ada.set("profile", "ada")
     await ada.get("profile")
@@ -62,8 +62,8 @@ async def test_each_thing_a_cache_does_is_told_once() -> None:
 async def test_an_invalidation_says_how_much_it_covered() -> None:
     cache, recorder = watched()
     users = cache.namespace("user")
-    await users.scope(42).invalidate("profile")
-    await users.scope(42).invalidate()
+    await users.entity(42).invalidate("profile")
+    await users.entity(42).invalidate()
     await users.invalidate()
     await cache.invalidate()
     assert recorder.told() == [
@@ -76,7 +76,7 @@ async def test_an_invalidation_says_how_much_it_covered() -> None:
 
 async def test_a_purge_is_told_as_a_purge_and_not_as_an_invalidation_as_well() -> None:
     cache, recorder = watched()
-    await cache.namespace("user").scope(42).purge()
+    await cache.namespace("user").entity(42).purge()
     await cache.purge()
     assert recorder.told() == [("user", "42", None, "purge"), (None, None, None, "purge")]
 
@@ -215,7 +215,7 @@ def failures(recorder: Recorder) -> list[tuple[str | None, str | None, str | Non
 
 async def test_a_store_that_cannot_be_read_is_a_miss() -> None:
     cache, recorder = watched(Failing("read"))
-    ada = cache.namespace("user").scope(42)
+    ada = cache.namespace("user").entity(42)
     assert await ada.get("profile", default="nothing") == "nothing"
     assert failures(recorder) == [("user", "42", "profile", "get", "the store cannot read")]
     assert isinstance(recorder.errors[0].error, ConnectionError)
@@ -261,7 +261,7 @@ async def test_a_change_the_store_could_not_make_is_an_error_for_whoever_asked(
     # A value that was not replaced, or not invalidated, goes on being served. Whoever
     # asked for the change has to know that it did not happen.
     cache, recorder = watched(Failing(broken))
-    ada = cache.namespace("user").scope(42)
+    ada = cache.namespace("user").entity(42)
     changes: dict[str, Callable[[], Awaitable[object]]] = {
         "set": lambda: ada.set("profile", "ada"),
         "delete": lambda: ada.delete("profile"),
@@ -340,7 +340,7 @@ async def test_observers_given_one_at_a_time_are_all_kept() -> None:
 
 async def test_a_value_that_arrives_out_of_date_is_not_told_as_set() -> None:
     cache, recorder = watched()
-    ada = cache.namespace("user").scope(42)
+    ada = cache.namespace("user").entity(42)
 
     async def make() -> str:
         await ada.invalidate()  # what this is reading has changed

@@ -9,23 +9,29 @@ paceapi
   Decision
   FixedWindow
   HOUR
+  IETFRateLimitHeaders
   InvalidRateError
+  JSONSerializer
   Limiter
   LoadShedder
   MINUTE
   MemoryStore
   Meter
   MissingKeyError
+  Namespace
   Overloaded
   PaceError
+  PickleSerializer
   Rate
   RateLimitExceeded
   RequestHeader
   SECOND
   SlidingWindow
+  Slot
   StoreUnavailableError
   TieredStore
   TokenBucket
+  XRateLimitHeaders
   __version__
   authenticated_user
   client_ip
@@ -34,16 +40,16 @@ paceapi
 
 paceapi.ratelimit.limiter
   CostSource: a type
-  CountPolicy: a type
   class Limiter
-    __init__(self, store=…, *, algorithm=…, clock=…, prefix=…, enabled=…, on_store_error=…, observers=…, headers=…, store_timeout=…, store_cooldown=…, fallback=…)
+    __init__(self, store=…, *, algorithm=…, clock=…, prefix=…, enabled=…, on_store_error=…, observers=…, header_style=…, store_timeout=…, store_cooldown=…, fallback=…)
     disabled(self)
     enabled: a property, settable
+    header_style: an attribute
     hit(self, key, *rates, cost=…, scope=…, force=…)
     limit(self, *rates, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
+    limited(self, *rates, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
     meter(self, *rates, key=…, scope=…, on_missing_key=…)
   MeterDependency: a type
-  MissingKeyPolicy: a type
   RateLimitDependency: a type
   RateSource: a type
 
@@ -51,11 +57,16 @@ paceapi.ratelimit.meter
   class Meter
     __init__(self, limiter, key, rates, *, scope=…)
     charge(self, cost)
-    take(self, cost=…)
+    hit(self, cost=…)
+
+paceapi.policies
+  CountPolicy: a type
+  MissingKeyPolicy: a type
+  StoreErrorPolicy: a type
 
 paceapi.cache.cache
   class Cache
-    __init__(self, store=…, *, ttl=…, clock=…, prefix=…, serializer=…, jitter=…, release=…, store_timeout=…, lock_ttl=…, lock_wait=…, enabled=…, observers=…)
+    __init__(self, store=…, *, ttl=…, clock=…, prefix=…, serializer=…, jitter=…, release=…, store_timeout=…, lock_ttl=…, lock_wait=…, enabled=…, observers=…, credentials=…)
     disabled(self)
     drain(self)
     enabled: a property, settable
@@ -66,15 +77,15 @@ paceapi.cache.cache
 paceapi.cache.namespace
   class Namespace
     __init__(self, handle)
-    cached(self, resource, *, scope=…, key=…, ttl=…, type=…, stale=…, refresh_after=…, lock=…)
+    cached(self, resource, *, entity=…, key=…, ttl=…, type=…, stale=…, refresh_after=…, lock=…)
     delete(self, resource)
+    entity(self, entity)
     get(self, resource, default=…, *, type=…)
     get_or_set(self, resource, make, *, ttl=…, type=…, lock=…)
     invalidate(self, resource=…)
-    invalidates(self, resource=…, *, scope=…)
+    invalidates(self, resource=…, *, entity=…)
     purge(self)
-    response(self, resource, *, scope=…, key=…, ttl=…, type=…, client_ttl=…, private=…, shared=…, vary=…, methods=…)
-    scope(self, entity)
+    response(self, resource, *, entity=…, key=…, ttl=…, type=…, client_ttl=…, shared=…, vary=…, methods=…)
     set(self, resource, value, *, ttl=…, type=…)
 
 paceapi.cache.serializers
@@ -98,54 +109,55 @@ paceapi.cache.serializers
 paceapi.traffic.concurrency
   class ConcurrencyLimit
     __init__(self, limit, *, wait=…, retry_after=…, enabled=…)
+    acquire(self, key=…)
     disabled(self)
     enabled: a property, settable
     held(self, *, key=…, on_missing_key=…)
     in_flight: a property
-    take(self, key=…)
-  class HeldEndpoint
-    __call__(*args, **kwds)
-  Key: a type
-  MissingKeyPolicy: a type
-  class Place
+    limit: an attribute
+    retry_after: an attribute
+    wait: an attribute
+  class Slot
     __init__(self, let_go)
     release(self)
 
-paceapi.traffic.timeout
+paceapi.traffic.deadline
   class Deadline
     __init__(self, seconds, *, enabled=…)
     disabled(self)
     enabled: a property, settable
     enforced(self)
+    seconds: an attribute
 
 paceapi.traffic.shed
   class LoadShedder
-    __init__(self, classes, *, in_flight=…, lag=…, retry_after=…, enabled=…)
+    __init__(self, priorities, *, max_in_flight=…, max_lag=…, retry_after=…, enabled=…)
     admit(self, priority=…)
     disabled(self)
     enabled: a property, settable
     in_flight: a property
     load: a property
+    retry_after: an attribute
 
 paceapi.traffic.exceeded
   class ConcurrencyLimitExceeded
     __init__(self, limit, *, headers=…)
+    limit: an attribute
   class DeadlineExceeded
     __init__(self, deadline, *, headers=…)
+    deadline: an attribute
   class Overloaded
     __init__(self, shedder, *, headers=…)
+    shedder: an attribute
 
 paceapi.integrations.fastapi
-  keys_signature(keys)
-  meter(limiter, rates, *, key, scope, on_missing_key)
-  rate_limit(limiter, rates, *, key, cost, scope, on_missing_key, count=…, failures=…)
   too_many_requests(*limiters)
 
 paceapi.integrations.starlette
   class CoalescingMiddleware
     __call__(self, scope, receive, send)
     __init__(self, app, *, vary=…, credentials=…, max_body=…)
-  class ConcurrencyMiddleware
+  class ConcurrencyLimitMiddleware
     __call__(self, scope, receive, send)
     __init__(self, app, *, limit, key=…, on_missing_key=…)
   class DeadlineMiddleware
@@ -154,13 +166,12 @@ paceapi.integrations.starlette
   class LoadSheddingMiddleware
     __call__(self, scope, receive, send)
     __init__(self, app, *, shedder, priority)
-  class PaceMiddleware
+  class RateLimitMiddleware
     __call__(self, scope, receive, send)
-    __init__(self, app, *, limiter, limit=…, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
+    __init__(self, app, *, limiter, rates=…, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
   class ResponseCacheMiddleware
     __call__(self, scope, receive, send)
-    __init__(self, app, *, namespace, resource, ttl=…, scope=…, client_ttl=…, vary=…, credentials=…, max_body=…)
-  limited(limiter, *rates, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
+    __init__(self, app, *, namespace, resource, ttl=…, entity=…, client_ttl=…, vary=…, credentials=…, max_body=…)
 
 paceapi.keys
   class ClientIP
@@ -172,13 +183,10 @@ paceapi.keys
     __call__(self, connection)
     __init__(self, name)
     name: a field
-  address_alone(key)
   authenticated_user(connection)
   client_ip: ClientIP
   combine(*keys)
   first_of(*keys)
-  resolve(key, connection)
-  takes_connection(key)
 
 paceapi.ratelimit.headers
   class HeaderStyle
@@ -186,15 +194,14 @@ paceapi.ratelimit.headers
   class IETFRateLimitHeaders
     __init__(self)
     headers(self, decision)
-  IETF_RATE_LIMIT: IETFRateLimitHeaders
   class XRateLimitHeaders
     __init__(self)
     headers(self, decision)
-  X_RATE_LIMIT: XRateLimitHeaders
 
 paceapi.ratelimit.exceeded
   class RateLimitExceeded
     __init__(self, decision, *, headers=…)
+    decision: an attribute
 
 paceapi.rates
   DAY: float
@@ -232,6 +239,7 @@ paceapi.stores.limiting
     algorithm: a field
     key: a field
     rate: a field
+  BucketState: a type
   class Decision
     __init__(self, allowed, rate, remaining, reset_after, retry_after)
     allowed: a field
@@ -245,7 +253,6 @@ paceapi.stores.limiting
   class QueueingStore
     apply(self, buckets, *, cost, force, now)
     turn(self, buckets)
-  State: a type
   evaluate(buckets, states, *, cost, force, now)
 
 paceapi.stores.caching
@@ -326,7 +333,7 @@ paceapi.observe
     key: a field
     scope: a field
     store_seconds: a field
-  class Observer
+  class LimiterObserver
     on_decision(self, event)
     on_store_error(self, event)
   class StoreErrorEvent
@@ -336,7 +343,6 @@ paceapi.observe
     outcome: a field
     store_seconds: a field
   StoreErrorOutcome: a type
-  StoreErrorPolicy: a type
 
 paceapi.integrations.otel
   class OTelObserver

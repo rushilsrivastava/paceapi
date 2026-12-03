@@ -6,7 +6,8 @@ import pytest
 
 from paceapi import MemoryStore
 from paceapi.errors import StoreUnavailableError
-from paceapi.observe import StoreErrorEvent, StoreErrorPolicy
+from paceapi.observe import StoreErrorEvent
+from paceapi.policies import StoreErrorPolicy
 from tests.ratelimit.failing import FIRST_REST, Switchable, failing, hit
 from tests.ratelimit.test_line import Gated
 

@@ -22,4 +22,4 @@ Full example: [`examples/header_style.py`](https://github.com/rushilsrivastava/p
 
 - **Handles any decision:** Allowed or denied, including one for a rate your app never uses. `too_many_requests()` passes a synthetic decision to discover which headers a style emits for the OpenAPI schema.
 - **Called once per limit:** A request that passes several limits calls `headers()` for each, and the response carries the headers of the limit closest to exhaustion. Keep it to formatting a few numbers.
-- **`Retry-After` is not part of the style:** The limiter adds it to every 429, even with `headers=None`.
+- **`Retry-After` is not part of the style:** The limiter adds it to every 429, even with `header_style=None`.

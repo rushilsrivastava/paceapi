@@ -1,6 +1,9 @@
 """Who a kept response is for: nobody is sent what was made for somebody else."""
 
 import logging
+import uuid
+from collections.abc import Mapping
+from typing import Annotated, Any, Protocol
 
 import pytest
 from fastapi import Depends, FastAPI, Response
@@ -9,21 +12,39 @@ from fastapi.testclient import TestClient
 from paceapi import Cache
 from tests.integrations.responses import (
     ADA,
-    BYPASSED,
     GRACE,
     MADE,
     STORED,
     CurrentUser,
     Kept,
-    current_user,
+    User,
     user_id,
-    user_name,
 )
 
 
-def test_a_request_that_says_who_it_is_from_is_not_sent_what_is_kept_for_anyone() -> None:
-    # The route is behind a login and nothing says whose each response is. Kept as it
-    # is told by the request alone, Ada's would be sent to Grace.
+class Answered(Protocol):
+    """A response, as far as its headers go: whichever client it came back through."""
+
+    @property
+    def headers(self) -> Mapping[str, str]: ...
+
+
+def said(response: Answered, name: str = "cache-control") -> list[str]:
+    """What one of a response's headers says, a piece at a time and in lower case."""
+    value = response.headers.get(name, "")
+    return [piece.strip().lower() for piece in value.split(",") if piece.strip()]
+
+
+def acme() -> str:
+    return "acme"
+
+
+ByHeader = Annotated[str, Depends(acme)]
+
+
+def test_a_request_that_says_who_it_is_from_is_kept_a_copy_of_its_own() -> None:
+    # The route is behind a login and says nothing of whose each response is. Each
+    # caller is kept their own, told apart by what they signed in with.
     kept, app = Kept(), FastAPI()
 
     @app.get("/me")
@@ -34,15 +55,15 @@ def test_a_request_that_says_who_it_is_from_is_not_sent_what_is_kept_for_anyone(
     with TestClient(app) as client:
         assert client.get("/me", headers=ADA).json() == {"secret_of": "Ada", "made": 1}
         hers = client.get("/me", headers=ADA)
-        assert hers.json() == {"secret_of": "Ada", "made": 2}  # made each time, and never kept
-        assert hers.headers["cache-status"] == BYPASSED
-        assert "etag" not in hers.headers
-        assert client.get("/me", headers=GRACE).json() == {"secret_of": "Grace", "made": 3}
-    assert kept.watching.told == ["skip", "skip", "skip"]
+        assert hers.json() == {"secret_of": "Ada", "made": 1}
+        assert "hit" in hers.headers["cache-status"]
+        assert client.get("/me", headers=GRACE).json() == {"secret_of": "Grace", "made": 2}
+        assert client.get("/me", headers=ADA).json() == {"secret_of": "Ada", "made": 1}
+    assert kept.watching.told == ["miss", "set", "hit", "miss", "set", "hit"]
 
 
 @pytest.mark.parametrize("says_who", [{"Authorization": "Bearer x"}, {"Cookie": "session=x"}])
-def test_what_is_kept_for_anyone_stays_for_those_who_do_not_say_who_they_are(
+def test_what_is_kept_for_anyone_is_not_sent_to_whoever_says_who_they_are(
     says_who: dict[str, str],
 ) -> None:
     kept, app = Kept(), FastAPI()
@@ -54,118 +75,280 @@ def test_what_is_kept_for_anyone_stays_for_those_who_do_not_say_who_they_are(
 
     with TestClient(app) as client:
         assert client.get("/page").json() == 1
-        assert client.get("/page", headers=says_who).json() == 2  # not read
-        assert client.get("/page").json() == 1  # and not kept in its place
-        assert client.get("/page", headers=says_who).headers["cache-status"] == BYPASSED
+        assert client.get("/page", headers=says_who).json() == 2  # a copy of their own
+        assert client.get("/page").json() == 1  # which did not take the place of the first
+        assert client.get("/page", headers=says_who).json() == 2
 
 
 def test_a_route_can_say_its_response_is_shared_by_everyone_who_is_let_in() -> None:
     kept, app = Kept(), FastAPI()
 
-    @app.get("/plans", dependencies=[Depends(current_user)])
-    @kept.pages.response("plans", shared=True)
-    async def plans() -> int:
+    @app.get("/catalog")
+    @kept.pages.response("catalog", shared=True)
+    async def catalog(user: CurrentUser) -> int:
         return kept.called()
 
     with TestClient(app) as client:
-        assert client.get("/plans", headers=ADA).json() == 1
-        theirs = client.get("/plans", headers=GRACE)
-        assert theirs.json() == 1
-        assert theirs.headers["cache-status"].startswith("paceapi; hit")
-        assert client.get("/plans").status_code == 401  # shared by those who are let in, only
+        assert client.get("/catalog", headers=ADA).json() == 1
+        assert client.get("/catalog", headers=GRACE).json() == 1
+        assert client.get("/catalog").status_code == 401  # the route's dependencies still run
+    assert kept.calls == 1
 
 
-def test_a_route_that_tells_callers_apart_keeps_what_they_ask_for() -> None:
+def test_an_entity_or_a_key_does_not_say_who_may_be_sent_a_response() -> None:
+    # A product's page with a caller's own price on it. The entity is there so that one
+    # product can be invalidated, and says nothing of who is asking.
     kept, app = Kept(), FastAPI()
 
-    @app.get("/scoped")
-    @kept.users.response("scoped", scope=user_id)
-    async def scoped(user: CurrentUser) -> int:
+    @app.get("/products/{product_id}")
+    @kept.pages.response("product", entity="product_id")
+    async def product(product_id: int, user: CurrentUser) -> str:
+        kept.called()
+        return f"{product_id} for {user.name}"
+
+    @app.get("/orders")
+    @kept.pages.response("orders", key="page")
+    async def orders(user: CurrentUser, page: int = 1) -> str:
+        kept.called()
+        return f"page {page} of {user.name}'s"
+
+    with TestClient(app) as client:
+        assert client.get("/products/7", headers=ADA).json() == "7 for Ada"
+        assert client.get("/products/7", headers=GRACE).json() == "7 for Grace"
+        assert client.get("/products/7", headers=ADA).json() == "7 for Ada"
+        assert client.get("/orders", headers=ADA).json() == "page 1 of Ada's"
+        assert client.get("/orders", headers=GRACE).json() == "page 1 of Grace's"
+    assert kept.calls == 4
+
+
+def test_what_is_sent_to_someone_signed_in_is_private_whatever_the_route_keeps() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/mine")
+    @kept.pages.response("mine", client_ttl=30)
+    async def mine() -> int:
         return kept.called()
 
-    @app.get("/keyed")
-    @kept.pages.response("keyed", key=user_name)
-    async def keyed(user: CurrentUser) -> int:
-        return kept.called()
-
-    @app.get("/varied")
-    @kept.pages.response("varied", vary=["authorization"])
-    async def varied(user: CurrentUser) -> int:
+    @app.get("/ours")
+    @kept.pages.response("ours", client_ttl=30, shared=True)
+    async def ours() -> int:
         return kept.called()
 
     with TestClient(app) as client:
-        for path in ("/scoped", "/keyed", "/varied"):
-            hers = client.get(path, headers=ADA).json()
-            assert client.get(path, headers=GRACE).json() != hers
-            assert client.get(path, headers=ADA).json() == hers
-            assert client.get(path, headers=ADA).headers["cache-status"].startswith("paceapi; hit")
-        # A header the route varies by is told apart; another that says who is not.
-        with_cookie = client.get("/varied", headers={**ADA, "Cookie": "session=x"})
-        assert with_cookie.headers["cache-status"] == BYPASSED
+        for path in ("/mine", "/ours"):
+            assert said(client.get(path)) == ["max-age=30"]
+            made, again = client.get(path, headers=ADA), client.get(path, headers=ADA)
+            assert sorted(said(made)) == sorted(said(again)) == ["max-age=30", "private"]
+        # A copy a browser keeps is told what it was answered by, where callers differ.
+        assert said(client.get("/mine"), "vary") == ["authorization", "cookie"]
+        assert said(client.get("/mine", headers=ADA), "vary") == ["authorization", "cookie"]
+        # Shared here, but a browser that keeps what one caller was sent does not hand it
+        # to a request with nothing to say who it is from.
+        assert said(client.get("/ours", headers=ADA), "vary") == ["authorization", "cookie"]
+        assert said(client.get("/ours"), "vary") == []
 
 
-def test_a_route_is_said_once_why_nothing_of_it_is_kept(caplog: pytest.LogCaptureFixture) -> None:
+def test_an_endpoint_cannot_call_public_what_is_sent_to_someone_signed_in(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     kept, app = Kept(), FastAPI()
-
-    @app.get("/me")
-    @kept.pages.response("me")
-    async def me(user: CurrentUser) -> int:
-        return kept.called()
-
-    with caplog.at_level(logging.WARNING, logger="paceapi"), TestClient(app) as client:
-        for _ in range(3):
-            client.get("/me", headers=ADA)
-    (said,) = [record.getMessage() for record in caplog.records]
-    assert "me()" in said
-    assert "scope=" in said
-    assert "shared=True" in said
-
-
-def test_private_needs_something_to_tell_one_users_response_from_the_next() -> None:
-    kept = Kept()
-    with pytest.raises(TypeError, match="private=True says a response is for one user"):
-        kept.pages.response("me", private=True)
-    with pytest.raises(TypeError, match="private=True says a response is for one user"):
-        kept.pages.response("me", private=True, vary=["Accept-Language"])  # not who it is from
-    # Any of these says whose it is.
-    kept.users.response("me", private=True, scope=user_id)
-    kept.users.scope(1).response("me", private=True)
-    kept.pages.response("me", private=True, key=user_name)
-    kept.pages.response("me", private=True, vary=["Authorization"])
-    kept.pages.response("me", private=True, vary=["Accept-Language", "cookie"])
-    with pytest.raises(TypeError, match="shared must be True or False"):
-        kept.pages.response("me", shared="yes")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-
-
-def test_what_an_endpoint_calls_private_is_kept_only_for_one_entity() -> None:
-    # Whatever else the route says: a key or a header may tell users apart, or may not.
-    kept, app = Kept(), FastAPI()
-
-    @app.get("/built")
-    @kept.pages.response("built", private=True, key=user_name)
-    async def built(user: CurrentUser) -> Response:
-        return Response(str(kept.called()), headers={"Cache-Control": "private, max-age=5"})
 
     @app.get("/returned")
-    @kept.pages.response("returned", shared=True)
+    @kept.pages.response("returned")
     async def returned(response: Response) -> int:
+        response.headers["Cache-Control"] = "public, max-age=60"
+        return kept.called()
+
+    @app.get("/built")
+    @kept.pages.response("built", shared=True)
+    async def built() -> Response:
+        return Response(str(kept.called()), headers={"Cache-Control": "Public, max-age=60"})
+
+    with TestClient(app) as client, caplog.at_level(logging.WARNING, logger="paceapi"):
+        assert said(client.get("/returned")) == ["public", "max-age=60"]
+        assert said(client.get("/built")) == ["public", "max-age=60"]
+        for path in ("/returned", "/built"):
+            for _ in range(2):  # made, and then sent from what is kept
+                assert sorted(said(client.get(path, headers=ADA))) == ["max-age=60", "private"]
+    warned = [record.getMessage() for record in caplog.records]
+    assert len(warned) == 2  # once for each route, however many requests
+    assert "returned() says its response is public" in warned[0]
+    assert "built() says its response is public" in warned[1]
+
+
+def test_what_an_endpoint_calls_private_is_kept_only_as_a_callers_own() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/mine")
+    @kept.pages.response("mine")
+    async def mine(response: Response) -> int:
         response.headers["Cache-Control"] = "private"
         return kept.called()
 
-    @app.get("/theirs")
-    @kept.users.response("theirs", scope=user_id)
-    async def theirs(user: CurrentUser, response: Response) -> int:
-        response.headers["Cache-Control"] = "private"
+    @app.get("/ours")
+    @kept.users.response("ours", shared=True, entity=user_id)
+    async def ours(user: CurrentUser) -> Response:
+        return Response(str(kept.called()), headers={"Cache-Control": "private, max-age=5"})
+
+    with TestClient(app) as client:
+        assert [client.get("/mine", headers=ADA).json() for _ in range(2)] == [1, 1]
+        assert client.get("/mine", headers=GRACE).headers["cache-status"] == STORED
+        assert [client.get("/mine").json() for _ in range(2)] == [3, 4]  # for anyone: not kept
+        assert [client.get("/ours", headers=ADA).text for _ in range(2)] == ["5", "6"]
+        assert client.get("/ours", headers=ADA).headers["cache-status"] == MADE
+
+
+def test_a_response_that_varies_by_who_asked_is_kept_only_where_callers_are_kept_apart() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/mine")
+    @kept.pages.response("mine")
+    async def mine(response: Response) -> int:
+        response.headers["Vary"] = "Authorization"
+        return kept.called()
+
+    @app.get("/ours")
+    @kept.pages.response("ours", shared=True)
+    async def ours(response: Response) -> int:
+        response.headers["Vary"] = "Authorization"
         return kept.called()
 
     with TestClient(app) as client:
-        assert [client.get("/built", headers=ADA).text for _ in range(2)] == ["1", "2"]
-        assert client.get("/built", headers=ADA).headers["cache-status"] == MADE
-        assert [client.get("/returned").json() for _ in range(2)] == [4, 5]
-        assert [client.get("/theirs", headers=ADA).json() for _ in range(2)] == [6, 6]
-        assert client.get("/theirs", headers=GRACE).headers["cache-status"] == STORED
+        assert [client.get("/mine", headers=ADA).json() for _ in range(2)] == [1, 1]
+        # Shared, it would be sent to callers it says it was not made for: so not kept.
+        assert [client.get("/ours", headers=ADA).json() for _ in range(2)] == [2, 3]
 
 
-def test_a_cache_with_no_time_to_live_is_told_so_before_whose_it_is() -> None:
+def test_a_cache_told_that_no_header_says_who_keeps_one_response_for_everyone() -> None:
+    cache = Cache(ttl=60, credentials=[])
+    pages, app, calls = cache.namespace("page"), FastAPI(), [0]
+
+    @app.get("/page")
+    @pages.response("page", client_ttl=30)
+    async def page() -> int:
+        calls[0] += 1
+        return calls[0]
+
+    with TestClient(app) as client:
+        assert client.get("/page").json() == 1
+        signed = client.get("/page", headers=ADA)
+        assert signed.json() == 1
+        assert said(signed) == ["max-age=30"]
+        assert "vary" not in signed.headers
+
+
+def test_a_cache_is_told_once_which_headers_say_who_a_request_is_from() -> None:
+    cache = Cache(ttl=60, credentials=["X-API-Key"])
+    pages, app, calls = cache.namespace("page"), FastAPI(), [0]
+
+    @app.get("/page")
+    @pages.response("page")
+    async def page() -> int:
+        calls[0] += 1
+        return calls[0]
+
+    with TestClient(app) as client:
+        assert client.get("/page", headers={"X-API-Key": "one"}).json() == 1
+        assert client.get("/page", headers={"X-API-Key": "two"}).json() == 2
+        assert client.get("/page", headers={"X-API-Key": "one"}).json() == 1
+        # What is given takes the place of the two that are looked at otherwise.
+        assert client.get("/page").json() == 3
+        assert client.get("/page", headers=ADA).json() == 3
+        assert said(client.get("/page"), "vary") == ["x-api-key"]
+
+
+@pytest.mark.parametrize(
+    ("given", "error", "message"),
+    [
+        ("Authorization", TypeError, "credentials must be a list of header names"),
+        ([1], TypeError, "credentials must be a list of header names"),
+        (["two names"], ValueError, "credentials must be a list of header names"),
+    ],
+)
+def test_headers_that_could_never_say_who_are_refused(
+    given: object, error: type[Exception], message: str
+) -> None:
+    with pytest.raises(error, match=message):
+        Cache(credentials=given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+def test_an_entity_named_by_an_argument_has_to_be_one_that_can_name_an_entity() -> None:
+    kept = Kept()
+
+    with pytest.raises(TypeError, match="entity names 'user', which is a User") as refused:
+
+        @kept.users.response("me", entity="user")
+        async def me(user: CurrentUser) -> str:
+            return user.name
+
+    assert "entity=lambda user:" in str(refused.value)
+
+    with pytest.raises(TypeError, match="entity names 'user', which is a User"):
+
+        @kept.users.cached("profile", entity="user")
+        async def profile(user: User) -> str:
+            return user.name
+
+    with pytest.raises(TypeError, match="entity names 'user', which is a User"):
+
+        @kept.users.invalidates("profile", entity="user")
+        async def rename(user: User) -> None: ...
+
+    # Written as text, as every annotation is under `from __future__ import annotations`.
+    with pytest.raises(TypeError, match="entity names 'user', which is a User"):
+
+        @kept.users.cached("quoted", entity="user")
+        async def quoted(user: "User") -> str:
+            return user.name
+
+    with pytest.raises(TypeError, match="entity names 'ids', which is a list"):
+
+        @kept.users.cached("several", entity="ids")
+        async def several(ids: list[int]) -> int:
+            return len(ids)
+
+
+def test_an_argument_that_is_an_id_or_says_nothing_of_its_type_may_name_an_entity() -> None:
+    kept = Kept()
+
+    @kept.users.cached("a", entity="user_id")
+    async def by_number(user_id: int) -> int:
+        return user_id
+
+    @kept.users.cached("b", entity="user_id")
+    async def by_uuid(user_id: uuid.UUID | None) -> str:
+        return str(user_id)
+
+    @kept.users.cached("c", entity="tenant")
+    async def by_text(tenant: ByHeader) -> str:
+        return tenant
+
+    @kept.users.cached("d", entity="whoever")
+    async def untyped(whoever) -> str:  # type: ignore[no-untyped-def]  # noqa: ANN001  # pyright: ignore[reportUnknownParameterType, reportMissingParameterType]
+        return str(whoever)  # pyright: ignore[reportUnknownArgumentType]
+
+    @kept.users.cached("e", entity="whoever")
+    async def anything(whoever: object, more: Any) -> str:  # noqa: ANN401 - what is tested
+        return f"{whoever} {more}"
+
+    @kept.users.cached("f", entity="more")
+    async def whatever(whoever: object, more: Any) -> str:  # noqa: ANN401 - what is tested
+        return f"{whoever} {more}"
+
+    # An id with something said of it, where there may be none: `Annotated` inside a union.
+    @kept.users.cached("g", entity="user_id")
+    async def maybe(user_id: Annotated[int, "at least 1"] | None = None) -> str:
+        return str(user_id)
+
+    assert callable(maybe)
+    assert callable(by_number)
+    assert callable(by_uuid)
+    assert callable(by_text)
+    assert callable(untyped)  # pyright: ignore[reportUnknownArgumentType]
+    assert callable(anything)
+    assert callable(whatever)
+
+
+def test_a_cache_with_no_time_to_live_is_told_so_when_a_route_is_decorated() -> None:
     with pytest.raises(TypeError, match="ttl"):
-        Cache().namespace("page").response("count", private=True)
+        Cache().namespace("page").response("count")

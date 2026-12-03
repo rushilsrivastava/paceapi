@@ -8,6 +8,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+
 import paceapi
 from paceapi.integrations import starlette
 
@@ -30,21 +32,27 @@ def test_public_api_is_exactly_what_all_declares() -> None:
         "DeadlineExceeded",
         "Decision",
         "FixedWindow",
+        "IETFRateLimitHeaders",
         "InvalidRateError",
+        "JSONSerializer",
         "Limiter",
         "LoadShedder",
         "MemoryStore",
         "Meter",
         "MissingKeyError",
+        "Namespace",
         "Overloaded",
         "PaceError",
+        "PickleSerializer",
         "Rate",
         "RateLimitExceeded",
         "RequestHeader",
         "SlidingWindow",
+        "Slot",
         "StoreUnavailableError",
         "TieredStore",
         "TokenBucket",
+        "XRateLimitHeaders",
         "__version__",
         "authenticated_user",
         "client_ip",
@@ -52,6 +60,29 @@ def test_public_api_is_exactly_what_all_declares() -> None:
         "first_of",
     }
     assert all(hasattr(paceapi, name) for name in paceapi.__all__)
+
+
+def test_plumbing_is_not_among_what_a_module_publishes() -> None:
+    # What the library calls and nobody else is told to: importable, and not public.
+    fastapi = importlib.import_module("paceapi.integrations.fastapi")
+    concurrency = importlib.import_module("paceapi.traffic.concurrency")
+    keys = importlib.import_module("paceapi.keys")
+    assert sorted(fastapi.__all__) == ["too_many_requests"]
+    assert sorted(concurrency.__all__) == ["ConcurrencyLimit", "Slot"]
+    assert sorted(keys.__all__) == [
+        "ClientIP",
+        "ConnectionKey",
+        "Key",
+        "RequestHeader",
+        "authenticated_user",
+        "client_ip",
+        "combine",
+        "first_of",
+    ]
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("paceapi.cache.decorators")
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("paceapi.flight")
 
 
 def test_py_typed_marker_ships_with_the_package() -> None:
@@ -127,12 +158,11 @@ def test_the_built_wheel_is_type_checked_with_every_extra_installed() -> None:
 def test_the_starlette_integration_exports_exactly_what_it_declares() -> None:
     assert sorted(starlette.__all__) == [
         "CoalescingMiddleware",
-        "ConcurrencyMiddleware",
+        "ConcurrencyLimitMiddleware",
         "DeadlineMiddleware",
         "LoadSheddingMiddleware",
-        "PaceMiddleware",
+        "RateLimitMiddleware",
         "ResponseCacheMiddleware",
-        "limited",
     ]
     assert all(hasattr(starlette, name) for name in starlette.__all__)
 

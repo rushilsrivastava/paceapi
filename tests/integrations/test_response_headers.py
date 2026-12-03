@@ -73,11 +73,11 @@ def test_what_the_endpoint_and_the_route_vary_by_are_sent_together() -> None:
         for _ in range(2):
             got = client.get("/built")
             assert got.text == "1"
-            assert got.headers["vary"] == "Accept-Language, X-Tenant"
+            assert got.headers["vary"] == "Accept-Language, X-Tenant, Authorization, Cookie"
         for _ in range(2):
             got = client.get("/returned")
             assert got.json() == 2
-            assert got.headers["vary"] == "Accept-Encoding, Accept-Language"
+            assert got.headers["vary"] == "Accept-Encoding, Accept-Language, Authorization, Cookie"
 
 
 def test_what_is_already_said_about_keeping_a_response_is_heeded_and_left() -> None:
@@ -113,13 +113,13 @@ def test_a_route_that_is_private_says_so_whatever_else_is_said() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/own")
-    @kept.users.response("own", scope=user_id, private=True, client_ttl=30)
+    @kept.users.response("own", entity=user_id, client_ttl=30)
     async def own(user: CurrentUser, response: Response) -> int:
         response.headers["Cache-Control"] = "max-age=5"
         return kept.called()
 
     @app.get("/already")
-    @kept.users.response("already", scope=user_id, private=True)
+    @kept.users.response("already", entity=user_id)
     async def already(user: CurrentUser) -> Response:
         return PlainTextResponse("x", headers={"Cache-Control": "Private, max-age=5"})
 
@@ -136,7 +136,7 @@ def test_private_for_one_header_alone_is_not_private_for_the_response() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/partly")
-    @kept.users.response("partly", scope=user_id, private=True)
+    @kept.users.response("partly", entity=user_id)
     async def partly(user: CurrentUser) -> Response:
         said = {"Cache-Control": 'private="X-Session", max-age=5'}
         return PlainTextResponse("hers", headers=said)
@@ -152,12 +152,12 @@ def test_a_response_that_is_passed_on_still_says_what_the_route_says_of_it() -> 
     kept, app = Kept(), FastAPI()
 
     @app.get("/me")
-    @kept.users.response("me", scope=user_id, private=True, client_ttl=30, vary=["Accept"])
+    @kept.users.response("me", entity=user_id, client_ttl=30, vary=["Accept"])
     async def me(user: CurrentUser) -> int:
         return kept.called()
 
     @app.get("/maybe")
-    @kept.users.response("maybe", scope="who", private=True, vary=["Accept"])
+    @kept.users.response("maybe", entity="who", vary=["Accept"])
     async def maybe(who: int | None = None) -> Response:
         return PlainTextResponse("x", status_code=404 if who else 200)
 
@@ -165,11 +165,12 @@ def test_a_response_that_is_passed_on_still_says_what_the_route_says_of_it() -> 
         apart = client.get("/me", headers={**ADA, "Cache-Control": "no-store"})
         assert apart.headers["cache-status"] == BYPASSED
         assert apart.headers["cache-control"] == "private"  # and not for how long: nothing was kept
-        assert apart.headers["vary"] == "Accept"
+        assert apart.headers["vary"] == "Accept, Authorization, Cookie"
         for path in ("/maybe", "/maybe?who=1"):  # nobody to keep it for; not one to keep
             passed_on = client.get(path)
-            assert passed_on.headers["cache-control"] == "private"
-            assert passed_on.headers["vary"] == "Accept"
+            # It carried nothing to say who asked, so nothing says it is one caller's.
+            assert "cache-control" not in passed_on.headers
+            assert passed_on.headers["vary"] == "Accept, Authorization, Cookie"
 
 
 def test_this_cache_says_how_it_came_by_a_response_after_those_that_said_so_before() -> None:

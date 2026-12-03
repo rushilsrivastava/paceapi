@@ -62,7 +62,7 @@ def create_app(shedder: LoadShedder, kitchen: Kitchen) -> FastAPI:
 # runs a quarter of a second late. At half of either, requests with no API key are
 # answered 503 and told when to come back. At four fifths, so are those on the free
 # plan. Paying customers are not named, and are never turned away by this.
-shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, in_flight=200, lag=0.25)
+shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, max_in_flight=200, max_lag=0.25)
 # --8<-- [end:shedder]
 
 

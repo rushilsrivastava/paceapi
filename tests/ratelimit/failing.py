@@ -3,12 +3,15 @@
 import asyncio
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from paceapi import Decision, Limiter, MemoryStore
-from paceapi.observe import DecisionEvent, StoreErrorEvent, StoreErrorPolicy
+from paceapi.observe import DecisionEvent, StoreErrorEvent
 from paceapi.stores.limiting import Bucket, LimiterStore
 from paceapi.testing import FrozenClock
+
+if TYPE_CHECKING:
+    from paceapi.policies import StoreErrorPolicy
 
 FIRST_REST = 5.0 / 32
 """How long a store is first left alone, with the five-second cooldown `failing` sets."""

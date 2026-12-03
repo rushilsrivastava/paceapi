@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from starlette.requests import HTTPConnection
 from starlette.types import Message
 
+from paceapi.ratelimit._guard import Uncounted
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.rates import Rate
 from paceapi.stores.limiting import Decision
@@ -32,6 +33,8 @@ def is_tightest_so_far(connection: HTTPConnection, decision: Decision) -> bool:
     Several limits can apply to one request. The headers describe the one
     the caller is closest to exhausting.
     """
+    if isinstance(decision, Uncounted):
+        return False  # let through by a store that failed: there is no count to describe
     earlier = getattr(connection.state, "paceapi_decision", None)
     if isinstance(earlier, Decision) and earlier.remaining <= decision.remaining:
         return False

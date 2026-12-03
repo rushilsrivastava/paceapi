@@ -10,10 +10,10 @@ from starlette.requests import HTTPConnection
 from paceapi import Cache, ConcurrencyLimit, Deadline, Limiter, LoadShedder
 from paceapi.integrations.starlette import (
     CoalescingMiddleware,
-    ConcurrencyMiddleware,
+    ConcurrencyLimitMiddleware,
     DeadlineMiddleware,
     LoadSheddingMiddleware,
-    PaceMiddleware,
+    RateLimitMiddleware,
     ResponseCacheMiddleware,
 )
 
@@ -108,8 +108,8 @@ def create_app(  # noqa: PLR0913 - dependency-injected primitives for determinis
     users = cache.namespace("user", ttl=300)
 
     # Middleware runs bottom-to-top on inbound requests:
-    # LoadShedding -> Deadline -> Pace -> Coalescing -> ResponseCache -> Concurrency -> App
-    app.add_middleware(ConcurrencyMiddleware, limit=app_concurrency)
+    # LoadShedding -> Deadline -> RateLimit -> Coalescing -> ResponseCache -> Concurrency -> App
+    app.add_middleware(ConcurrencyLimitMiddleware, limit=app_concurrency)
     app.add_middleware(
         ResponseCacheMiddleware,
         namespace=public,
@@ -117,13 +117,13 @@ def create_app(  # noqa: PLR0913 - dependency-injected primitives for determinis
         client_ttl=15,
     )
     app.add_middleware(CoalescingMiddleware)
-    app.add_middleware(PaceMiddleware, limiter=limiter, limit=global_rate, scope="global")
+    app.add_middleware(RateLimitMiddleware, limiter=limiter, rates=global_rate, scope="global")
     app.add_middleware(DeadlineMiddleware, deadline=app_deadline)
     app.add_middleware(LoadSheddingMiddleware, shedder=shedder, priority=priority)
     # --8<-- [end:middleware]
 
     # --8<-- [start:routes]
-    @users.cached("projects", scope="user_id", key=("user_id",))
+    @users.cached("projects", entity="user_id", key=("user_id",))
     async def load_projects(user_id: str) -> list[Project]:
         return await db.list_projects(user_id)
 
@@ -146,7 +146,7 @@ def create_app(  # noqa: PLR0913 - dependency-injected primitives for determinis
         "/me/projects",
         dependencies=[Depends(limiter.limit(user_rate, key=user_key))],
     )
-    @users.invalidates("projects", scope="user")
+    @users.invalidates("projects", entity="user")
     async def create_project(
         project: Project,
         user: Annotated[str, Depends(current_user)],
@@ -169,7 +169,7 @@ def create_app(  # noqa: PLR0913 - dependency-injected primitives for determinis
 # --8<-- [start:primitives]
 limiter = Limiter()
 cache = Cache(ttl=300)
-shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, in_flight=200, lag=0.25)
+shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, max_in_flight=200, max_lag=0.25)
 app_deadline = Deadline(30)
 app_concurrency = ConcurrencyLimit(100, wait=0.5)
 export_concurrency = ConcurrencyLimit(2, retry_after=5)

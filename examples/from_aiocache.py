@@ -44,7 +44,7 @@ def create_app(cache: Cache, db: Inventory) -> FastAPI:
     # --8<-- [start:cached]
     # Replaces `@cached(ttl=60, namespace="products", serializer=JsonSerializer())`.
     # Return annotation preserves Pydantic models and `Decimal` without PickleSerializer.
-    @products.cached("detail", scope="sku", key=("sku",))
+    @products.cached("detail", entity="sku", key=("sku",))
     async def get_product(sku: str) -> Product:
         return await db.fetch_product(sku)
 
@@ -59,7 +59,7 @@ def create_app(cache: Cache, db: Inventory) -> FastAPI:
     @app.put("/products/{sku}")
     async def update_price(sku: str, price: Decimal) -> Product:
         updated = await db.set_price(sku, price)
-        await products.scope(sku).invalidate()
+        await products.entity(sku).invalidate()
         return updated
 
     @app.post("/admin/clear")

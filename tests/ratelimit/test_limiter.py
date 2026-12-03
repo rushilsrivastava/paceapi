@@ -9,9 +9,10 @@ from typing import cast
 import pytest
 
 from paceapi.errors import InvalidRateError
-from paceapi.observe import DecisionEvent, Observer, StoreErrorEvent, StoreErrorPolicy
+from paceapi.observe import DecisionEvent, LimiterObserver, StoreErrorEvent
+from paceapi.policies import StoreErrorPolicy
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
-from paceapi.ratelimit.headers import X_RATE_LIMIT, XRateLimitHeaders
+from paceapi.ratelimit.headers import XRateLimitHeaders
 from paceapi.ratelimit.limiter import Limiter
 from paceapi.ratelimit.meter import Meter
 from paceapi.rates import MINUTE, Rate
@@ -172,7 +173,7 @@ async def test_the_buckets_of_one_call_share_a_cluster_slot() -> None:
     limiter = Limiter(store, clock=FrozenClock(), prefix="a{b}")
     await limiter.hit("user:1", "1/second", "5/minute", "100/hour", scope="GET /items/{item_id}")
     await limiter.hit("user:2", "1/second", "5/minute", scope="GET /items/{item_id}")
-    await limiter.hit("user:1", "1/second", "5/minute", scope="")
+    await limiter.hit("user:1", "1/second", "5/minute")
     one, other_caller, other_scope = hash_tags(store)
     assert len(store.calls[0]) == 3
     assert len(one) == len(other_caller) == len(other_scope) == 1
@@ -270,6 +271,27 @@ async def test_a_failing_store_can_be_made_to_raise_the_original_error() -> None
     assert [e.outcome for e in seen.errors] == ["raise"]
 
 
+async def test_no_scope_is_none_and_an_empty_one_is_refused() -> None:
+    limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow())
+    first = await limiter.hit("user:1", "2/minute")
+    second = await limiter.hit("user:1", "2/minute", scope=None)
+    assert (first.remaining, second.remaining) == (1, 0)  # one bucket
+    with pytest.raises(ValueError, match="scope must not be empty"):
+        await limiter.hit("user:1", "2/minute", scope="")
+    with pytest.raises(ValueError, match="scope must not be empty"):
+        await limiter.hit("user:1", "2/minute", scope="  ")
+    with pytest.raises(TypeError, match="scope must be a string or None"):
+        await limiter.hit("user:1", "2/minute", scope=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+async def test_a_count_with_no_scope_tells_observers_none() -> None:
+    seen = Recorder()
+    limiter = Limiter(clock=FrozenClock(), observers=[seen])
+    await limiter.hit("u", "5/minute")
+    await limiter.hit("u", "5/minute", scope="search")
+    assert [event.scope for event in seen.decisions] == [None, "search"]
+
+
 async def test_observers_see_each_combined_decision() -> None:
     seen = Recorder()
     limiter = Limiter(clock=FrozenClock(), observers=[seen])
@@ -309,7 +331,7 @@ async def test_a_meter_charges_by_force_and_takes_without() -> None:
     recorder = Recorder()
     limiter = Limiter(clock=FrozenClock(), algorithm=FixedWindow(), observers=[recorder])
     meter = Meter(limiter, "u", "2/minute")
-    await meter.take()
+    await meter.hit()
     await meter.charge(3)
     assert [(event.cost, event.forced) for event in recorder.decisions] == [(1, False), (3, True)]
 
@@ -450,9 +472,9 @@ def test_an_unknown_store_error_policy_fails_at_once() -> None:
 
 
 def test_an_async_observer_fails_at_once() -> None:
-    # cast: async methods do not satisfy Observer, which is what this guards at runtime.
+    # cast: async methods do not satisfy LimiterObserver, which is what this guards at runtime.
     with pytest.raises(TypeError, match=r"AsyncObserver\.on_decision is async"):
-        Limiter(observers=[cast("Observer", AsyncObserver())])
+        Limiter(observers=[cast("LimiterObserver", AsyncObserver())])
 
 
 @pytest.mark.parametrize(
@@ -460,10 +482,10 @@ def test_an_async_observer_fails_at_once() -> None:
     [
         # slowapi takes a strategy by name, and `headers_enabled=False`.
         ({"algorithm": "token-bucket"}, r"algorithm must be an algorithm, as TokenBucket\(\) is"),
-        ({"headers": False}, r"headers must be a header style, or None for no headers"),
-        ({"headers": True}, r"headers must be a header style, or None for no headers"),
+        ({"header_style": False}, r"header_style must be a header style, or None for no headers"),
+        ({"header_style": True}, r"header_style must be a header style, or None for no headers"),
         # The parentheses forgotten: a class has a `headers` to call, and no decision to give it.
-        ({"headers": XRateLimitHeaders}, r"headers must be an instance, not a class"),
+        ({"header_style": XRateLimitHeaders}, r"header_style must be an instance, not a class"),
     ],
 )
 def test_an_option_of_the_wrong_kind_is_refused_when_the_limiter_is_made(
@@ -502,8 +524,8 @@ def test_a_store_that_cannot_count_fails_at_once() -> None:
 
 
 def test_a_limiter_reports_headers_in_the_default_style_unless_told_otherwise() -> None:
-    assert Limiter().headers is X_RATE_LIMIT
-    assert Limiter(headers=None).headers is None
+    assert Limiter().header_style == XRateLimitHeaders()
+    assert Limiter(header_style=None).header_style is None
 
 
 async def test_a_cost_no_rate_could_allow_is_turned_away_like_any_other_that_does_not_fit() -> None:

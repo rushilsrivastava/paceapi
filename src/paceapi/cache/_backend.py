@@ -5,12 +5,12 @@ import time
 from collections.abc import Coroutine, Sequence
 from typing import Final, final
 
+from paceapi._flight import Flight
 from paceapi.cache._locks import About, Locks
 from paceapi.cache._names import Place, cache_token
 from paceapi.cache._switch import Switch
 from paceapi.cache._told import Told
 from paceapi.clock import Clock
-from paceapi.flight import Flight
 from paceapi.observe import CacheObserver, CacheOperation, CacheOutcome
 from paceapi.stores.caching import CacheStore
 
@@ -40,6 +40,7 @@ class Backend:
     Attributes:
         prefix: What every name this cache uses in the store starts with,
             already escaped.
+        credentials: The request headers that say who a request is from.
         flight: What makes a missing value be loaded once for everyone who
             asks for it at the same moment.
         locks: The store's locks, for values made once across processes.
@@ -59,8 +60,10 @@ class Backend:
         lock_ttl: float = 30.0,
         lock_wait: float = 5.0,
         enabled: bool = True,
+        credentials: Sequence[str] = (),
     ) -> None:
         self._store = store
+        self.credentials: tuple[str, ...] = tuple(credentials)
         self.switch: Switch = Switch(on=enabled)
         self._timeout = timeout
         self._clock = clock

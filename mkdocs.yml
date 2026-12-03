@@ -38,6 +38,8 @@ plugins:
           paths: [src]
           options:
             docstring_style: google
+            # What a module leaves out of `__all__` is not documented.
+            filters: public
             members_order: source
             merge_init_into_class: true
             separate_signature: true
@@ -114,5 +116,6 @@ nav:
       - Algorithms: concepts/algorithms.md
       - Consistency guarantees: concepts/consistency.md
       - Performance: concepts/performance.md
+      - Opinionated defaults: concepts/defaults.md
   - API reference: reference.md
   - Contributing: contributing.md

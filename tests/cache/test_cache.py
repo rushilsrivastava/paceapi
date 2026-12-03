@@ -226,7 +226,7 @@ def test_mistakes_in_making_a_cache_are_refused_at_once() -> None:
 
 async def test_deleting_one_value_leaves_everything_else_of_its_entity() -> None:
     cache, _ = new_cache(ttl=60)
-    ada = cache.namespace("user").scope(1)
+    ada = cache.namespace("user").entity(1)
     await ada.set("profile", "kept")
     await ada.set("settings", "kept")
     await cache.namespace("user").set("defaults", "kept")

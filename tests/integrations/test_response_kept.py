@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from starlette.background import BackgroundTask
 
 from paceapi import Cache, MemoryStore
-from tests.integrations.responses import MADE, STORED, Kept, Watching
+from tests.integrations.responses import ADA, MADE, STORED, Kept, Watching
 
 
 def test_a_response_the_endpoint_built_is_kept_byte_for_byte() -> None:
@@ -182,7 +182,7 @@ def test_a_response_the_endpoint_says_is_not_to_be_kept_is_not() -> None:
         return Response(str(kept.called()), headers={"Cache-Control": "private"})
 
     @app.get("/private/{user_id}")
-    @kept.users.response("private", scope="user_id")
+    @kept.users.response("private", entity="user_id")
     async def private_to(user_id: int) -> Response:
         return Response(str(kept.called()), headers={"Cache-Control": "private"})
 
@@ -190,7 +190,9 @@ def test_a_response_the_endpoint_says_is_not_to_be_kept_is_not() -> None:
         assert [client.get("/built").text for _ in range(2)] == ["1", "2"]
         assert [client.get("/returned").json() for _ in range(2)] == [3, 4]
         assert [client.get("/private").text for _ in range(2)] == ["5", "6"]
-        assert [client.get("/private/1").text for _ in range(2)] == ["7", "7"]
+        # An entity says what a response is about, and not whose it is.
+        assert [client.get("/private/1").text for _ in range(2)] == ["7", "8"]
+        assert [client.get("/private/1", headers=ADA).text for _ in range(2)] == ["9", "9"]
 
 
 @dataclasses.dataclass
@@ -269,15 +271,17 @@ def test_a_route_needs_a_time_to_live_from_somewhere() -> None:
     pages = Cache().namespace("page")
     with pytest.raises(TypeError, match="ttl"):
         pages.response("count")
-    with pytest.raises(TypeError, match="already has a scope"):
-        Cache(ttl=60).namespace("user").scope(1).response("x", scope="user_id")
+    with pytest.raises(TypeError, match="already has an entity"):
+        Cache(ttl=60).namespace("user").entity(1).response("x", entity="user_id")
 
 
 def test_what_cannot_be_an_endpoint_is_refused() -> None:
     pages = Cache(ttl=60).namespace("page")
-    with pytest.raises(TypeError, match="scope names 'user_id', which is not an argument of count"):
+    with pytest.raises(
+        TypeError, match="entity names 'user_id', which is not an argument of count"
+    ):
 
-        @pages.response("count", scope="user_id")
+        @pages.response("count", entity="user_id")
         async def count() -> int:
             return 1
 

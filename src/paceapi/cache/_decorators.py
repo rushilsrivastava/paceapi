@@ -2,7 +2,7 @@
 
 These are what [`Namespace.cached`][paceapi.cache.namespace.Namespace.cached]
 and [`Namespace.invalidates`][paceapi.cache.namespace.Namespace.invalidates]
-do. A call's arguments are laid out by name, and the scope and the key are
+do. A call's arguments are laid out by name, and the entity and the key are
 worked out from them and from nothing else.
 """
 
@@ -13,13 +13,13 @@ from typing import Protocol, cast, overload
 from paceapi._signatures import evaluated, unread
 from paceapi.cache._checks import entity_text, named, yes_or_no
 from paceapi.cache._declared import (
+    Entity,
     Key,
-    Scope,
     async_function,
     chosen,
     codec_for,
     keyed,
-    one_scope,
+    one_entity,
 )
 from paceapi.cache._handle import Handle, Times
 from paceapi.cache._keys import arguments
@@ -28,8 +28,8 @@ from paceapi.cache._values import seconds
 __all__ = [
     "AsyncFunction",
     "EndpointDecorator",
+    "Entity",
     "Key",
-    "Scope",
     "cached",
     "invalidates",
     "times",
@@ -56,19 +56,21 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
     handle: Handle,
     resource: str,
     *,
-    scope: Scope | None,
+    entity: Entity | None,
     key: Key | None,
     times: Times,
     kind: type[object] | None,
 ) -> Callable[[AsyncFunction[P, T]], AsyncFunction[P, T]]:
     """Make the decorator that `Namespace.cached` returns."""
     named("resource", resource)
-    one_scope(handle, scope)
+    one_entity(handle, entity)
 
     def decorate(function: AsyncFunction[P, T]) -> AsyncFunction[P, T]:
         owner = async_function("cached", function)
         signature = unread(function)
-        entity_of = None if scope is None else chosen("scope", scope, signature, owner)
+        # Read with its annotations, so that an argument named as the entity is checked
+        # whichever way its type was written.
+        entity_of = None if entity is None else chosen("entity", entity, evaluated(function), owner)
         key_of = keyed(key, signature, owner)
         codec = codec_for(handle, function, owner, kind)
         # A resource can have more than one function, and what one of them made must
@@ -125,17 +127,17 @@ def times(
 
 
 def invalidates[**P, T](
-    handle: Handle, resource: str | None, *, scope: Scope | None
+    handle: Handle, resource: str | None, *, entity: Entity | None
 ) -> Callable[[AsyncFunction[P, T]], AsyncFunction[P, T]]:
     """Make the decorator that `Namespace.invalidates` returns."""
     if resource is not None:
         named("resource", resource)
-    one_scope(handle, scope)
+    one_entity(handle, entity)
 
     def decorate(function: AsyncFunction[P, T]) -> AsyncFunction[P, T]:
         owner = async_function("invalidates", function)
         signature = evaluated(function)
-        entity_of = None if scope is None else chosen("scope", scope, signature, owner)
+        entity_of = None if entity is None else chosen("entity", entity, signature, owner)
 
         @functools.wraps(function)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:

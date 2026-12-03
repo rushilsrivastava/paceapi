@@ -9,10 +9,10 @@ from starlette.requests import HTTPConnection
 from paceapi import ConcurrencyLimit, Deadline, Limiter, LoadShedder
 from paceapi.integrations.starlette import (
     CoalescingMiddleware,
-    ConcurrencyMiddleware,
+    ConcurrencyLimitMiddleware,
     DeadlineMiddleware,
     LoadSheddingMiddleware,
-    PaceMiddleware,
+    RateLimitMiddleware,
 )
 
 # --8<-- [end:imports]
@@ -54,7 +54,7 @@ def create_app(  # noqa: PLR0913 - one of each, to show them together
 
     # 5. Innermost: cap concurrent requests reaching the app.
     # --8<-- [start:concurrency]
-    app.add_middleware(ConcurrencyMiddleware, limit=busy)
+    app.add_middleware(ConcurrencyLimitMiddleware, limit=busy)
     # --8<-- [end:concurrency]
 
     # 4. Coalesce concurrent identical GETs so followers do not consume concurrency slots.
@@ -62,7 +62,7 @@ def create_app(  # noqa: PLR0913 - one of each, to show them together
     app.add_middleware(CoalescingMiddleware, credentials=["Authorization", "Cookie", "X-API-Key"])
 
     # 3. Rate-limit outside coalescing so every inbound request is counted.
-    app.add_middleware(PaceMiddleware, limiter=limiter, limit=rate)
+    app.add_middleware(RateLimitMiddleware, limiter=limiter, rates=rate)
 
     # 2. Enforce deadline across store waits, coalescing waits, and concurrency queues.
     app.add_middleware(DeadlineMiddleware, deadline=deadline)
@@ -85,7 +85,7 @@ def a_warehouse_that_answers() -> Warehouse:
 
 
 # --8<-- [start:parts]
-shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, in_flight=200, lag=0.25)
+shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, max_in_flight=200, max_lag=0.25)
 everything = Deadline(30)
 limiter = Limiter()
 busy = ConcurrencyLimit(50, wait=0.5)

@@ -6,7 +6,7 @@ from fastapi import Depends, FastAPI
 
 from paceapi import Limiter
 from paceapi.rates import Rate
-from paceapi.stores.limiting import Decision, State
+from paceapi.stores.limiting import BucketState, Decision
 
 
 # --8<-- [start:algorithm]
@@ -21,8 +21,8 @@ class WindowFromFirstUse:
         return "window-from-first-use"
 
     def step(
-        self, state: State | None, rate: Rate, now: float, cost: int, *, force: bool
-    ) -> tuple[State, Decision]:
+        self, state: BucketState | None, rate: Rate, now: float, cost: int, *, force: bool
+    ) -> tuple[BucketState, Decision]:
         # `state` is the tuple returned last time for this bucket, or None when the
         # store holds nothing (never used, or expired).
         started, used = now, 0.0

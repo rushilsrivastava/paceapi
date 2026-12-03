@@ -2,7 +2,7 @@
 
 `Cache` organizes entries hierarchically so you can read, write, and invalidate values cleanly without key scanning.
 
-## Namespaces, scopes, and resources
+## Namespaces, entities, and resources
 
 ```python
 --8<-- "examples/cache_basics.py:cache"
@@ -13,12 +13,12 @@ Full example: [`examples/cache_basics.py`](https://github.com/rushilsrivastava/p
 Every cache entry is addressed by three levels:
 
 - **Namespace** (`cache.namespace("user")`): a logical category. Calling `namespace("user")` twice returns handles to the same namespace.
-- **Scope / entity** (`users.scope(42)`): an optional entity ID within the namespace. Omit `scope()` for global/unscoped values.
+- **Entity** (`users.entity(42)`): an optional entity ID within the namespace. Omit `entity()` for values that belong to no entity.
 - **Resource** (`"profile"`): the specific value name.
 
 `get_or_set` returns the cached value or runs the loader on a miss and stores its result. Concurrent misses for the same key inside one process share a single loader call.
 
-Calling `await users.scope(42).invalidate()` invalidates every resource stored for user 42 in O(1) without knowing which keys exist (see [Invalidation](invalidation.md)).
+Calling `await users.entity(42).invalidate()` invalidates every resource stored for user 42 in O(1) without knowing which keys exist (see [Invalidation](invalidation.md)).
 
 ## TTLs
 
@@ -26,9 +26,9 @@ Every cached entry requires a TTL (in seconds). Resolution order (most specific 
 
 ## Direct operations
 
-- `await users.scope(42).get("profile", default=None)` — fetch an entry or default.
-- `await users.scope(42).set("profile", profile)` — write or overwrite an entry.
-- `await users.scope(42).delete("profile")` — delete an entry.
+- `await users.entity(42).get("profile", default=None)` — fetch an entry or default.
+- `await users.entity(42).set("profile", profile)` — write or overwrite an entry.
+- `await users.entity(42).delete("profile")` — delete an entry.
 
 Reads always return deserialized copies, so mutating a returned object never mutates cached state.
 

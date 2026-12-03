@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from typing import Final, cast, final
 
 from paceapi.traffic._lag import Lag
-from paceapi.traffic.concurrency import Place
+from paceapi.traffic.concurrency import Slot
 
 
 @final
@@ -14,7 +14,7 @@ class LoadShedder:
     """Turn away the requests that matter least while a process has too much to do.
 
     ```python
-    shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, in_flight=200, lag=0.25)
+    shedder = LoadShedder({"anonymous": 0.5, "free": 0.8}, max_in_flight=200, max_lag=0.25)
 
     place = shedder.admit("anonymous")
     if place is None:
@@ -27,7 +27,8 @@ class LoadShedder:
     ```
 
     Load is one number. It is the requests in flight as a share of
-    `in_flight`, or how late the event loop is running as a share of `lag`,
+    `max_in_flight`, or how late the event loop is running as a share of
+    `max_lag`,
     whichever is the greater. Each class is turned away once load reaches
     its share: above, the anonymous at half, those on the free plan at
     four fifths. A request of a class that is not named is never turned
@@ -41,17 +42,17 @@ class LoadShedder:
     The count and the lag are this process's own.
 
     Args:
-        classes: The classes that can be turned away, and the share of load
+        priorities: The classes that can be turned away, and the share of load
             at which each is: more than 0, and no more than 1.
-        in_flight: How many requests in flight is all the process can do.
-        lag: How many seconds late the event loop runs when the process has
+        max_in_flight: How many requests in flight is all the process can do.
+        max_lag: How many seconds late the event loop runs when the process has
             all it can do. It is measured only while requests come, and
             not at all without this. A healthy loop reads a few
             milliseconds, so less than about a hundredth of a second here
             is noise. It takes a loop that runs without pause, as a
             server's does: under an adapter that runs the loop one
             request at a time, the time between requests reads as lag,
-            and `in_flight` is the measure to give.
+            and `max_in_flight` is the measure to give.
         retry_after: How many seconds a request that was turned away is
             told to wait before it tries again.
         enabled: Whether to turn anything away. When false every request
@@ -59,10 +60,10 @@ class LoadShedder:
             time, as `shedder.enabled = False`.
 
     Raises:
-        TypeError: If an option is of the wrong kind, or neither `in_flight`
-            nor `lag` is given.
-        ValueError: If `classes` names nothing, a share is not more than 0
-            and no more than 1, `in_flight` is less than 1, or a time is
+        TypeError: If an option is of the wrong kind, or neither
+            `max_in_flight` nor `max_lag` is given.
+        ValueError: If `priorities` names nothing, a share is not more than 0
+            and no more than 1, `max_in_flight` is less than 1, or a time is
             not more than zero and finite.
 
     Attributes:
@@ -72,18 +73,21 @@ class LoadShedder:
 
     def __init__(
         self,
-        classes: Mapping[str, float],
+        priorities: Mapping[str, float],
         *,
-        in_flight: int | None = None,
-        lag: float | None = None,
+        max_in_flight: int | None = None,
+        max_lag: float | None = None,
         retry_after: float = 1.0,
         enabled: bool = True,
     ) -> None:
-        self._shares = _shares(classes)
-        self._full = None if in_flight is None else _at_least_one(in_flight)
-        self._late = None if lag is None else _seconds("lag", lag)
+        self._shares = _shares(priorities)
+        self._full = None if max_in_flight is None else _at_least_one(max_in_flight)
+        self._late = None if max_lag is None else _seconds("max_lag", max_lag)
         if self._full is None and self._late is None:
-            msg = "Give in_flight, lag or both: with neither there is nothing to tell load by."
+            msg = (
+                "Give max_in_flight, max_lag or both: with neither there is nothing to tell "
+                "load by."
+            )
             raise TypeError(msg)
         self.retry_after: Final = _seconds("retry_after", retry_after)
         self._lag = None if self._late is None else Lag()
@@ -92,8 +96,8 @@ class LoadShedder:
         self._in_flight = 0
 
     def __repr__(self) -> str:
-        full = "" if self._full is None else f", in_flight={self._full}"
-        late = "" if self._late is None else f", lag={self._late:g}"
+        full = "" if self._full is None else f", max_in_flight={self._full}"
+        late = "" if self._late is None else f", max_lag={self._late:g}"
         return f"LoadShedder({self._shares!r}{full}{late})"
 
     @property
@@ -105,7 +109,7 @@ class LoadShedder:
     def load(self) -> float:
         """How much of what it can do the process is doing: 1.0 is all of it.
 
-        It can be more, when more is in flight than `in_flight` says the
+        It can be more, when more is in flight than `max_in_flight` says the
         process can do. It can be read from another thread, as whatever
         gathers numbers for a metric reads it: the lag is then what the
         event loop last measured.
@@ -142,12 +146,12 @@ class LoadShedder:
         finally:
             self._blocks -= 1
 
-    def admit(self, priority: str | None = None) -> Place | None:
+    def admit(self, priority: str | None = None) -> Slot | None:
         """Admit a request, unless its class is being turned away.
 
         Args:
             priority: The request's class. One that is not named in
-                `classes`, `None` among them, is always admitted.
+                `priorities`, `None` among them, is always admitted.
 
         Returns:
             The request's place among those in flight, to let go when the
@@ -160,7 +164,7 @@ class LoadShedder:
             msg = f"A class must be text or None; got {priority!r}."
             raise TypeError(msg)
         if not self.enabled:
-            return Place(None)  # holds nothing, and letting it go frees nothing
+            return Slot(None)  # holds nothing, and letting it go frees nothing
         # Read for every request, whatever its class: the lag is measured while
         # anyone asks, and requests that are never turned away are requests too.
         load = self.load
@@ -168,22 +172,22 @@ class LoadShedder:
         if share is not None and load >= share:
             return None
         self._in_flight += 1
-        return Place(self._over)
+        return Slot(self._over)
 
     def _over(self) -> None:
         self._in_flight -= 1
 
 
-def _shares(classes: object) -> dict[str, float]:
+def _shares(priorities: object) -> dict[str, float]:
     described = (
-        "classes must be a mapping of a class's name to the share of load at which it is "
-        f"turned away, more than 0 and no more than 1; got {classes!r}."
+        "priorities must be a mapping of a class's name to the share of load at which it is "
+        f"turned away, more than 0 and no more than 1; got {priorities!r}."
     )
-    if not isinstance(classes, Mapping):
+    if not isinstance(priorities, Mapping):
         raise TypeError(described)
-    given = cast("Mapping[object, object]", classes)
+    given = cast("Mapping[object, object]", priorities)
     if not given:
-        msg = "classes must name at least one class that can be turned away."
+        msg = "priorities must name at least one class that can be turned away."
         raise ValueError(msg)
     shares: dict[str, float] = {}
     for name, share in given.items():
@@ -198,7 +202,7 @@ def _shares(classes: object) -> dict[str, float]:
 
 
 def _at_least_one(value: object) -> int:
-    described = f"in_flight must be a whole number, at least 1; got {value!r}."
+    described = f"max_in_flight must be a whole number, at least 1; got {value!r}."
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(described)
     if value < 1:

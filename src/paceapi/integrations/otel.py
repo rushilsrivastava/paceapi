@@ -73,7 +73,8 @@ class OTelObserver:
     Two counters and a histogram are kept:
 
     - `paceapi.rate_limit.decisions`, with the attributes
-      `paceapi.rate_limit.scope`, `paceapi.rate_limit.rate`,
+      `paceapi.rate_limit.scope` (left out for a count with no scope),
+      `paceapi.rate_limit.rate`,
       `paceapi.rate_limit.result` (`"allowed"` or `"denied"`) and
       `paceapi.rate_limit.kind`. The kind is `"count"` for a cost counted
       only if it fits, as a request is on its way in, `"look"` for a cost
@@ -133,10 +134,9 @@ class OTelObserver:
         """Count a decision, and mark the current span if a request was turned away."""
         decision = event.decision
         kind = "look" if event.cost == 0 else "charge" if event.forced else "count"
-        told = {
-            "paceapi.rate_limit.scope": event.scope,
-            "paceapi.rate_limit.result": "allowed" if decision.allowed else "denied",
-        }
+        told = {"paceapi.rate_limit.result": "allowed" if decision.allowed else "denied"}
+        if event.scope is not None:
+            told["paceapi.rate_limit.scope"] = event.scope
         if self._rate:
             told["paceapi.rate_limit.rate"] = str(decision.rate)
         self._decisions.add(1, {**told, "paceapi.rate_limit.kind": kind})

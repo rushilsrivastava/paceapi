@@ -470,7 +470,7 @@ class AClass:
         (an_endpoint, {"key": by_tenant_and_user}, "key takes 'tenant', which is not an argument"),
         (an_endpoint, {"key": 7}, "key must be the name of an argument or a function"),
         (an_endpoint, {"key": ["user_id"]}, "key must be the name of an argument or a function"),
-        (an_endpoint, {"on_missing_key": "ignore"}, "on_missing_key must be 'error' or 'skip'"),
+        (an_endpoint, {"on_missing_key": "ignore"}, "on_missing_key must be 'raise' or 'skip'"),
     ],
 )
 def test_what_cannot_hold_a_place_is_refused_when_it_is_decorated(
@@ -498,7 +498,7 @@ async def test_a_kept_response_takes_no_place_where_the_cache_is_written_above_t
         return "made"
 
     assert [reply.status_code for reply in await asking(app, "/above", "/below")] == [200, 200]
-    held = await limit.take()  # every place is held from here on
+    held = await limit.acquire()  # every place is held from here on
     assert held is not None
     try:
         kept, turned_away = await asking(app, "/above", "/below")

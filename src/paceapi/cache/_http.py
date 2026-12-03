@@ -161,6 +161,11 @@ def directives(lines: Sequence[str]) -> dict[str, str | None]:
     return found
 
 
+def members(lines: Sequence[str]) -> list[str]:
+    """The directives of `Cache-Control` lines, each as it was written."""
+    return [member.strip() for line in lines for member in _members(line) if member.strip()]
+
+
 def _members(line: str) -> Iterator[str]:
     """Split a list at its commas, but not at one inside a quoted string."""
     start, quoted, escaped = 0, False, False

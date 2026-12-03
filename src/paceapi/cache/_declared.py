@@ -1,29 +1,36 @@
-"""What a decorator is told about a function: its scope, its key, and the type it returns.
+"""What a decorator is told about a function: its entity, its key, and the type it returns.
 
-A call's arguments are laid out by name, and the scope and the key are
+A call's arguments are laid out by name, and the entity and the key are
 worked out from them and from nothing else. Shared by the decorators for
 functions and the one for endpoints.
 """
 
 import inspect
+import types
 import typing
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from typing import cast
+from typing import Final, cast
 
 from paceapi._signatures import evaluated, unread
 from paceapi.cache._handle import Handle
 from paceapi.cache._keys import encoded
 from paceapi.cache._values import Codec
 
-type Scope = str | Callable[..., str | int | uuid.UUID | None]
+type Entity = str | Callable[..., str | int | uuid.UUID | None]
 """Which entity a call is about: the name of an argument, or a function of some."""
 
 type Key = str | Sequence[str] | Callable[..., object]
 """What a call's key is made from: names of arguments, or a function of some."""
 
+_IDS: Final = (str, int, uuid.UUID)
+"""What an entity can be."""
+
+_SAY_NOTHING: Final = (inspect.Parameter.empty, object, typing.Any, type(None))
+"""Annotations that leave open what an argument is, or say there may be none."""
+
 type Chosen = Callable[[Mapping[str, object]], object]
-"""What picks a scope, or a key, out of a call's arguments laid out by name."""
+"""What picks an entity, or a key, out of a call's arguments laid out by name."""
 
 
 def codec_for(
@@ -42,11 +49,11 @@ def codec_for(
         raise ImportError(msg) from None
 
 
-def one_scope(handle: Handle, scope: object) -> None:
-    if handle.entity is not None and scope is not None:
+def one_entity(handle: Handle, entity: object) -> None:
+    if handle.entity is not None and entity is not None:
         msg = (
-            "This handle already has a scope, so there is nothing for scope= to say. "
-            "Decorate with the namespace itself to work the scope out from the arguments."
+            "This handle already has an entity, so there is nothing for entity= to say. "
+            "Decorate with the namespace itself to work the entity out from the arguments."
         )
         raise TypeError(msg)
 
@@ -68,22 +75,58 @@ def async_function(what: str, function: object) -> str:
 
 
 def chosen(what: str, given: object, signature: inspect.Signature, owner: str) -> Chosen:
-    """Make what picks a scope, or a key, out of a call's arguments.
+    """Make what picks an entity, or a key, out of a call's arguments.
 
     Raises:
-        TypeError: If it names something that is not an argument of the function.
+        TypeError: If it names something that is not an argument of the
+            function, or names as the entity an argument that could not be one.
     """
     if isinstance(given, str):
         an_argument(what, "names", given, signature, owner)
+        if what == "entity":
+            _an_id(given, signature.parameters[given].annotation)
         return lambda arguments: arguments[given]
     expected = {
-        "scope": "the name of an argument or a function of arguments",
+        "entity": "the name of an argument or a function of arguments",
         "key": "names of arguments or a function of arguments",
     }
     if callable(given):
         return _calling(what, given, signature, owner, expected[what])
     msg = f"{what} must be {expected[what]} of {owner}(); got a {type(given).__name__}."
     raise TypeError(msg)
+
+
+def _an_id(name: str, annotation: object) -> None:
+    """Refuse an argument named as the entity whose type could not be an entity's.
+
+    An entity is text, a whole number or a UUID. An argument annotated as
+    something else, a user's whole record for one, was taken when
+    decorating and failed on the first call instead. One that says
+    nothing of its type, or says it in a way that cannot be read here, is
+    taken at its word.
+
+    Raises:
+        TypeError: If it is annotated as a class that is none of these.
+    """
+    for kind in _classes(annotation):
+        if not issubclass(kind, _IDS):
+            msg = (
+                f"entity names {name!r}, which is a {kind.__name__}: an entity is text, a whole "
+                "number or a UUID. Say which part of it that is with a function, such as "
+                f"entity=lambda {name}: {name}.id."
+            )
+            raise TypeError(msg)
+
+
+def _classes(annotation: object) -> list[type]:
+    """The classes an annotation says a value may be, as far as it says."""
+    origin: object = typing.get_origin(annotation)
+    if origin is typing.Annotated:
+        return _classes(typing.get_args(annotation)[0])
+    if isinstance(annotation, types.UnionType) or origin is typing.Union:
+        return [kind for member in typing.get_args(annotation) for kind in _classes(member)]
+    kind = origin or annotation
+    return [kind] if isinstance(kind, type) and kind not in _SAY_NOTHING else []
 
 
 def _calling(

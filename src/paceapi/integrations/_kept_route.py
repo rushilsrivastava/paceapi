@@ -5,6 +5,7 @@ import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import Final, NamedTuple, cast, final
 
 from starlette.concurrency import run_in_threadpool
@@ -31,6 +32,7 @@ from paceapi.integrations._kept_responses import (
     lasting,
     may_be_kept,
     rebuilt,
+    says_public,
     without_a_body,
 )
 from paceapi.integrations._response_options import SAFE
@@ -100,7 +102,7 @@ class KeptRoute:
         self._inner = handle.how.serializer
         self._codec = Codec(KeptResponses(self._inner), kind, handle.how.schema)
         self._said = said
-        self._told_why = False
+        self._told_public = False
 
     async def answer(self, args: tuple[object, ...], kwargs: dict[str, object]) -> object:
         """Answer one request: with what is kept, or with what the endpoint makes of it."""
@@ -129,7 +131,7 @@ class KeptRoute:
             `None`, and what it takes to keep what the endpoint makes of
             it, for [`keep`][paceapi.integrations._kept_route.KeptRoute.keep].
         """
-        target = self._for(request, given)
+        target = self._for(given)
         if target is not None and not target.backend.enabled:
             # The cache is off: the endpoint answers, as for a request nothing is kept for.
             target.backend.tell((target.name, target.entity, self._resource), "skip")
@@ -167,62 +169,61 @@ class KeptRoute:
             before: What was on `out` before the endpoint ran.
         """
         if asking.target is None or asking.where is None:
-            return self._passed_on(made, out, asking.come)
-        kept = self._to_keep(made, out, before, asking.target)
+            return self._passed_on(made, out, request, asking.come)
+        kept = self._to_keep(made, out, before, asking.target, request)
         if kept is None:
-            return self._passed_on(made, out, asking.come)
+            return self._passed_on(made, out, request, asking.come)
         life = asking.target.how.spread(self._keep)
         stored = asking.seen is not None and await asking.target.backend.write(
             asking.where, self._codec.pack(kept), seen=asking.seen, ttl=life, must=False
         )
         return self._sent(kept, request, out, asking.come, stored=stored, made=made)
 
-    def _for(self, request: Request, given: dict[str, object]) -> Handle | None:
+    def _for(self, given: dict[str, object]) -> Handle | None:
         """The handle of whoever a request is about, or `None` for a request nothing is kept for.
 
-        That is one that says who it is from, on a route that keeps for
-        anyone; and one that is about nobody, on a route with a scope.
+        That is one that is about nobody, on a route with an entity.
         """
-        about = (self._handle.name, None, self._resource)
-        if any(name in request.headers for name in self._said.outside):
-            self._tell_why()
-            self._handle.backend.tell(about, "skip")
-            return None
         if self._entity_of is None:
             return self._handle
         entity = self._entity_of(given)
         if entity is None:
             # Kept under a placeholder, it would be sent to the next caller with no entity.
-            self._handle.backend.tell(about, "skip")
+            self._handle.backend.tell((self._handle.name, None, self._resource), "skip")
             return None
         return self._handle.narrowed(entity_text(entity))
 
-    def _tell_why(self) -> None:
-        if not self._told_why:
-            self._told_why = True
+    def _dressed(
+        self, response: Response, request: Request, status: str, tag: str | None
+    ) -> Response:
+        """Put on a response what the route says of it, for the request it answers."""
+        signed = self._said.signed(request.headers)
+        if signed and not self._told_public and says_public(response):
+            self._told_public = True
             say(
                 logging.WARNING,
-                "%s() is behind @response with nothing to say whose each response is, and a "
-                "request to it says who it is from (an Authorization or Cookie header). Such "
-                "requests are answered by the endpoint and nothing is kept for them: kept, one "
-                "caller's response would be sent to the next. Say whose it is with scope=, or "
-                "what tells callers apart with key= or vary=; or shared=True, if everyone who "
-                "is let in is sent the same. This is logged once for each route.",
+                "%s() says its response is public (Cache-Control), and the request it answers "
+                "says who it is from. It is sent as private instead: a cache between here and "
+                "the caller does not check who is asking. This is logged once for each route.",
                 self._owner,
             )
+        return dressed(response, self._said, status, tag, signed=signed)
 
     def _told_by(self, request: Request, given: dict[str, object]) -> str:
         """What tells one kept response of a route from another, in a few characters.
 
         The request's path parameters, its query with the names in order,
-        and the headers the route says its response depends on. Then what
-        `key=` picks from the endpoint's arguments, and nothing else of
-        them: a session or a client among them never reaches the key.
+        and the headers the route says its response depends on. Unless the
+        route's responses are shared, also the headers that say who a
+        request is from: each caller's are kept apart, and so are those of
+        requests that carry none. Then what `key=` picks from the
+        endpoint's arguments, and nothing else of them: a session or a
+        client among them never reaches the key.
         """
         told: list[object] = [
             sorted((name, str(value)) for name, value in request.path_params.items()),
             sorted(request.query_params.multi_items(), key=lambda pair: pair[0]),
-            [request.headers.getlist(name) for name in self._said.varying],
+            [request.headers.getlist(name) for name in self._said.told_apart_by],
         ]
         if self._key_of is not None:
             told.append(self._key_of(given))
@@ -235,10 +236,19 @@ class KeptRoute:
         return await run_in_threadpool(self._endpoint, *args, **kwargs)
 
     def _to_keep(
-        self, made: object, out: Response | None, before: Headers, target: Handle
+        self,
+        made: object,
+        out: Response | None,
+        before: Headers,
+        target: Handle,
+        request: Request,
     ) -> Kept | None:
         """What to keep of what an endpoint returned, or `None` to keep nothing."""
-        for_one, varying = target.entity is not None, self._said.varying
+        said = self._said
+        # What is kept is one caller's own where its request said who that is, and the
+        # route does not share its responses.
+        for_one = said.private or (said.signed(request.headers) and not said.shared)
+        varying = said.told_apart_by
         if isinstance(made, Response):
             return built(made, for_one=for_one, varying=varying)
         if out is None:
@@ -288,12 +298,12 @@ class KeptRoute:
             # What was put on this request's response goes with it, as it would have.
             mine = [] if kept.built else headers_of(out)
             headers = without_a_body([*mine, *(kept.headers if again else ())])
-            return dressed(rebuilt(_NOT_MODIFIED, b"", headers), self._said, status, kept.etag)
+            return self._dressed(rebuilt(_NOT_MODIFIED, b"", headers), request, status, kept.etag)
         if isinstance(made, Response):
-            return dressed(made, self._said, status, kept.etag)
+            return self._dressed(made, request, status, kept.etag)
         if kept.built:
             sending = rebuilt(kept.status, kept.payload, kept.headers)
-            return dressed(sending, self._said, status, kept.etag)
+            return self._dressed(sending, request, status, kept.etag)
         # A value: FastAPI makes the response of it, with what is put on `out`.
         onto = cast("Response", out)
         if again:
@@ -301,12 +311,33 @@ class KeptRoute:
                 onto.headers.append(name, value)
             if kept.status:
                 onto.status_code = kept.status
-        dressed(onto, self._said, status, kept.etag)
+        self._dressed(onto, request, status, kept.etag)
         return kept.value if again else made
 
-    def _passed_on(self, made: object, out: Response | None, come: Come) -> object:
+    def _passed_on(
+        self, made: object, out: Response | None, request: Request, come: Come
+    ) -> object:
         """Hand on what an endpoint returned and nothing is kept of, saying how it was come by."""
         onto = made if isinstance(made, Response) else out
         if onto is not None:
-            dressed(onto, self._said, cache_status(come), None)
+            self._dressed(onto, request, cache_status(come), None)
         return made
+
+    @property
+    def credentials(self) -> tuple[str, ...]:
+        """The request headers the route's cache takes to say who a request is from."""
+        return self._said.credentials
+
+    def answers_for(self, varying: tuple[str, ...], *, private: bool) -> None:
+        """Have the route tell responses apart by these headers and by nothing else of a request.
+
+        For what stands in front of the route and has decided already which
+        requests may be answered from what is kept, as the middleware has.
+
+        Args:
+            varying: The request headers its responses depend on.
+            private: Whether every response is for one caller.
+        """
+        self._said = replace(
+            self._said, varying=varying, private=private, credentials=(), shared=True
+        )

@@ -7,7 +7,7 @@ import pytest
 from fastapi import Depends, FastAPI
 
 from paceapi import ConcurrencyLimit
-from paceapi.integrations.starlette import ConcurrencyMiddleware
+from paceapi.integrations.starlette import ConcurrencyLimitMiddleware
 from tests.integrations.test_held_places import Door, asking, until
 
 pytestmark = pytest.mark.anyio
@@ -50,7 +50,7 @@ async def test_a_place_on_a_route_is_taken_after_its_dependencies_have_run() -> 
 async def test_a_place_for_the_whole_app_is_taken_before_any_dependency_runs() -> None:
     pool, door, everything = Pool(), Door(), ConcurrencyLimit(1)
     app = an_app(pool, door, None)
-    app.add_middleware(ConcurrencyMiddleware, limit=everything)
+    app.add_middleware(ConcurrencyLimitMiddleware, limit=everything)
     three = asyncio.create_task(asking(app, *["/report"] * 3))
     await until(lambda: door.inside == 1 and everything.in_flight == 1)
     await asyncio.sleep(0.01)

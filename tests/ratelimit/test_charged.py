@@ -46,7 +46,7 @@ async def test_a_charge_is_counted_though_whoever_made_it_is_cancelled() -> None
     del charging
     gc.collect()  # nothing the caller held is keeping the count alive
     await let_through(slow)
-    left = await meter.take(0)
+    left = await meter.hit(0)
     assert left.remaining == 6  # the four were counted all the same
 
 

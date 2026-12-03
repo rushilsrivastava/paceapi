@@ -47,11 +47,11 @@ async def test_a_request_that_is_stopped_keeps_its_place_until_its_thread_is_don
     with pytest.raises(asyncio.CancelledError):
         await request
     assert reports.in_flight == 1
-    assert await reports.take() is None  # there is no place while the thread works on
+    assert await reports.acquire() is None  # there is no place while the thread works on
     finish.set()
     await until(lambda: reports.in_flight == 0)
     assert reports.in_flight == 0
-    place = await reports.take()
+    place = await reports.acquire()
     assert place is not None
     place.release()
 
@@ -68,9 +68,9 @@ async def test_a_thread_that_fails_lets_its_place_go_once() -> None:
         await cast("Callable[[], Awaitable[str]]", report)()
     await until(lambda: reports.in_flight == 0)
     assert reports.in_flight == 0
-    first = await reports.take()
+    first = await reports.acquire()
     assert first is not None
-    assert await reports.take() is None  # one place, and not one too many given back
+    assert await reports.acquire() is None  # one place, and not one too many given back
     first.release()
 
 

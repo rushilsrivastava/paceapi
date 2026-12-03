@@ -2,7 +2,7 @@
 
 This recipe shows how to structure caching for a multi-tenant application:
 
-- Isolate tenant data by `scope="tenant_id"` so one tenant can be invalidated in O(1) without affecting others.
+- Isolate tenant data by `entity="tenant_id"` so one tenant can be invalidated in O(1) without affecting others.
 - Use `release=` isolation for tenant data while keeping reference data (`plans`) persistent across deploys.
 - Serve expensive dashboard aggregates with `refresh_after=` and `stale=` so requests stay fast, and drain background refresh tasks cleanly on shutdown.
 
@@ -32,13 +32,13 @@ Declare explicit `key=` arguments and return types. `@tenants.cached` round-trip
 
 ## Routes and scoped invalidation
 
-Writes invalidate only what changed—a single resource (`settings`) or every cached value for one tenant (`tenants.scope(tenant_id).invalidate()`):
+Writes invalidate only what changed—a single resource (`settings`) or every cached value for one tenant (`tenants.entity(tenant_id).invalidate()`):
 
 ```python
 --8<-- "examples/multi_tenant_cache.py:routes"
 ```
 
-The routes omit authentication to stay on caching. `scope=` separates cache entries and is not access control: check that the caller may act on `tenant_id` before reading or writing.
+The routes omit authentication to stay on caching. `entity=` separates cache entries and is not access control: check that the caller may act on `tenant_id` before reading or writing.
 
 ## Key details
 

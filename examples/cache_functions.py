@@ -34,12 +34,12 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
 
     # Kept for each user and each page. The database is handed in on every call and
     # says nothing about what was asked for, so the key names the arguments that do.
-    @users.cached("orders", scope="user_id", key=("user_id", "page"))
+    @users.cached("orders", entity="user_id", key=("user_id", "page"))
     async def load_orders(db: Database, user_id: int, page: int = 1) -> list[Order]:
         return await db.page_of_orders(user_id, page)
 
     # Once this has returned, every page of that user's orders is out of date.
-    @users.invalidates("orders", scope="user_id")
+    @users.invalidates("orders", entity="user_id")
     async def place_order(db: Database, user_id: int, order: Order) -> Order:
         await db.add_order(user_id, order)
         return order

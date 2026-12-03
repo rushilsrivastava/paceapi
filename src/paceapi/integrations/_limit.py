@@ -14,6 +14,7 @@ from paceapi.errors import MissingKeyError
 from paceapi.integrations._checks import (
     check_cost,
     check_fits,
+    check_key,
     check_missing_key_policy,
     failure_statuses,
     is_failure,
@@ -103,7 +104,7 @@ class ConnectionLimit:
         if self.rates:
             check_fits(self._cost, self.rates)
         elif self._statuses is not None:
-            msg = "count='failures' needs a limit to count them against, such as '5/minute'."
+            msg = "count='failures' needs rates to count them against, such as '5/minute'."
             raise TypeError(msg)
 
     async def count(self, connection: HTTPConnection, scope: str) -> Counted | None:
@@ -144,7 +145,7 @@ class ConnectionLimit:
 
     def denied(self, decision: Decision) -> RateLimitExceeded:
         """The 429 for a request that a decision turned away."""
-        style = self.limiter.headers
+        style = self.limiter.header_style
         headers = {} if style is None else dict(style.headers(decision))
         return RateLimitExceeded(decision, headers=headers)
 
@@ -154,19 +155,33 @@ class ConnectionLimit:
         A denial is noted too. Its headers are what a caller should see even
         if the app answers the 429 in its own way.
         """
-        if self.limiter.headers is not None:
+        if self.limiter.header_style is not None:
             is_tightest_so_far(connection, decision)
 
-    def describe(self, connection: HTTPConnection, headers: MutableHeaders) -> None:
+    def describe(
+        self, connection: HTTPConnection, headers: MutableHeaders, decision: Decision
+    ) -> None:
         """Put on a response the headers of the tightest limit that counted its request.
 
         They replace any that are there, because a response object may be
-        one the app sends again and again.
+        one the app sends again and again. Where no limit counted the
+        request, as when a failed store let it through, those an earlier
+        request left there are taken off.
+
+        Args:
+            connection: The request.
+            headers: The response's headers.
+            decision: What this limit decided for the request.
         """
-        style = self.limiter.headers
+        style = self.limiter.header_style
+        if style is None:
+            return
         tightest = tightest_decision(connection)
-        if style is not None and tightest is not None:
+        if tightest is not None:
             headers.update(dict(style.headers(tightest)))
+            return
+        for name in style.headers(decision):
+            del headers[name]
 
 
 def _rates(rates: Sequence[object]) -> tuple[Rate, ...]:
@@ -179,6 +194,7 @@ def _rates(rates: Sequence[object]) -> tuple[Rate, ...]:
 
 def _connection_key(candidate: object) -> Key:
     """Refuse a key that could not be called with the connection alone."""
+    check_key(candidate)
     if not callable(candidate):
         msg = f"key must be a callable that names the caller, such as client_ip; got {candidate!r}."
         raise TypeError(msg)

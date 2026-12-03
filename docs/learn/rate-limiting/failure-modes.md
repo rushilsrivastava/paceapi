@@ -5,7 +5,7 @@ Network stores can time out or go down. `Limiter` isolates store failures so a R
 ## Default behavior
 
 - **Per-call timeout (`store_timeout=1.0`):** Store calls (including TCP/TLS connect) time out after 1 second.
-- **Fail open (`on_store_error="allow"`):** Requests that cannot be checked are allowed through.
+- **Fail open (`on_store_error="allow"`):** Requests that cannot be checked are allowed through. Their responses carry no rate limit headers, since nothing was counted.
 - **Circuit breaker (`store_cooldown=1.0`):** One or two isolated errors only affect those requests. Three consecutive failures open the circuit breaker: one probe request at a time tests the store with exponential backoff from `1/32`s up to `store_cooldown`, while concurrent requests bypass the store immediately without waiting. The first successful probe closes the circuit breaker.
 
 Note: a timed-out call may still have reached Redis and incremented the bucket.

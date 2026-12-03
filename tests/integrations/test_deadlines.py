@@ -16,8 +16,8 @@ from starlette.routing import Route
 from starlette.websockets import WebSocket
 
 from paceapi.traffic.concurrency import ConcurrencyLimit
+from paceapi.traffic.deadline import Deadline
 from paceapi.traffic.exceeded import DeadlineExceeded
-from paceapi.traffic.timeout import Deadline
 from tests.integrations.test_held_places import asking, until
 from tests.ratelimit.test_deadlines import passed
 
