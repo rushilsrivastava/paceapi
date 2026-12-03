@@ -12,7 +12,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from paceapi._headers import names_of_headers
 from paceapi.cache._http import directives
-from paceapi.integrations._callers import user_apart
+from paceapi.integrations._callers import scheme_headers, user_apart
 from paceapi.integrations._copies import Asking, Passing, Shared
 from paceapi.integrations._response_options import whole_bytes
 
@@ -187,6 +187,7 @@ class CoalescingMiddleware:
     ) -> None:
         self._app = app
         self._credentials = names_of_headers("credentials", credentials)
+        self._known = frozenset(name.lower() for name in self._credentials)
         # `Origin` always: an app that answers by it need not say so on a response to a
         # request that sent none, and a browser must not be handed that response.
         self._told_by = (*names_of_headers("vary", vary), *self._credentials, "origin", *_TERMS)
@@ -268,23 +269,29 @@ class CoalescingMiddleware:
                 del self._asking[what]
                 asking.decided.set_result(shared)
 
-        def unchanged() -> bool:
+        def also_by() -> tuple[str, ...] | None:
             # Asked when the response starts. Authentication that runs after this
             # middleware has signed the request in by then, or said what it may do,
             # and an endpoint may have signed it in or out: what was made for that
             # user is not for whoever matched the request as it came.
+            connection = HTTPConnection(scope)
             try:
-                return user_apart(HTTPConnection(scope)) == whose
+                same = user_apart(connection) == whose
             except Exception:  # noqa: BLE001 - a user's class is the app's, and can fail
                 # Who it is from now cannot be told. The response is not shared, and
                 # still goes to the caller it was made for.
-                return False
+                same = False
+            if not same:
+                return None
+            # The request has matched a route by now. A header that one of the route's
+            # security schemes reads says who a request is from, told of it or not.
+            return tuple(name for name in scheme_headers(connection) if name not in self._known)
 
         # An empty credential names nobody. A signed-in user is one caller without
         # one. What a request may do is not who it is from: two keys may do the same.
         for_one = whose[0] is not None or any(headers.get(name) for name in self._credentials)
         passing = Passing(
-            send, asking, decide, headers, for_one=for_one, most=self._most, unchanged=unchanged
+            send, asking, decide, headers, for_one=for_one, most=self._most, also_by=also_by
         )
         # Waited on from here, and from here whatever happens lets the waiting go.
         self._asking[what] = asking

@@ -6,6 +6,8 @@ from typing import Final, NamedTuple, cast
 
 from starlette.requests import HTTPConnection
 
+from paceapi.integrations._routes import matched
+
 
 class Caller(NamedTuple):
     """Who a request is from.
@@ -75,7 +77,25 @@ def user_apart(connection: HTTPConnection) -> tuple[object, tuple[str, ...]] | N
     return None if who is None else ((type(user), *who), allowed)
 
 
-def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) -> Caller:
+def scheme_headers(connection: HTTPConnection) -> tuple[str, ...]:
+    """The request headers the matched route's FastAPI security schemes read, in lower case.
+
+    Such a header says who a request is from, as `Authorization` does,
+    whether or not a cache was told of it. There are none for a request
+    that has matched no route yet, as in a middleware on its way in, and
+    none for a route that is not FastAPI's.
+    """
+    dependant: object = getattr(matched(connection.scope), "dependant", None)
+    if dependant is None:
+        return ()
+    from paceapi.integrations._security import headers_read  # noqa: PLC0415 - needs FastAPI
+
+    return headers_read(dependant)
+
+
+def caller(
+    request: HTTPConnection, credentials: Sequence[str], *, named: bool, unnamed: Sequence[str] = ()
+) -> Caller:
     """Work out who a request is from.
 
     A user's identity is added to what the credential headers carry, and
@@ -94,7 +114,14 @@ def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) 
         named: Whether the cache was told of those headers. Told, what
             they carry tells one caller from another. Not told, they say
             only that a request is from someone.
+        unnamed: The request headers that a security scheme of the route
+            reads and that are not among `credentials`. A request that
+            carries one is from someone, and nothing tells from whom.
     """
+    if any(name in request.headers for name in unnamed):
+        # Not added to what tells callers apart: which headers do that is the cache's
+        # to be told, once, and not for each route to find out.
+        return Caller(signed=True, apart=None, by_header=True)
     carried = tuple(tuple(request.headers.getlist(name)) for name in credentials)
     by_header = any(carried)
     user = signed_in_user(request)

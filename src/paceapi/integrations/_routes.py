@@ -32,6 +32,24 @@ def route_scope(connection: HTTPConnection) -> str:
     return f"{method} {_mount(scope, template)}{template}"
 
 
+def matched(scope: Mapping[str, object]) -> object:
+    """The route a request matched, as it stands where it was included, or `None`.
+
+    From FastAPI 0.137, a route that came with a router which was included
+    in another is left as it was declared, and what it amounts to where it
+    was included is recorded beside it: its response class and its
+    dependencies can be the including router's. That record has the
+    route's attributes under the names the route has them.
+    """
+    route = scope.get("route")
+    extras = scope.get("fastapi")
+    if isinstance(extras, Mapping):
+        included = cast("Mapping[str, object]", extras).get("effective_route_context")
+        if included is not None and getattr(included, "original_route", None) is route:
+            return included
+    return route
+
+
 def _template(scope: Mapping[str, object]) -> str | None:
     """The matched route's path as declared, with the prefix of every router it is in."""
     # Since FastAPI 0.137 a router's routes stay as they were declared, and the
