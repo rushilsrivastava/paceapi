@@ -185,8 +185,14 @@ def says_public(response: Response) -> bool:
     return "public" in directives(all_of(headers_of(response), "cache-control"))
 
 
-def dressed(
-    response: Response, said: Said, status: str, tag: str | None, *, signed: bool = False
+def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of its own
+    response: Response,
+    said: Said,
+    status: str,
+    tag: str | None,
+    *,
+    signed: bool = False,
+    timed: bool = True,
 ) -> Response:
     """Put on a response what the route says of it, and how this cache came by it.
 
@@ -196,7 +202,8 @@ def dressed(
     is from. On a route whose every response is for one caller, `private`
     is added and nothing is taken out.
     A response that is not kept is not said to be good for any length of
-    time. What the response varies by already is added to, never replaced:
+    time, and neither is one that is not `timed`. What the response varies
+    by already is added to, never replaced:
     by the headers that tell the route's responses apart, and for a signed
     request by the headers that say who it is from, so that a browser does
     not hand what it kept to a request that carries none.
@@ -207,12 +214,15 @@ def dressed(
         status: Its `Cache-Status`, as far as this cache goes.
         tag: Its entity tag, or `None` for a response that is not kept.
         signed: Whether its request said who it was from.
+        timed: Whether whoever receives it may be told how long to keep
+            it. Not a response for one caller whose request carries
+            nothing a cache further on could tell from the next caller's.
     """
     have = headers_of(response)
     controls = all_of(have, "cache-control")
     private = said.private or signed
     if not controls:
-        ours = said.cache_control if tag is not None else None
+        ours = said.cache_control if tag is not None and timed else None
         if private:
             ours = "private" if ours is None else f"private, {ours}"
         if ours is not None:

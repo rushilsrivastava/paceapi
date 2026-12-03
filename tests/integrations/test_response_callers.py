@@ -134,6 +134,11 @@ def behind_a_gateway(kept: Kept, user: type[Member] = Member) -> FastAPI:
         who: object = request.scope["user"]
         return {"secret_of": getattr(who, "name", None), "made": kept.called()}
 
+    @app.get("/timed")
+    @kept.pages.response("timed", client_ttl=30)
+    async def timed(request: Request) -> int:
+        return kept.called()
+
     @app.get("/catalog")
     @kept.pages.response("catalog", shared=True, client_ttl=30)
     async def catalog() -> int:
@@ -240,6 +245,23 @@ def test_a_user_is_told_from_another_by_identity_and_by_what_they_signed_in_with
         assert client.get("/me", headers=full).json()["made"] == 1
         assert client.get("/me", headers=less).json()["made"] == 2
         assert client.get("/me", headers=full).json()["made"] == 1
+
+
+def test_a_user_known_by_identity_alone_is_not_told_how_long_to_keep_a_response() -> None:
+    # A browser's cache tells requests apart by their headers, and no header names this
+    # user. Told to keep the response, it would show it to the next user of the browser.
+    kept = Kept()
+    with TestClient(behind_a_gateway(kept)) as client:
+        for _ in range(2):  # as it is made, and as it is sent from what is kept
+            alone = client.get("/timed", headers={"X-User": "ada"})
+            assert said(alone) == ["private"]
+            assert said(alone, "vary") == ["authorization", "cookie"]
+            carrying = client.get("/timed", headers={**GATEWAY, "X-User": "ada"})
+            assert said(carrying) == ["private", "max-age=30"]
+            assert said(client.get("/timed")) == ["max-age=30"]
+            # What a route shares is the same for the next user: it may be kept.
+            shared = client.get("/catalog", headers={"X-User": "ada"})
+            assert sorted(said(shared)) == ["max-age=30", "private"]
 
 
 @pytest.mark.parametrize("user", [Unnamed, Blank, Called, Described, Flagged])

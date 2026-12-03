@@ -210,6 +210,11 @@ class Decorating:
                 annotation or one that cannot be stored.
             client_ttl: Seconds the recipient of a response may cache it,
                 sent as `Cache-Control: max-age`. Independent of `ttl`.
+                Not sent to a caller known only by its authenticated
+                user, on a request that carries no credential header,
+                unless the route is `shared=True`: a browser's cache
+                could not tell that caller's requests from the next
+                user's.
             shared: Whether one copy is shared by every caller the route
                 admits, even though their requests are signed in.
             vary: Request headers the response depends on. They are part

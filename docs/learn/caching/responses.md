@@ -80,7 +80,7 @@ Trade-offs of per-caller copies:
     - **A session ID kept across logins:** If a session cookie keeps its value when a different user signs in, rotate it at login, or tell users apart on the route with `key=`.
     - **No credential header at all:** A caller identified only by a client TLS certificate or a peer address looks anonymous and shares the anonymous copy. Leave such routes uncached.
 
-    Starlette's `AuthenticationMiddleware` covers all three: the user it authenticates is part of the key, whatever headers the request carries.
+    Starlette's `AuthenticationMiddleware` covers all three in this cache: the user it authenticates is part of the key, whatever headers the request carries. A browser's cache is separate, and tells requests apart only by the headers in `Vary`. A response to a request that carries no credential header is therefore sent without `max-age`, and a session cookie that keeps its value across logins still has to be rotated at login.
 
     On plain Starlette, authenticate in a decorator above `@ns.response`. An endpoint that checks the caller in its own body is not run on a hit.
 
@@ -115,7 +115,7 @@ Responses are cached for the namespace's TTL unless the route passes `ttl=`:
 ## HTTP headers
 
 - **`ETag`:** Generated from content; matching `If-None-Match` requests receive `304 Not Modified` with an empty body.
-- **`Cache-Control`:** `client_ttl=` sets `max-age` independently of the server `ttl=`. Responses to signed-in requests add `private`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for signed-in requests.
+- **`Cache-Control`:** `client_ttl=` sets `max-age` independently of the server `ttl=`. Responses to signed-in requests add `private`. A caller known only by its Starlette user, on a request that carries no credential header, is not sent `max-age`, unless the route is `shared=True`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for signed-in requests.
     - Server invalidations cannot purge browser caches; only set `client_ttl=` to staleness you can tolerate.
 - **`Vary`:** Appends `vary=` headers to any existing `Vary` header, plus the credential headers on routes without `shared=True` and on any response to a signed-in request.
 - **`Cache-Status`** ([RFC 9211](https://www.rfc-editor.org/rfc/rfc9211)):

@@ -224,7 +224,8 @@ class KeptRoute:
         self, response: Response, request: Request, status: str, tag: str | None
     ) -> Response:
         """Put on a response what the route says of it, for the request it answers."""
-        signed = self._said.caller(request).signed
+        who = self._said.caller(request)
+        signed = who.signed
         if signed and not self._told_public and says_public(response):
             self._told_public = True
             say(
@@ -234,7 +235,10 @@ class KeptRoute:
                 "the caller does not check who is asking. This is logged once for each route.",
                 self._owner,
             )
-        return dressed(response, self._said, status, tag, signed=signed)
+        # Known by the app's own user alone, a request carries no header a browser's cache
+        # could tell from the next user's: told to keep the response, it would show it to them.
+        timed = self._said.shared or not signed or who.by_header
+        return dressed(response, self._said, status, tag, signed=signed, timed=timed)
 
     def _told_by(self, request: Request, given: dict[str, object]) -> str:
         """What tells one kept response of a route from another, in a few characters.

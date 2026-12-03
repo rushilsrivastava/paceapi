@@ -18,10 +18,14 @@ class Caller(NamedTuple):
             what the credential headers carry, and the user's identity.
             `None` for a signed request that nothing here tells from
             another caller's.
+        by_header: Whether the request carries a credential header. One
+            that carries none is known by its user alone, which a cache
+            further on cannot see: it tells requests apart by headers.
     """
 
     signed: bool
     apart: tuple[object, ...] | None
+    by_header: bool = False
 
 
 NOBODY: Final = Caller(signed=False, apart=())
@@ -57,13 +61,14 @@ def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) 
             only that a request is from someone.
     """
     carried = tuple(tuple(request.headers.getlist(name)) for name in credentials)
+    by_header = any(carried)
     user = signed_in_user(request)
-    if user is None and not any(carried):
+    if user is None and not by_header:
         return Caller(signed=False, apart=(carried, None))
     who = None if user is None else _identity(user)
-    if who is None and not (named and any(carried)):
-        return Caller(signed=True, apart=None)
-    return Caller(signed=True, apart=(carried, who))
+    if who is None and not (named and by_header):
+        return Caller(signed=True, apart=None, by_header=by_header)
+    return Caller(signed=True, apart=(carried, who), by_header=by_header)
 
 
 def _identity(user: object) -> str | None:

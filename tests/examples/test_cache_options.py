@@ -483,14 +483,22 @@ def test_a_user_starlette_authenticates_is_cached_a_response_of_their_own() -> N
     app.add_middleware(AuthenticationMiddleware, backend=Sessions())
     accounts = Cache().namespace("account", ttl=60)  # no `credentials=`
 
+    def signed_in(request: Request) -> str:
+        user: BaseUser = request.user
+        if not user.is_authenticated:
+            raise HTTPException(401, "Not signed in")
+        return user.identity
+
     @app.get("/usage")
     @accounts.response("usage")
-    async def usage(request: Request) -> dict[str, str]:
-        return await db.usage_of(request.user.identity)
+    async def usage(customer: Annotated[str, Depends(signed_in)]) -> dict[str, str]:
+        return await db.usage_of(customer)
 
     # --8<-- [end:authenticated-user]
     ada, grace = {"Authorization": "Bearer a1"}, {"Authorization": "Bearer g1"}
     with TestClient(app) as client:
+        assert client.get("/usage").status_code == 401
+        assert client.get("/usage", headers={"Authorization": "Bearer no"}).status_code == 401
         assert client.get("/usage", headers=ada).json()["customer"] == "ada"
         theirs = client.get("/usage", headers=grace)
         assert theirs.json()["customer"] == "grace"  # not what was cached for Ada
