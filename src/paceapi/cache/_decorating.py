@@ -122,7 +122,6 @@ class Decorating:
         entity: decorators.Entity | None = None,
         key: decorators.Key | None = None,
         ttl: float | None = None,
-        type: type[object] | None = None,
         client_ttl: float | None = None,
         shared: bool = False,
         vary: Sequence[str] = (),
@@ -171,16 +170,22 @@ class Decorating:
           own `public` is removed from it (logged once per route). An
           `HTTPException` the endpoint raises, and a request whose method
           is not in `methods`, are sent as they are.
-        - **What is cached:** For an endpoint that returns a `Response`,
-          its status, headers and body bytes, which are sent again
-          unchanged. Any other return value is stored as the endpoint's
-          return type, and FastAPI builds a response from it each time,
-          with what the endpoint set on its `Response` parameter.
+        - **What is cached:** The response's status, headers and body
+          bytes, which are sent again unchanged. For a FastAPI endpoint
+          that returns a value, that is the response FastAPI builds from
+          it: validated and serialized with the route's `response_model`
+          and `response_model_*` settings, with the route's status code
+          and response class. A cache hit validates and serializes
+          nothing. Headers a dependency set on the `Response` parameter,
+          such as a rate limit's, are sent with every response and are
+          not stored. A header the endpoint set on it is stored, and
+          replaces a dependency's header of the same name.
         - **What is not cached:** A response that is not successful, sets
           a cookie, is streamed, has a background task, sends `no-store`
           or `no-cache`, or depends on a request header that `vary` does
           not list. A response that sends `private` is cached only as one
-          caller's own copy.
+          caller's own copy. A cookie, a streamed body, a background task
+          and an unlisted `Vary` header are each logged once per route.
         - **Concurrent misses:** Requests that arrive together on a miss
           each call the endpoint.
         - **HTTP semantics:** Each response has an `ETag`, and a request
@@ -189,9 +194,9 @@ class Decorating:
           computed response, or `no-store` to bypass the cache for both
           reading and storing. `Cache-Status` reports what the cache did.
         - **Sync endpoints:** A sync `def` endpoint runs in a worker
-          thread, as it does under FastAPI. FastAPI's handling of its
-          result afterwards, such as response model validation, then runs
-          on the event loop and not in that thread.
+          thread, as it does under FastAPI. So does the validation of the
+          value it returned, unless the request bypassed the cache:
+          FastAPI then validates the value on the event loop.
 
         Args:
             resource: The resource the responses are stored under, for
@@ -207,8 +212,6 @@ class Decorating:
                 endpoint parameters.
             ttl: The TTL in seconds for a response. Defaults to the
                 namespace's.
-            type: The type the endpoint returns, when it has no return
-                annotation or one that cannot be stored.
             client_ttl: Seconds the recipient of a response may cache it,
                 sent as `Cache-Control: max-age`. Independent of `ttl`.
                 A signed-in request that carries no credential header
@@ -247,7 +250,6 @@ class Decorating:
             entity=entity,
             key=key,
             keep=here.keep("response", ttl),
-            kind=type,
             client_ttl=client_ttl,
             shared=shared,
             vary=vary,

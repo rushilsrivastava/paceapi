@@ -219,6 +219,7 @@ async def test_a_store_that_cannot_be_read_is_a_miss() -> None:
     assert await ada.get("profile", default="nothing") == "nothing"
     assert failures(recorder) == [("user", "42", "profile", "get", "the store cannot read")]
     assert isinstance(recorder.errors[0].error, ConnectionError)
+    assert recorder.errors[0].source == "store"
     assert recorder.told() == [("user", "42", "profile", "miss")]
 
 
@@ -272,6 +273,7 @@ async def test_a_change_the_store_could_not_make_is_an_error_for_whoever_asked(
         await changes[operation]()
     resource = None if operation == "purge" else "profile"
     assert failures(recorder) == [("user", "42", resource, operation, f"the store cannot {broken}")]
+    assert [failed.source for failed in recorder.errors] == ["store"]
     assert recorder.told() == []
 
 

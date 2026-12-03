@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, NamedTuple, final
 from starlette.datastructures import Headers
 from starlette.types import Message, Send
 
-from paceapi.integrations._kept_responses import all_of, may_be_kept, of_a_limit
+from paceapi.integrations._kept_responses import all_of, of_a_limit, refused
 
 if TYPE_CHECKING:
     import asyncio
@@ -129,7 +129,7 @@ def copy_of(start: Message, *, for_one: bool, most: int) -> Copy | None:
         or not (lengths[0].isascii() and lengths[0].isdigit())
         or int(lengths[0]) > most
         or "*" in depends_on
-        or not may_be_kept(start["status"], read, for_one=for_one, varying=depends_on)
+        or refused(start["status"], read, for_one=for_one, varying=depends_on) is not None
     ):
         return None
     # A rate limit's headers are about one request, and whoever waited was not counted.

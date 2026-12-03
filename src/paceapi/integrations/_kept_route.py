@@ -16,7 +16,7 @@ from paceapi._logs import say
 from paceapi.cache._checks import entity_text
 from paceapi.cache._declared import Chosen
 from paceapi.cache._handle import Handle
-from paceapi.cache._http import Come, asked, cache_status, etag, not_modified
+from paceapi.cache._http import Come, asked, cache_status, not_modified
 from paceapi.cache._kept import Kept, KeptResponses
 from paceapi.cache._keys import arguments
 from paceapi.cache._names import Place
@@ -30,19 +30,15 @@ from paceapi.integrations._kept_responses import (
     built,
     dressed,
     headers_of,
-    lasting,
-    may_be_kept,
     rebuilt,
     says_public,
     without_a_body,
 )
 from paceapi.integrations._response_options import SAFE
 from paceapi.integrations._routes import route_scope
+from paceapi.integrations._unkept import Refused, Unkept
 
 _NOT_MODIFIED: Final = 304
-
-_UNMADE: Final = object()
-"""In place of what an endpoint returned, where it was not called."""
 
 _SAID_OF_IT_ALL: Final = ("cache-control", "vary")
 """Headers that speak for a whole response, whoever put them on it."""
@@ -89,7 +85,6 @@ class KeptRoute:
         entity_of: Chosen | None,
         key_of: Callable[[dict[str, object]], str] | None,
         keep: float,
-        kind: type[object] | None,
         said: Said,
     ) -> None:
         self._handle = handle
@@ -102,10 +97,9 @@ class KeptRoute:
         self._entity_of = entity_of
         self._key_of = key_of
         self._keep = keep
-        self._kind = kind
-        self._inner = handle.how.serializer
-        self._codec = Codec(KeptResponses(self._inner), kind, handle.how.schema)
+        self._codec = Codec(KeptResponses(), None, handle.how.schema)
         self._said = said
+        self._unkept = Unkept(owner)
         self._told_public = False
         self._told_why = False
 
@@ -158,7 +152,12 @@ class KeptRoute:
         found = await target.look(where, self._codec)
         if found.there:
             there = cast("Kept", found.value)
-            return self._sent(there, request, out, "hit", ttl=found.fresh_for), None
+            # FastAPI leaves what is on `out` off a response the endpoint built itself. On
+            # one it makes, a header the endpoint set stands for whatever was there under
+            # its name: that is how a header is set, and both were not sent when it was made.
+            theirs = {name for name, _ in there.headers}
+            mine = [pair for pair in headers_of(out) if not there.built and pair[0] not in theirs]
+            return self._sent(there, request, mine, "hit", ttl=found.fresh_for), None
         return None, Asking(target, where, found.seen, "miss", who)
 
     async def keep(
@@ -171,28 +170,66 @@ class KeptRoute:
     ) -> object:
         """Keep what an endpoint made of a request, if it is to be kept, and answer with it.
 
+        A value the endpoint returned is made the response FastAPI would
+        make of it, and that response is kept and sent.
+
         Args:
             asking: What `look` gave for the request.
             made: What the endpoint returned.
             request: The request.
             out: The response FastAPI made for headers to be put on.
             before: What was on `out` before the endpoint ran.
+
+        Raises:
+            fastapi.exceptions.ResponseValidationError: If the endpoint
+                returned what its route's response model refuses.
         """
         if asking.target is None or asking.where is None:
             return self._passed_on(made, out, request, asking.come)
-        who = asking.who
-        if not self._said.shared and self._said.caller(request) != who:
+        who, said = asking.who, self._said
+        if not said.shared and said.caller(request) != who:
             # Signed in, or out, while the endpoint ran. Where the response would be kept
             # was settled before, for who the request was from then: it is not theirs.
             return self._passed_on(made, out, request, asking.come)
-        kept = self._to_keep(made, out, before, asking.target, signed=who.signed)
-        if kept is None:
-            return self._passed_on(made, out, request, asking.come)
+        # What is kept is one caller's own where its request said who that is, and the
+        # route does not share its responses.
+        for_one = said.private or (who.signed and not said.shared)
+        mine: Headers = ()
+        if isinstance(made, Response):
+            sending = made
+            kept = built(made, for_one=for_one, varying=said.told_apart_by)
+        else:
+            if out is None:
+                # Not called by FastAPI, and not a response: Starlette will say so.
+                return self._passed_on(made, None, request, asking.come)
+            from paceapi.integrations._rendered import rendered  # noqa: PLC0415 - needs FastAPI
+
+            sent = await rendered(request, made, out, is_async=self._is_async, owner=self._owner)
+            if sent is None:
+                return self._passed_on(made, out, request, asking.come)
+            sending = sent
+            # What the endpoint put on its response is kept with it. What was there before
+            # it ran was put there for this request alone, as a rate limit's is: it is not
+            # kept, but what is left of it that says whether to keep the response is heeded.
+            mine = headers_of(out)
+            kept = built(
+                sending,
+                for_one=for_one,
+                varying=said.told_apart_by,
+                also=[pair for pair in mine if pair not in before],
+                heeded=[pair for pair in mine if pair[0] in _SAID_OF_IT_ALL],
+                own=False,
+            )
+            sending.headers.raw.extend(out.headers.raw)  # as FastAPI does
+        if isinstance(kept, Refused):
+            self._unkept.tell(kept)
+            return self._passed_on(sending, None, request, asking.come)
         life = asking.target.how.spread(self._keep)
         stored = asking.seen is not None and await asking.target.backend.write(
             asking.where, self._codec.pack(kept), seen=asking.seen, ttl=life, must=False
         )
-        return self._sent(kept, request, out, asking.come, stored=stored, made=made)
+        mine = [pair for pair in mine if pair not in kept.headers]
+        return self._sent(kept, request, mine, asking.come, stored=stored, made=sending)
 
     def _for(self, request: Request, given: dict[str, object], *, on: bool) -> Handle | None:
         """The handle of whoever a request is about, or `None` for a request nothing is kept for.
@@ -279,85 +316,37 @@ class KeptRoute:
             return await cast("Awaitable[object]", self._endpoint(*args, **kwargs))
         return await run_in_threadpool(self._endpoint, *args, **kwargs)
 
-    def _to_keep(
-        self,
-        made: object,
-        out: Response | None,
-        before: Headers,
-        target: Handle,
-        *,
-        signed: bool,
-    ) -> Kept | None:
-        """What to keep of what an endpoint returned, or `None` to keep nothing."""
-        said = self._said
-        # What is kept is one caller's own where its request said who that is, and the
-        # route does not share its responses.
-        for_one = said.private or (signed and not said.shared)
-        varying = said.told_apart_by
-        if isinstance(made, Response):
-            return built(made, for_one=for_one, varying=varying)
-        if out is None:
-            return None  # not called by FastAPI, and not a response: Starlette will say so
-        # What the endpoint put on its response is sent again with the value. What was
-        # there before it ran was put there for this request alone, as a rate limit's
-        # is: it is not kept, but what it says of keeping the response is heeded.
-        added = tuple(pair for pair in headers_of(out) if pair not in before)
-        heeded = [*added, *(pair for pair in before if pair[0] in _SAID_OF_IT_ALL)]
-        status = cast("int | None", out.status_code) or 0
-        if not may_be_kept(status or 200, heeded, for_one=for_one, varying=varying):
-            return None
-        try:
-            payload = self._inner.dumps(made, self._kind)
-        except Exception as error:  # noqa: BLE001 - sent all the same, and told
-            about = (target.name, target.entity, self._resource)
-            target.backend.failed(about, "set", error, what="serializer")
-            return None
-        return Kept(status, lasting(added), etag(payload, weak=True), payload, made)
-
     def _sent(  # noqa: PLR0913 - how it was come by, in the header's own terms
         self,
         kept: Kept,
         request: Request,
-        out: Response | None,
+        mine: Headers,
         come: Come,
         *,
         stored: bool = False,
         ttl: float = 0.0,
-        made: object = _UNMADE,
-    ) -> object:
-        """Give FastAPI, or Starlette, what answers a request from what is kept.
+        made: Response | None = None,
+    ) -> Response:
+        """Answer a request with what is kept.
 
         Args:
             kept: The response as it is kept.
             request: The request.
-            out: The response FastAPI made for headers to be put on.
+            mine: What was put on this request's own response and is not
+                kept: FastAPI sends it with a response it makes itself.
             come: How the response was come by.
             stored: Whether one that was made has been kept.
             ttl: How long one that was kept has left.
-            made: What the endpoint returned just now, if it was called.
+            made: The response, if it was made just now.
         """
         status = cache_status(come, stored=stored, ttl=ttl)
-        again = made is _UNMADE or kept.built
         validators = request.headers.getlist("if-none-match")
         if request.method in SAFE and not_modified(validators, kept.etag):
-            # What was put on this request's response goes with it, as it would have.
-            mine = [] if kept.built else headers_of(out)
-            headers = without_a_body([*mine, *(kept.headers if again else ())])
+            headers = without_a_body([*kept.headers, *mine])
             return self._dressed(rebuilt(_NOT_MODIFIED, b"", headers), request, status, kept.etag)
-        if isinstance(made, Response):
-            return self._dressed(made, request, status, kept.etag)
-        if kept.built:
-            sending = rebuilt(kept.status, kept.payload, kept.headers)
-            return self._dressed(sending, request, status, kept.etag)
-        # A value: FastAPI makes the response of it, with what is put on `out`.
-        onto = cast("Response", out)
-        if again:
-            for name, value in kept.headers:
-                onto.headers.append(name, value)
-            if kept.status:
-                onto.status_code = kept.status
-        self._dressed(onto, request, status, kept.etag)
-        return kept.value if again else made
+        if made is None:
+            made = rebuilt(kept.status, kept.payload, [*kept.headers, *mine])
+        return self._dressed(made, request, status, kept.etag)
 
     def _passed_on(
         self, made: object, out: Response | None, request: Request, come: Come

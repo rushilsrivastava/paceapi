@@ -247,6 +247,7 @@ async def test_a_value_that_cannot_be_read_for_any_reason_is_a_miss_and_is_told(
     assert listening.outcomes == ["set", "miss"]
     (told,) = listening.errors
     assert (told.namespace, told.resource, told.operation) == ("thing", "it", "get")
+    assert told.source == "serializer"  # the store gave the bytes: it is not what failed
     assert isinstance(told.error, EOFError)
 
     async def make() -> object:

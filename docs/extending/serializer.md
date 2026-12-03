@@ -16,6 +16,8 @@ Pass it to a `Cache` (for every namespace) or to a single namespace:
 
 Full example: [`examples/serializer_compressed.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/serializer_compressed.py).
 
+A serializer applies to values: `@ns.cached`, `get`, `set` and `get_or_set`. A response cached by `@ns.response` or `ResponseCacheMiddleware` is stored as its body bytes and does not pass through the serializer, so a serializer that compresses or encrypts does not compress or encrypt cached responses.
+
 Compressed output is not text, so it cannot be stored through a Redis client created with `decode_responses=True` (see [Redis / Valkey](../learn/caching/first-steps.md#redis-valkey)).
 
 ## What is stored with each value

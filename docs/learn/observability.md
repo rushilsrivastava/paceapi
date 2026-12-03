@@ -85,6 +85,6 @@ With per-customer rates, leave the rate attribute off:
 
 `Cache(observers=[...])` accepts [`CacheObserver`][paceapi.observe.CacheObserver] instances implementing synchronous `on_cache` and `on_cache_error` (distinct method names so one observer class can monitor both a limiter and a cache).
 
-Events ([`CacheEvent`][paceapi.observe.CacheEvent], [`CacheErrorEvent`][paceapi.observe.CacheErrorEvent]) report `namespace`, `entity`, `resource`, and [`CacheOutcome`][paceapi.observe.CacheOutcome]. Compute hit rate per namespace using `hit / (hit + miss + stale)`; avoid indexing metrics by high-cardinality `entity` IDs.
+Events ([`CacheEvent`][paceapi.observe.CacheEvent], [`CacheErrorEvent`][paceapi.observe.CacheErrorEvent]) report `namespace`, `entity`, `resource`, and [`CacheOutcome`][paceapi.observe.CacheOutcome]. A `CacheErrorEvent` also reports the `operation` that failed and its `source`: the `store`, a `serializer`, or a cached `function` that failed in a background refresh. Compute hit rate per namespace using `hit / (hit + miss + stale)`; avoid indexing metrics by high-cardinality `entity` IDs.
 
 Note: `OTelObserver` currently instruments `Limiter` only, not `Cache`.

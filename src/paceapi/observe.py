@@ -131,6 +131,18 @@ under. `refresh` means a value could not be reloaded in the background
 while the existing one was being served.
 """
 
+type CacheErrorSource = Literal["store", "serializer", "function"]
+"""What failed when a cache reports a failure.
+
+- **`store`:** The store raised an error or did not answer within
+  `store_timeout`.
+- **`serializer`:** The store returned a value and the serializer raised
+  while reading it, or a background refresh computed a value and the
+  serializer raised while writing it.
+- **`function`:** A cached function raised when it was called in the
+  background to refresh a value. The operation is `refresh`.
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class CacheEvent:
@@ -159,9 +171,10 @@ class CacheErrorEvent:
       an event of its own.
     - **Changes:** A failed change is also raised to the caller that
       requested it.
-    - **`refresh`:** With this operation, a cached function failed when it
-      was called again in the background to refresh a value that was
-      expiring. No caller was waiting for that call, so this event is where
+    - **`refresh`:** With this operation, a value that was expiring could
+      not be refreshed in the background: the cached function raised, or
+      the serializer could not write the value it returned. `source` says
+      which. No caller was waiting for that call, so this event is where
       its error is reported.
 
     Attributes:
@@ -169,6 +182,7 @@ class CacheErrorEvent:
         entity: The entity within the namespace, or `None`.
         resource: The resource, or `None` for everything at that level.
         operation: The operation the cache was performing.
+        source: What failed: the store, a serializer, or a cached function.
         error: The exception that was raised.
     """
 
@@ -176,6 +190,7 @@ class CacheErrorEvent:
     entity: str | None
     resource: str | None
     operation: CacheOperation
+    source: CacheErrorSource
     error: Exception
 
 

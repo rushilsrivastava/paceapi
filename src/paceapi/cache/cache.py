@@ -67,7 +67,9 @@ class Cache:
         serializer: The serializer that converts values to bytes and back.
             Defaults to a
             [`JSONSerializer`][paceapi.cache.serializers.JSONSerializer].
-            A namespace can be given its own.
+            A namespace can be given its own. A response cached by
+            [`response`][paceapi.cache.namespace.Namespace.response] is
+            stored as its body bytes and does not pass through it.
         jitter: The maximum fraction of the TTL, from 0 up to but not
             including 1, by which the TTL of a computed value is randomly
             shortened: with 0.1, a value computed with a TTL of 600

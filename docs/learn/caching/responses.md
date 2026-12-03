@@ -86,24 +86,30 @@ Trade-offs of per-caller copies:
 
 ## What is cached
 
-- Returning a `Response` caches its status code, headers, and raw body bytes.
-- Returning a Python value/model caches the typed value; FastAPI renders the HTTP response on each hit. Values must match the declared return annotation strictly (or pass `type=` when using `response_model=` without an annotation); mismatches are served uncached and logged.
+A cached response is its status code, headers, and body bytes. A hit sends them again unchanged: nothing is validated or serialized.
 
-When the route declares its model with `response_model=` and the return annotation does not name it, pass `type=`:
+- Returning a `Response` caches that response.
+- Returning a Python value or model from a FastAPI endpoint caches the response FastAPI builds from it: validated and serialized with the route's `response_model=` and `response_model_*` settings, with the route's status code and response class. The endpoint's return annotation does not matter, and a value FastAPI cannot serialize is the same error as without the decorator.
 
 ```python
---8<-- "tests/examples/test_cache_options.py:response-type"
+--8<-- "tests/examples/test_cache_options.py:response-model"
 ```
+
+Headers a dependency sets on the `Response` parameter before the endpoint runs, such as rate limit headers, are sent with every response and are not stored. Headers the endpoint sets on it are stored with the response and replace a dependency's header of the same name. Headers that describe one request are never stored, whoever set them: rate limit headers, `Retry-After`, `Date`, `Age` and `Server`.
+
+A stored response has no schema fingerprint. After a response model changes, entries stored before the change are served in the old shape until their TTL ends, unless the cache has a [`release=`](deploys.md) or you raise the namespace's `schema=`.
 
 Responses are **not** cached if they:
 
 - Return a non-2xx or partial (`206`) status
 - Set `Set-Cookie`
-- Return a `StreamingResponse` or a `Response` with an attached `background` task
+- Return a `StreamingResponse`, a `FileResponse`, or a `Response` with an attached `background` task (also when the route's `response_class=` is one whose body is not in memory)
 - Emit `Cache-Control: no-store` or `no-cache`
 - Emit `Cache-Control: private`, unless the copy is one caller's own (a signed-in request on a route without `shared=True`)
 - Emit a `Vary` header referencing a request header absent from `vary=` (credential headers count on routes without `shared=True`)
 - Answer a request that was signed in or out while the endpoint ran, on a route without `shared=True`. Authenticate in a dependency, or in a decorator above `@ns.response`, so the caller is known before the cache is read
+
+A response that sets a cookie, has a body that is not in memory, has a background task, or has a `Vary` header that `vary=` does not list is logged at `WARNING` on the `paceapi` logger, once per route and reason, with the endpoint's name and what to change. A status that is not cached and the endpoint's own `no-store`, `no-cache`, `private` or `Vary: *` are not logged.
 
 Note: FastAPI `BackgroundTasks` parameters are not executed on cache hits—avoid attaching required per-request side effects to cached routes.
 

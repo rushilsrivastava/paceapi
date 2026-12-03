@@ -12,7 +12,7 @@ from paceapi.cache._http import Come, cache_status, vary
 from paceapi.cache.namespace import Namespace
 from paceapi.integrations._callers import signed_in_user
 from paceapi.integrations._held import Held, saying
-from paceapi.integrations._kept_responses import all_of, may_be_kept
+from paceapi.integrations._kept_responses import all_of, refused
 from paceapi.integrations._response_options import whole_bytes
 from paceapi.integrations._responses import route_of
 from paceapi.keys import Key, address_alone, resolve, takes_connection
@@ -263,9 +263,8 @@ class ResponseCacheMiddleware:
                 # Authenticated inside this middleware, after the request was looked
                 # for. Kept, what was made for that user would be sent to everyone.
                 return False
-            if start.get("trailers") or not may_be_kept(
-                start["status"], headers, for_one=whose is not None, varying=self._varying
-            ):
+            no = refused(start["status"], headers, for_one=whose is not None, varying=self._varying)
+            if start.get("trailers") or no is not None:
                 return False
             if any(
                 kind.partition(";")[0].strip().lower() == _EVENTS

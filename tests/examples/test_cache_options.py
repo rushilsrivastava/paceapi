@@ -251,7 +251,14 @@ async def test_an_observer_is_told_what_a_cache_did_and_when_its_store_failed(
             self.outcomes[event.namespace, event.outcome] += 1
 
         def on_cache_error(self, event: CacheErrorEvent) -> None:
-            logger.error("Cache %s failed in %s: %r", event.operation, event.namespace, event.error)
+            # `source` is what failed: the store, a serializer or a cached function.
+            logger.error(
+                "Cache %s failed on %s in %s: %r",
+                event.source,
+                event.operation,
+                event.namespace,
+                event.error,
+            )
 
     stats = CacheStats()
     cache = Cache(store, observers=[stats])
@@ -264,7 +271,7 @@ async def test_an_observer_is_told_what_a_cache_did_and_when_its_store_failed(
     with caplog.at_level(logging.ERROR, logger="myapp.cache"):
         await profile.get_or_set("profile", lambda: db.profile_of(1))  # loaded all the same
     said = [record.getMessage() for record in caplog.records if record.name == "myapp.cache"]
-    assert said == ["Cache get failed in user: ConnectionError('the store cannot read')"]
+    assert said == ["Cache store failed on get in user: ConnectionError('the store cannot read')"]
 
 
 @pytest.mark.anyio
@@ -507,36 +514,25 @@ def test_a_user_starlette_authenticates_is_cached_a_response_of_their_own() -> N
     assert db.reads == ["usage of ada", "usage of grace"]
 
 
-def test_a_route_given_a_type_keeps_what_its_annotation_does_not_say() -> None:
+def test_a_route_with_a_response_model_keeps_the_response_made_with_it() -> None:
     db, app = Database(), FastAPI()
     pages = Cache().namespace("page", ttl=60)
 
-    # --8<-- [start:response-type]
-    # The route declares its model with `response_model=`, and the endpoint's return
-    # annotation does not name it. `type=` says what the endpoint returns, so the value
-    # can be cached.
+    # --8<-- [start:response-model]
+    # The route declares its model with `response_model=`. The response FastAPI builds
+    # with it is cached, whatever the endpoint's return annotation says.
     @app.get("/articles/{article_id}", response_model=Article)
-    @pages.response("article", type=Article)
+    @pages.response("article")
     async def article(article_id: int) -> object:
-        return await db.article(article_id)
+        return {**(await db.article(article_id)).model_dump(), "draft": "not in the model"}
 
-    # --8<-- [end:response-type]
-
-    @app.get("/untyped/{article_id}", response_model=Article)
-    @pages.response("untyped")
-    async def untyped(article_id: int) -> object:
-        return await db.article(article_id)
+    # --8<-- [end:response-model]
 
     with TestClient(app) as client:
         made, again = client.get("/articles/7"), client.get("/articles/7")
-        assert made.json() == again.json() == {"id": 7, "title": "Tea"}
+        assert made.content == again.content == b'{"id":7,"title":"Tea"}'
         assert again.headers["cache-status"].startswith(HIT)
-        assert db.reads == ["article 7"]
-        # Without the type the model cannot be written as plain JSON, and nothing is cached.
-        assert [client.get("/untyped/8").json() for _ in range(2)] == [
-            {"id": 8, "title": "Tea"}
-        ] * 2
-    assert db.reads == ["article 7", "article 8", "article 8"]
+    assert db.reads == ["article 7"]
 
 
 def test_a_ttl_on_a_route_comes_before_the_namespaces() -> None:

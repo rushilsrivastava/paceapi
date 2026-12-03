@@ -406,7 +406,7 @@ async def test_a_lock_that_cannot_be_taken_or_let_go_is_never_the_callers_proble
     assert await cache.namespace("user").entity(1).get("profile") == 1
     (told,) = listening.errors
     assert (told.namespace, told.entity, told.resource) == ("user", "1", "profile")
-    assert told.operation == "lock"
+    assert (told.operation, told.source) == ("lock", "store")
     assert isinstance(told.error, ConnectionError)
 
 

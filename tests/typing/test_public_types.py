@@ -54,6 +54,7 @@ from paceapi.integrations.starlette import (
 from paceapi.keys import ConnectionKey, Key
 from paceapi.observe import (
     CacheErrorEvent,
+    CacheErrorSource,
     CacheEvent,
     CacheObserver,
     DecisionEvent,
@@ -265,11 +266,17 @@ def test_cache_events_have_the_documented_types() -> None:
         happened.outcome,
         Literal["hit", "miss", "stale", "set", "delete", "invalidate", "purge", "skip", "wait"],
     )
-    failed = CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))
+    failed = CacheErrorEvent(None, None, None, "purge", "store", ConnectionError("down"))
     assert_type(
         failed.operation,
         Literal["get", "set", "delete", "invalidate", "purge", "refresh", "lock"],
     )
+    assert_type(failed.source, Literal["store", "serializer", "function"])
+    source: CacheErrorSource = failed.source
+    assert source == "store"
+    # Every event says what failed: there is no default to take for the store.
+    with pytest.raises(TypeError):
+        CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     assert_type(failed.error, Exception)
     watcher = _as_cache_observer(_CacheWatcher())
     assert_type(Cache(observers=[watcher]), Cache)
@@ -742,13 +749,16 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
     # Who a response is for is not an option: it is the caller's own, or `shared`.
     with pytest.raises(TypeError):
         users.response("profile", private=True)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+    # Nor is a type: what is cached is the response that is sent, not a value of one.
+    with pytest.raises(TypeError):
+        users.response("profile", type=_Profile)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
     assert callable(users.response("catalog", shared=True))
     assert_type(Cache(ttl=60, credentials=["Authorization", "X-API-Key"]), Cache)
     # Naming none leaves signed-in requests uncached: that is the default.
     assert_type(Cache(ttl=60, credentials=None), Cache)
 
     # An endpoint that is not async is run in a thread, and what is given back is async.
-    @users.response("page", vary=["Accept-Language"], methods=["GET"], type=object)
+    @users.response("page", vary=["Accept-Language"], methods=["GET"])
     def page(request: Request) -> Response:
         return PlainTextResponse("hello")
 

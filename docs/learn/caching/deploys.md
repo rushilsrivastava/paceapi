@@ -26,7 +26,7 @@ Set `persistent=True` for data independent of application code (reference tables
 
 ## Automatic model schema fingerprinting
 
-Typed values include a fingerprint of their Pydantic JSON schema. Adding, removing, or changing a model field automatically changes the fingerprint, so old entries safely miss and recompute without manual cache clears. (Untyped JSON values have no schema fingerprint.)
+Typed values include a fingerprint of their Pydantic JSON schema. Adding, removing, or changing a model field automatically changes the fingerprint, so old entries safely miss and recompute without manual cache clears. (Untyped JSON values have no schema fingerprint. Neither do responses cached by `@ns.response`, which are stored as bytes: use `release=` or `schema=` for them.)
 
 ### Pydantic version upgrades
 

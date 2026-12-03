@@ -9,12 +9,10 @@ import functools
 from collections.abc import Sequence
 from typing import Final, cast
 
-from starlette.responses import Response
-
 from paceapi._headers import CREDENTIALS
 from paceapi._signatures import evaluated
 from paceapi.cache._checks import named, yes_or_no
-from paceapi.cache._declared import Entity, Key, chosen, keyed, one_entity, returned, typed
+from paceapi.cache._declared import Entity, Key, chosen, keyed, one_entity
 from paceapi.cache._decorators import AsyncFunction, EndpointDecorator
 from paceapi.cache._handle import Handle
 from paceapi.cache._http import cache_control
@@ -39,7 +37,6 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
     entity: Entity | None,
     key: Key | None,
     keep: float,
-    kind: type[object] | None,
     client_ttl: float | None,
     shared: bool,
     vary: Sequence[str],
@@ -72,9 +69,6 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
         owner: str = getattr(endpoint, "__name__", type(endpoint).__name__)
         own = evaluated(endpoint)
         an_endpoint(endpoint, own, owner)
-        declared = typed(kind) if kind is not None else returned(endpoint, owner)
-        if isinstance(declared, type) and issubclass(declared, Response):
-            declared = None  # the endpoint builds its responses, and their bytes are kept
         route = KeptRoute(
             handle,
             resource,
@@ -84,7 +78,6 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
             entity_of=None if entity is None else chosen("entity", entity, own, owner),
             key_of=None if key is None else keyed(key, own, owner),
             keep=keep,
-            kind=declared,
             said=said,
         )
 

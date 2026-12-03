@@ -19,6 +19,20 @@ from paceapi.cache._once import made_again, made_once
 from paceapi.cache._values import Codec, Keeping, lifetime
 
 
+def _written(codec: Codec, value: object, unwritten: list[Exception]) -> bytes:
+    """Write a value a function made, noting an error that is the serializer's.
+
+    Whoever waits for the value is handed the error either way. Where the
+    value was made behind a call, an observer is told which of the two
+    failed.
+    """
+    try:
+        return codec.pack(value)
+    except Exception as error:
+        unwritten.append(error)
+        raise
+
+
 class Found(NamedTuple):
     """What looking for a value came to.
 
@@ -155,9 +169,10 @@ class Handle:
         self, where: Place, codec: Codec, times: "Times", make: Callable[[], Awaitable[object]]
     ) -> object:
         """Get a value, making and keeping it first if there is none."""
+        unwritten: list[Exception] = []
 
         async def keep(seen: tuple[str, ...] | None) -> bytes:
-            made = codec.pack(await make())
+            made = _written(codec, await make(), unwritten)
             if seen is not None:
                 # Written under the tokens seen before the value was made, so that an
                 # invalidation in the meantime leaves it out of date and it is not
@@ -207,11 +222,16 @@ class Handle:
             # meantime finds it being seen to, and begins nothing.
             self.backend.refreshing.add(flying)
             lock = lock_name(where, seen) if times.lock else ""
-            self.backend.spawn(self._behind(where, flying, again, lock))
+            self.backend.spawn(self._behind(where, flying, again, lock, unwritten))
         return found.value
 
     async def _behind(
-        self, where: Place, flying: Flying, load: Callable[[], Awaitable[bytes]], lock: str
+        self,
+        where: Place,
+        flying: Flying,
+        load: Callable[[], Awaitable[bytes]],
+        lock: str,
+        unwritten: list[Exception],
     ) -> None:
         """Make a value again behind the call that was served the one running out.
 
@@ -219,7 +239,8 @@ class Handle:
         is told to the observers. `lock` names the store's lock to make it
         under, and is empty for none. A process that does not get the lock
         leaves the value to the one that did, and for a while does not ask
-        again.
+        again. `unwritten` is where `load` puts an error that is the
+        serializer's: any other is the function's.
         """
         held: str | None = ""
         try:
@@ -232,7 +253,8 @@ class Handle:
                     return
             await self.backend.flight.run(flying, load)
         except Exception as error:  # noqa: BLE001 - told, and the old value goes on
-            self.backend.not_refreshed(where, error)
+            refused = any(error is each for each in unwritten)
+            self.backend.not_refreshed(where, error, "serializer" if refused else "function")
         finally:
             self.backend.refreshing.discard(flying)
             if held:
