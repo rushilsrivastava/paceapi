@@ -12,7 +12,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from paceapi._headers import names_of_headers
 from paceapi.cache._http import directives
-from paceapi.integrations._callers import signed_in_user, user_apart
+from paceapi.integrations._callers import user_apart
 from paceapi.integrations._copies import Asking, Passing, Shared
 from paceapi.integrations._response_options import whole_bytes
 
@@ -34,6 +34,20 @@ _TERMS: Final = (
 What answers one such request, a 304 or a part, does not answer a request
 that asked without, and the whole thing does not answer one that asked with.
 """
+
+
+type _Whose = tuple[object, tuple[str, ...]]
+"""Who is signed in to a request and what it may do, as far as the app's authentication says."""
+
+
+def _its_own(headers: Headers) -> bool:
+    """Whether a request is to be answered by the app, whatever else is asked meanwhile."""
+    if headers.get("content-length", "0") != "0" or "transfer-encoding" in headers:
+        return True  # a GET with a body: what it asks for is not all in its headers
+    wants = directives(headers.getlist("cache-control"))
+    # It asks for an answer made for it. Not `max-age=0`, which a browser sends with
+    # every reload: a page that many reload at once is the case this is for.
+    return "no-cache" in wants or "no-store" in wants
 
 
 @final
@@ -126,6 +140,12 @@ class CoalescingMiddleware:
     - Anything that makes a response specific to one caller on its way
       out goes inside, where this middleware sees the result: sessions,
       and anything else that sets a cookie.
+    - A session that authentication reads is the exception. It goes
+      outside both: `SessionMiddleware`, then `AuthenticationMiddleware`,
+      then this. Each request's session cookie is then written from its
+      own session. A request that is sent a copy does not run the
+      endpoint, so a `GET` route that writes to the session is not one
+      to coalesce.
     - A limit that must count every request goes outside.
     - A concurrency limit goes inside: outside, a request that is only
       waiting holds a slot.
@@ -179,15 +199,22 @@ class CoalescingMiddleware:
         # A list of its own: what the app does to the request's headers afterwards does
         # not change what was asked.
         headers = Headers(raw=list(scope["headers"]))
-        what = self._asked_for(scope, headers)
-        if what is None or what in _ANSWERING.get():
-            # Its own to be answered. And an endpoint that asks its own app for the very
-            # request it is answering would wait for itself.
+        # Read once: what an app's user says of itself may not be there to be read again.
+        whose = None if _its_own(headers) else user_apart(HTTPConnection(scope))
+        if whose is None:
+            # Whom it is from, or what it may do, nothing here can tell: what is made
+            # for it could be handed to another, so it is this request's alone.
+            await self._app(scope, receive, send)
+            return
+        what = self._asked_for(scope, headers, whose)
+        if what in _ANSWERING.get():
+            # An endpoint that asks its own app for the very request it is answering
+            # would wait for itself.
             await self._app(scope, receive, send)
             return
         asking = self._asking.get(what)
         if asking is None:
-            await self._first(what, headers, scope, receive, send)
+            await self._first(what, scope, receive, send, whose=whose, headers=headers)
             return
         asking.waiting += 1
         try:
@@ -200,20 +227,8 @@ class CoalescingMiddleware:
             return
         await shared.to(send)
 
-    def _asked_for(self, scope: Scope, headers: Headers) -> tuple[object, ...] | None:
-        """What tells a request from every other, or `None` for one that is the app's alone."""
-        if headers.get("content-length", "0") != "0" or "transfer-encoding" in headers:
-            return None  # a GET with a body: what it asks for is not all in its headers
-        wants = directives(headers.getlist("cache-control"))
-        if "no-cache" in wants or "no-store" in wants:
-            # It asks for an answer made for it. Not `max-age=0`, which a browser sends
-            # with every reload: a page that many reload at once is the case this is for.
-            return None
-        whose = user_apart(HTTPConnection(scope))
-        if whose is None:
-            # Whom it is from, or what it may do, nothing here can tell: what is made
-            # for it could be handed to another, so it is this request's alone.
-            return None
+    def _asked_for(self, scope: Scope, headers: Headers, whose: _Whose) -> tuple[object, ...]:
+        """What tells a request from every other."""
         return (
             # What one event loop is waiting on cannot be waited on from another, as a
             # second thread's test client has: each loop's requests are among themselves.
@@ -231,12 +246,18 @@ class CoalescingMiddleware:
             *(tuple(headers.getlist(name)) for name in self._told_by),
         )
 
-    async def _first(
-        self, what: tuple[object, ...], headers: Headers, scope: Scope, receive: Receive, send: Send
+    async def _first(  # noqa: PLR0913 - a request, and what it was matched by
+        self,
+        what: tuple[object, ...],
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        *,
+        whose: _Whose,
+        headers: Headers,
     ) -> None:
         """Pass a request on to the app, and copy its response for whoever asks meanwhile."""
         asking = Asking(asyncio.get_running_loop().create_future())
-        self._asking[what] = asking
 
         def decide(shared: Shared | None) -> None:
             if not asking.decided.done():
@@ -244,8 +265,6 @@ class CoalescingMiddleware:
                 # longer in flight, whatever is still being sent of it.
                 del self._asking[what]
                 asking.decided.set_result(shared)
-
-        whose = user_apart(HTTPConnection(scope))
 
         def unchanged() -> bool:
             # Asked when the response starts. Authentication that runs after this
@@ -256,11 +275,12 @@ class CoalescingMiddleware:
 
         # An empty credential names nobody. A signed-in user is one caller without
         # one. What a request may do is not who it is from: two keys may do the same.
-        signed_in = signed_in_user(HTTPConnection(scope)) is not None
-        for_one = signed_in or any(headers.get(name) for name in self._credentials)
+        for_one = whose[0] is not None or any(headers.get(name) for name in self._credentials)
         passing = Passing(
             send, asking, decide, headers, for_one=for_one, most=self._most, unchanged=unchanged
         )
+        # Waited on from here, and from here whatever happens lets the waiting go.
+        self._asking[what] = asking
         mark = _ANSWERING.set(_ANSWERING.get() | {what})
         try:
             await self._app(scope, receive, passing.send)

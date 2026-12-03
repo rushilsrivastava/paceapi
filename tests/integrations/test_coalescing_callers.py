@@ -76,6 +76,22 @@ def a_site(
     return Starlette(routes=[Route(ME, me)], middleware=order)
 
 
+class Fickle(Member):
+    """A user whose identity is not there to be read the second time, as one loaded late may be."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.asked = 0
+
+    @property
+    def identity(self) -> str:
+        self.asked += 1
+        if self.asked == 2:
+            msg = "the session it was loaded in is closed"
+            raise RuntimeError(msg)
+        return f"member-{self.name}"
+
+
 class Staff(Member):
     """A member of staff, known by the number staff are given."""
 
@@ -310,3 +326,14 @@ async def test_where_coalescing_runs_first_what_was_made_under_a_scope_is_not_sh
     door.open.set()
     assert told([*await allowed, *await other]) == ["nobody: reports", "nobody: "]
     assert door.inside == 2
+
+
+async def test_who_a_request_is_from_is_read_once_to_match_it() -> None:
+    # Read again once the request was taken as the first, and failing there, it left
+    # every later request for the same thing waiting on one that had gone.
+    door = Door()
+    door.open.set()
+    app = a_site(door, first="authentication", backend=NamedByTheGateway(Fickle))
+    for _ in range(2):
+        (answer,) = await asyncio.wait_for(asking(app, ME, **from_("ada")), 1)
+        assert answer.text == "ada: authenticated"
