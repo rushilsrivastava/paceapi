@@ -130,7 +130,8 @@ class NamedByTheGateway(AuthenticationBackend):
 
     async def authenticate(self, conn: HTTPConnection) -> tuple[AuthCredentials, BaseUser] | None:
         name = conn.headers.get("x-user")
-        return (AuthCredentials(["authenticated"]), self._user(name)) if name else None
+        allowed = ["authenticated", *conn.headers.get("x-allowed", "").split()]
+        return (AuthCredentials(allowed), self._user(name)) if name else None
 
 
 def behind_a_gateway(kept: Kept, user: type[Member] = Member) -> FastAPI:
@@ -365,6 +366,72 @@ def test_a_request_signed_in_while_its_endpoint_ran_has_nothing_kept_of_its_resp
         assert client.get("/me").text == "for None, 2"
         # What is made for nobody is kept for anyone, as it was.
         assert client.get("/me").text == "for None, 2"
+
+
+def test_a_user_allowed_more_on_one_request_than_on_another_is_kept_a_copy_of_each() -> None:
+    # One user, signed in to read and signed in to administer. No header of the
+    # request's says which: what the app's authentication allows it does.
+    kept = Kept()
+    reads = {"X-User": "ada", "X-Allowed": "read"}
+    runs = {"X-User": "ada", "X-Allowed": "admin read"}
+    with TestClient(behind_a_gateway(kept)) as client:
+        assert client.get("/me", headers=reads).json()["made"] == 1
+        assert client.get("/me", headers=runs).json()["made"] == 2
+        assert client.get("/me", headers=reads).json()["made"] == 1
+        # Allowed the same, in whatever order it was said.
+        again = client.get("/me", headers={"X-User": "ada", "X-Allowed": "read admin"})
+        assert again.json()["made"] == 2
+
+
+class AllowedOddly(NamedByTheGateway):
+    """Authentication whose scopes are not text, as Starlette has them."""
+
+    def __init__(self, scopes: object) -> None:
+        super().__init__(Member)
+        self._scopes = scopes
+
+    async def authenticate(self, conn: HTTPConnection) -> tuple[AuthCredentials, BaseUser] | None:
+        found = await super().authenticate(conn)
+        if found is None:
+            return None
+        found[0].scopes = self._scopes  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue] - what is tested
+        return found
+
+
+@pytest.mark.parametrize("scopes", [[object()], "admin", ["read", 5]])
+def test_a_user_whose_scopes_are_not_text_is_not_one_the_cache_can_tell_from_another(
+    scopes: object,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Read as text, an object is where it is in memory: the next request's may be too.
+    kept, app = Kept(), FastAPI()
+    app.add_middleware(AuthenticationMiddleware, backend=AllowedOddly(scopes))
+
+    @app.get("/me")
+    @kept.pages.response("me")
+    async def me(request: Request) -> int:
+        return kept.called()
+
+    with TestClient(app) as client, caplog.at_level(logging.WARNING, logger="paceapi"):
+        made = [client.get("/me", headers={"X-User": "ada"}).json() for _ in range(2)]
+    assert made == [1, 2]
+    assert kept.watching.told == ["skip", "skip"]
+    assert ["scopes" in record.getMessage() for record in caplog.records] == [True]
+
+
+def test_a_user_with_no_scopes_at_all_is_told_from_another_by_identity() -> None:
+    kept, app = Kept(), FastAPI()
+    app.add_middleware(AuthenticationMiddleware, backend=AllowedOddly(None))
+
+    @app.get("/me")
+    @kept.pages.response("me")
+    async def me(request: Request) -> int:
+        return kept.called()
+
+    with TestClient(app) as client:
+        assert client.get("/me", headers={"X-User": "ada"}).json() == 1
+        assert client.get("/me", headers={"X-User": "grace"}).json() == 2
+        assert client.get("/me", headers={"X-User": "ada"}).json() == 1
 
 
 class PutsAUser:

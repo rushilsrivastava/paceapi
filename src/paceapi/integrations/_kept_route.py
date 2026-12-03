@@ -226,7 +226,8 @@ class KeptRoute:
                 "request headers your callers sign in with, such as "
                 'Cache(credentials=["Authorization", "Cookie"]), or use Starlette\'s '
                 "AuthenticationMiddleware with a user class whose identity is a string, an "
-                "integer or a UUID. To cache one response for every caller, pass "
+                "integer or a UUID, and with scopes that are strings. To cache one response "
+                "for every caller, pass "
                 "shared=True to @response. This is logged once for each route.",
                 self._owner,
             )

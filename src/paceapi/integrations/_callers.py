@@ -1,8 +1,8 @@
 """Who a request is from, as far as a route that keeps responses can tell."""
 
 import uuid
-from collections.abc import Sequence
-from typing import Final, NamedTuple
+from collections.abc import Iterable, Sequence
+from typing import Final, NamedTuple, cast
 
 from starlette.requests import HTTPConnection
 
@@ -15,9 +15,10 @@ class Caller(NamedTuple):
             credential header, or the app's authentication has a user
             for it.
         apart: What tells this caller's kept responses from another's:
-            what the credential headers carry, and the user's identity.
-            `None` for a signed request that nothing here tells from
-            another caller's.
+            what the credential headers carry, the user's identity, and
+            the scopes the app's authentication gave the request. `None`
+            for a signed request that nothing here tells from another
+            caller's.
         by_header: Whether the request carries a credential header. One
             that carries none is known by its user alone, which a cache
             further on cannot see: it tells requests apart by headers.
@@ -51,7 +52,9 @@ def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) 
 
     A user's identity is added to what the credential headers carry, and
     does not stand in for it: one user may hold two tokens that are not
-    allowed the same.
+    allowed the same. For the same reason the scopes the app's
+    authentication gave the request go with the identity: no header may
+    say what a request is allowed.
 
     Args:
         request: The request.
@@ -65,10 +68,32 @@ def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) 
     user = signed_in_user(request)
     if user is None and not by_header:
         return Caller(signed=False, apart=(carried, None))
-    who = None if user is None else _identity(user)
+    who = None if user is None else _known(request, user)
     if who is None and not (named and by_header):
         return Caller(signed=True, apart=None, by_header=by_header)
     return Caller(signed=True, apart=(carried, who), by_header=by_header)
+
+
+def _known(request: HTTPConnection, user: object) -> tuple[object, ...] | None:
+    """A user's identity and what the request is allowed, or `None` if either cannot be told."""
+    who, allowed = _identity(user), _scopes(request)
+    return None if who is None or allowed is None else (*who, allowed)
+
+
+def _scopes(request: HTTPConnection) -> tuple[str, ...] | None:
+    """The scopes the app's authentication gave a request, sorted, or `None` if they are not text.
+
+    One user may be signed in to read and signed in to administer, and
+    what is kept for the one is not the other's. Scopes that are not text
+    cannot be told apart: read as text, an object is where it is in
+    memory, which the next request's may be too.
+    """
+    scopes: object = getattr(request.scope.get("auth"), "scopes", None) or ()
+    if not isinstance(scopes, (list, tuple, set, frozenset)):
+        return None
+    given = tuple(cast("Iterable[object]", scopes))
+    texts = [scope for scope in given if isinstance(scope, str)]
+    return tuple(sorted(texts)) if len(texts) == len(given) else None
 
 
 def _identity(user: object) -> tuple[str, str] | None:

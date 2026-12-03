@@ -21,7 +21,7 @@ Response keys are derived from the HTTP request, not arbitrary endpoint paramete
 - HTTP method and declared route template
 - Path parameters and normalized query parameters (order-independent)
 - Request headers listed in `vary=`
-- For a signed-in request, the values of the credential headers and the Starlette user's identity, unless the route is `shared=True`
+- For a signed-in request, the values of the credential headers and the Starlette user's identity and scopes, unless the route is `shared=True`
 - Additional dependency values explicitly named via `key=`
 
 `key=` takes the names of endpoint arguments, or a function of them:
@@ -38,7 +38,7 @@ A cached response is never sent to a caller it was not made for. A request is si
 - **Signed in, caller unknown (default):** The request is not cached. The endpoint runs, and a warning is logged once per route.
 - **Signed in, caller known:** The request gets its own cached copy. The cache knows the caller in two cases:
     - **`Cache(credentials=[...])`:** You name the request headers your callers sign in with. Copies are keyed on a digest of those headers' values. This relies on the headers identifying the user (see the warning below).
-    - **Starlette authentication:** `AuthenticationMiddleware` has authenticated the request and the user's `identity` is a string, an integer or a UUID. No `credentials=` is needed. The identity is part of the key, in addition to the credential headers.
+    - **Starlette authentication:** `AuthenticationMiddleware` has authenticated the request and the user's `identity` is a string, an integer or a UUID. No `credentials=` is needed. The identity and the request's scopes (`request.auth.scopes`) are part of the key, in addition to the credential headers.
 - **`shared=True`:** One copy for every caller the route's dependencies admit. Use it when the response is the same for everyone.
 - **`Cache-Control: private`:** Sent on every response the endpoint returns to a signed-in request, on either kind of route and whether or not it was cached, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route). Two paths are not covered and are sent as they are: an `HTTPException` the endpoint raises, and a request whose method is not in `methods=`.
 - **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None`, the cache is bypassed. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
@@ -55,7 +55,7 @@ List every header a caller can sign in with. A request that carries none of them
 --8<-- "tests/examples/test_cache_options.py:credentials"
 ```
 
-With Starlette's `AuthenticationMiddleware`, the cache reads `request.user.identity` and needs no `credentials=`. Starlette's `BaseUser` does not define `identity`, so give your user class an `identity` property that returns a string, an integer or a UUID. A user without one is not cached:
+With Starlette's `AuthenticationMiddleware`, the cache reads `request.user.identity` and needs no `credentials=`. Starlette's `BaseUser` does not define `identity`, so give your user class an `identity` property that returns a string, an integer or a UUID. A user without one is not cached. The identity must be unique across the whole app: if IDs repeat between tenants, include the tenant in it.
 
 ```python
 --8<-- "tests/examples/test_cache_options.py:authenticated-user"
@@ -77,7 +77,7 @@ Trade-offs of per-caller copies:
     With `Cache(credentials=[...])`, copies are told apart by the values of those headers, not by who your app decides the user is. Two users who arrive with the same values share a copy:
 
     - **A gateway's own token:** If every request carries the same `Authorization` (a gateway or service token) and the user is named in another header, list that header: `Cache(credentials=["Authorization", "X-User-Id"])`.
-    - **A session ID kept across logins:** If a session cookie keeps its value when a different user signs in, rotate it at login, or tell users apart on the route with `key=`.
+    - **A session ID kept across logins:** If a session cookie keeps its value when a different user signs in, rotate it at login. `key=` separates the copies in this cache only: a browser both users share sends the same `Cookie` for each, and can reuse the first user's response while `client_ttl` lasts.
     - **No credential header at all:** A caller identified only by a client TLS certificate or a peer address looks anonymous and shares the anonymous copy. Leave such routes uncached.
 
     Starlette's `AuthenticationMiddleware` covers all three in this cache: the user it authenticates is part of the key, whatever headers the request carries. A browser's cache is separate, and tells requests apart only by the headers in `Vary`. A response to a signed-in request that carries no credential header is therefore sent `Cache-Control: private, no-store`, and a session cookie that keeps its value across logins still has to be rotated at login.
