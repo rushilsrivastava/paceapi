@@ -1,4 +1,4 @@
-"""A cache: where values are kept for a while."""
+"""A cache that stores values for a limited time: `Cache`."""
 
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -32,7 +32,7 @@ _ALL = (None, None, None)
 
 @final
 class Cache:
-    """Keep values for a while, so that they need not be worked out every time.
+    """Cache values so that they are not recomputed on every call.
 
     ```python
     cache = Cache()
@@ -42,86 +42,93 @@ class Cache:
     profile = await users.entity(42).get("profile")
     ```
 
-    A value lives under a namespace, an entity within it if there is one,
-    and a resource: `user` / `42` / `profile`. Every value has a time to
-    live, and is gone when it is up.
+    A value is addressed by a namespace, an optional entity within it, and
+    a resource: `user` / `42` / `profile`. Every value has a TTL, and
+    expires when it has passed.
 
-    A value is kept as JSON unless the cache or the namespace is given
-    another serializer: text, numbers, true and false, `None`, and lists
-    and dictionaries of those.
+    Values are stored as JSON (strings, numbers, booleans, `None`, and
+    lists and dictionaries of those) unless the cache or the namespace is
+    given another serializer.
+
+    A store failure is logged on the `paceapi` logger, at most once per
+    minute while it lasts, whether or not the cache has observers.
 
     Args:
-        store: Where the values are kept. Defaults to a
-            [`MemoryStore`][paceapi.stores.memory.MemoryStore] of its own,
-            which is not shared between processes.
-        ttl: How many seconds to keep a value when neither the call nor the
-            namespace says. With none of the three, setting a value is an
-            error.
-        clock: Where the time comes from. Give one to control time in
-            tests. Without one the store uses its own clock.
-        prefix: What every name this cache uses in the store starts with.
+        store: The store that holds the values. Defaults to a new
+            [`MemoryStore`][paceapi.stores.memory.MemoryStore], which is
+            not shared between processes.
+        ttl: The TTL in seconds for a value when neither the call nor the
+            namespace sets one. With none of the three, storing a value
+            raises an error.
+        clock: The time source. Pass one to control time in tests. By
+            default the store uses its own clock.
+        prefix: The prefix of every name this cache uses in the store.
             Two caches that share a store need different prefixes.
-        serializer: What turns values into bytes and back. Defaults to a
+        serializer: The serializer that converts values to bytes and back.
+            Defaults to a
             [`JSONSerializer`][paceapi.cache.serializers.JSONSerializer].
-            A namespace can have one of its own.
-        jitter: A fraction of its time to live, from 0 up to 1, that a
-            value which had to be made may be kept the less for, at
-            random: with 0.1, a value made for 600 seconds is kept for
-            between 540 and 600. Values made at the same moment then do
-            not all run out, and get made again, at the same moment. A
-            value that is `set` is kept for exactly what was said.
-        release: A name for this release of your app, such as the commit it
-            was built from. With one, a value is kept for the release that
-            made it: while two releases run side by side, as they do when
-            one is being replaced, neither reads what the other cached,
-            and nothing has to be cleared when a release goes out. An
-            invalidation by either still reaches both, and so does a
-            `set` or a `delete`, which says the data has changed: the
-            other release's value for that name is then a miss. The price
-            is a cache that starts empty with every release. A namespace made
-            with `persistent=True` is kept from one release to the next.
-        store_timeout: The longest one call to the store may take, in
-            seconds. A read that takes longer is a miss, and a change that
-            takes longer raises `TimeoutError`, though the store may have
-            made it all the same. `None` waits for as long as the store
-            takes. A purge is not timed.
-        lock_ttl: For values made with `lock=True`: how many seconds the
-            store's lock is held before it lets go of itself, in case the
-            process that took it is gone. Longer than such a value takes
-            to make.
-        lock_wait: For values made with `lock=True`: how many seconds a
-            caller waits for a value another process is making before it
-            makes it as well. Shorter than your callers are themselves
-            willing to wait: one that gives up first gets nothing.
-        enabled: Whether to cache at all. When false the store is never
-            touched: every value is made each time it is asked for, and
-            comes back as it would from the cache; nothing is kept, and
-            nothing is invalidated or removed. For running without the
-            store, and for tests. A change that is asked for meanwhile
-            (a `set`, a `delete`, an invalidation) is not forgotten: when
-            the cache is on again, everything it kept before is made out
-            of date before anything is read, so nothing the change would
-            have touched is served. Other processes that share the store
-            are told nothing until then.
-        observers: Told about everything the cache does, and every failure
-            of its store. Their methods are called synchronously. One that
-            raises is logged, and the call carries on.
-        credentials: The request headers that say who a request is from.
-            A route whose responses are kept with
-            [`response`][paceapi.cache.namespace.Namespace.response] keeps a
-            copy for each caller whose request carries one of them. What is
-            given takes the place of the two that are looked at otherwise.
-
-    A store that fails is logged on the `paceapi` logger, at most once a
-    minute while it lasts, whether or not anything observes the cache.
+            A namespace can be given its own.
+        jitter: The maximum fraction of the TTL, from 0 up to but not
+            including 1, by which the TTL of a computed value is randomly
+            shortened: with 0.1, a value computed with a TTL of 600
+            seconds is stored for between 540 and 600. Values computed at
+            the same moment then do not all expire, and get recomputed,
+            at the same moment. A value stored with `set` keeps its exact
+            TTL.
+        release: An identifier for this release of your app, such as the
+            commit it was built from. With one, a value is cached for the
+            release that computed it. While two releases run side by side,
+            as they do during a rolling deploy, neither reads what the
+            other cached, and nothing has to be cleared on deploy. An
+            invalidation by either release still applies to both, and so
+            does a `set` or a `delete`, which signals that the data has
+            changed: the other release's value for that name is then a
+            miss. The trade-off is a cache that starts empty with every
+            release. The values of a namespace created with
+            `persistent=True` are shared across releases.
+        store_timeout: The maximum time one store call may take, in
+            seconds. A read that exceeds it is a miss. A change that
+            exceeds it raises `TimeoutError`, although the store may
+            still have applied it. `None` waits for the store
+            indefinitely. The removal sweep of a purge is not timed; its
+            invalidation is.
+        lock_ttl: For values computed with `lock=True`: seconds the
+            store's lock is held before it expires on its own, in case
+            the process that acquired it is gone. Set it longer than such
+            a value takes to compute.
+        lock_wait: For values computed with `lock=True`: seconds a caller
+            waits for a value another process is computing before it
+            computes the value as well. Set it shorter than your callers
+            are themselves willing to wait: a caller that gives up first
+            gets nothing.
+        enabled: Whether caching is enabled. When false, the store is
+            never called: every value is computed each time it is
+            requested, and is returned in the same form as a cached
+            value; nothing is stored, invalidated or removed. Use it to
+            run without the store, and in tests. A change requested
+            meanwhile (a `set`, a `delete`, an invalidation) is not lost:
+            when the cache is enabled again, everything cached before is
+            invalidated before anything is read, so nothing the change
+            would have affected is served. Other processes that share the
+            store do not see the invalidation until then.
+        observers: Observers notified of every cache operation and every
+            store failure. Their methods are called synchronously. An
+            observer that raises is logged, and the call continues.
+        credentials: The request headers that carry a caller's
+            credentials. A route cached with
+            [`response`][paceapi.cache.namespace.Namespace.response]
+            stores a separate copy for each caller whose request carries
+            one of them. The list replaces the two default headers.
 
     Raises:
         TypeError: If the store or the serializer is a class instead of
-            an instance or is not one a cache can use, an observer's
-            methods are async, `credentials` is not a list of header names,
-            or an argument is of the wrong kind.
-        ValueError: If a time is not more than zero and finite, the prefix
-            or the release is empty, or the jitter is not from 0 up to 1.
+            an instance or is not a valid cache store or serializer, an
+            observer's methods are async, `credentials` is not a list of
+            header names, or an argument has the wrong type.
+        ValueError: If a duration is not greater than zero and finite, the
+            prefix or the release is empty, the jitter is not at least 0
+            and less than 1, or `credentials` holds something that could
+            not be a header's name.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and all but the store keyword-only
@@ -165,10 +172,11 @@ class Cache:
 
     @property
     def enabled(self) -> bool:
-        """Whether the cache is on. It can be changed at any time.
+        """Whether caching is enabled.
 
-        Setting it inside a [`disabled`][paceapi.cache.cache.Cache.disabled]
-        block takes effect when the block is over.
+        It can be set at any time. Setting it inside a
+        [`disabled`][paceapi.cache.cache.Cache.disabled] block takes effect
+        when the block exits.
         """
         return self._backend.enabled
 
@@ -178,15 +186,19 @@ class Cache:
 
     @contextmanager
     def disabled(self) -> Generator[None, None, None]:
-        """Switch the cache off for the length of a `with` block.
+        """Disable the cache for the duration of a `with` block.
 
-        Meant for tests that are not about caching. The cache is off for
-        the whole process, and not only for the task that opened the
-        block: every other task finds it off as well. Blocks can be
-        nested and can overlap, and the cache is on again when the last
-        of them is over, if it was on before. Not for use as a decorator
-        on an `async` function, where the block would be over before the
-        function had run.
+        Intended for tests that do not exercise caching.
+
+        - **Process-wide:** The cache is disabled for the whole process,
+          not only for the task that entered the block: every other task
+          sees it disabled as well.
+        - **Nesting:** Blocks can be nested and can overlap. The cache is
+          enabled again when the last block exits, if it was enabled
+          before.
+        - **Not a decorator for `async` functions:** As a decorator on an
+          `async` function, the block would exit before the function had
+          run.
         """
         self._backend.switch.blocks += 1
         try:
@@ -204,33 +216,37 @@ class Cache:
         jitter: float | None = None,
         persistent: bool = False,
     ) -> Namespace:
-        """Get the handle for a namespace. Getting it twice gives the same place.
+        """Return a handle to a namespace.
+
+        Calling it twice with the same name returns handles to the same
+        namespace.
 
         Args:
             name: The namespace's name, such as `"user"`.
-            ttl: How many seconds to keep this namespace's values when the
-                call does not say. Defaults to the cache's.
-            serializer: What turns this namespace's values into bytes and
-                back. Defaults to the cache's.
-            schema: A number to raise when what this namespace's values
-                mean has changed and nothing else would show it. Values
-                kept under another number are misses, and are replaced as
-                they are set again. Every handle for the namespace has to
-                be given the same one.
-            jitter: The fraction of its time to live that a value made in
-                this namespace may be kept the less for. Defaults to the
-                cache's.
-            persistent: Whether this namespace's values are kept from one
-                release to the next, when the cache has a `release`. For
-                values that every release reads the same way, and that are
-                worth more than a cold start.
+            ttl: The TTL in seconds for this namespace's values when the
+                call sets none. Defaults to the cache's.
+            serializer: The serializer that converts this namespace's
+                values to bytes and back. Defaults to the cache's.
+            schema: A version number to raise when the meaning of this
+                namespace's values has changed and nothing else would
+                detect it. Values stored under another number are misses,
+                and are replaced as they are stored again. Every handle
+                to the namespace must be given the same number.
+            jitter: The maximum fraction of the TTL by which the TTL of a
+                value computed in this namespace is randomly shortened.
+                Defaults to the cache's.
+            persistent: Whether this namespace's values are shared across
+                releases, when the cache has a `release`. Use it for
+                values that every release reads the same way, and that
+                are worth more than a cold start on every deploy.
 
         Raises:
-            TypeError: If the name is not text, the time to live is not a
-                number, the serializer is not one, or the schema number is
-                not a whole number.
-            ValueError: If the name is empty, the time to live is not more
-                than zero and finite, or the jitter is not from 0 up to 1.
+            TypeError: If the name is not a string, the TTL is not a
+                number, the serializer is not a serializer, or the schema
+                number is not an integer.
+            ValueError: If the name is empty, the TTL is not greater than
+                zero and finite, or the jitter is not at least 0 and less
+                than 1.
         """
         chosen = self._serializer if serializer is None else serializer
         a_serializer(chosen)
@@ -244,39 +260,41 @@ class Cache:
         return Namespace(Handle(self._backend, named("namespace", name), None, how))
 
     async def invalidate(self) -> None:
-        """Make everything in this cache stale, in one step.
+        """Invalidate everything in this cache, in a single step.
 
-        Nothing is removed from the store. What was cached can no longer be
-        read, and is replaced as values are set again or runs out its time.
+        Nothing is removed from the store. Existing entries can no longer
+        be read, and are replaced as values are stored again or expire by
+        TTL.
 
         Raises:
-            Exception: Whatever the store raised, if it could not do it.
+            Exception: The store's error, if the invalidation failed.
         """
         done = await self._backend.replace(cache_token(self._backend.prefix), _ALL, "invalidate")
         self._backend.tell(_ALL, "invalidate" if done else "skip")
 
     async def drain(self) -> None:
-        """Wait for every value that is being loaded behind a call that has returned.
+        """Wait for every background refresh that is still running.
 
         A cached function with `stale=` or `refresh_after=` serves a value
-        that is running out and loads the next one behind it. Call this
-        when the app shuts down, to let those finish, and in tests, before
-        looking at what they did.
+        that is expiring and loads its replacement in the background,
+        after the call has returned. Call this at app shutdown, so that
+        those refreshes finish, and in tests, before asserting on their
+        effects.
         """
         await self._backend.drain()
 
     async def purge(self) -> int:
-        """Invalidate everything in this cache, and remove it from the store.
+        """Invalidate everything in this cache and remove it from the store.
 
-        The removing is housekeeping, for when the room is wanted back:
-        after `invalidate()` alone nothing stale can be read. A store with
-        a great many values works through them in steps.
+        Removal only reclaims store memory: after `invalidate()` alone, no
+        stale value can be read. A store with many values removes them
+        incrementally.
 
         Returns:
-            How many values were removed.
+            The number of values removed.
 
         Raises:
-            Exception: Whatever the store raised, if it could not do it.
+            Exception: The store's error, if the purge failed.
         """
         if not await self._backend.replace(cache_token(self._backend.prefix), _ALL, "purge"):
             self._backend.tell(_ALL, "skip")

@@ -117,8 +117,7 @@ type CacheOutcome = Literal[
 - **`purge`:** It invalidated everything at some level and removed it from
   the store.
 - **`skip`:** It bypassed a call, because there was no entity to cache a
-  value for, because a request carried a credential on a route that is
-  cached for every caller, or because the cache was disabled.
+  value for, or because the cache was disabled.
 - **`wait`:** It was to compute a value under the store's lock, found
   another process holding the lock, and waited.
 """
