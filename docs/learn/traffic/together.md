@@ -19,7 +19,8 @@ Because `app.add_middleware()` wraps outer layers last, read the block above **b
 ```
 Client
   → CORSMiddleware (if used)
-  → Auth middleware (if LoadShedding priority reads authenticated user)
+  → SessionMiddleware (only if authentication reads the session)
+  → AuthenticationMiddleware (if used)
   → LoadSheddingMiddleware
   → DeadlineMiddleware
   → RateLimitMiddleware
@@ -30,7 +31,7 @@ Client
   → App & route decorators
 ```
 
-Full example: [`examples/traffic_together.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/traffic_together.py) (every ordering property below is verified by `tests/examples/test_traffic_examples.py`).
+Full example: [`examples/traffic_together.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/traffic_together.py) (the ordering properties below are verified by `tests/examples/test_traffic_examples.py`, and the authentication order by `tests/examples/test_traffic_options.py`).
 
 ## Rationale for each layer
 
@@ -38,8 +39,11 @@ Full example: [`examples/traffic_together.py`](https://github.com/rushilsrivasta
 2. **`DeadlineMiddleware` outside all waiting layers:** covers time spent waiting on rate-limit stores, coalescing leaders, and concurrency queues so queued requests still time out with `504` on schedule.
 3. **`RateLimitMiddleware` outside coalescing and response caching:** ensures every inbound request is counted against the caller's rate limit, even when served from cache or coalesced.
 4. **`CoalescingMiddleware` outside `ResponseCacheMiddleware` and `ConcurrencyLimitMiddleware`:** coalesced callers never consume concurrency slots, and concurrent cache misses perform a single cache lookup, app execution, and cache write.
-5. **Session / cookie middleware inside `CoalescingMiddleware`:** ensures `Set-Cookie` is visible to coalescing, so a response that sets a cookie is never shared. Callers identified by any header other than `Authorization` or `Cookie` must be listed in [`credentials=`](coalescing.md#request-matching-rules).
-6. **`ConcurrencyLimitMiddleware` innermost:** protects downstream resources (DB pools, worker capacity) directly in front of the app.
+5. **Starlette's `AuthenticationMiddleware` outside `CoalescingMiddleware`:** the signed-in user and the request's scopes are known when a request is matched, so a user's requests coalesce only with that user's own ([Signed-in users](coalescing.md#signed-in-users)). Outermost, it also serves a load shedder whose `priority` reads the user.
+6. **Session / cookie middleware inside `CoalescingMiddleware`:** ensures `Set-Cookie` is visible to coalescing, so a response that sets a cookie is never shared. Callers identified by any header other than `Authorization` or `Cookie` must be listed in [`credentials=`](coalescing.md#request-matching-rules).
+
+    **Exception — authentication that reads the session:** an authentication backend that reads `request.session` needs `SessionMiddleware` to run first, so `SessionMiddleware` goes outside `AuthenticationMiddleware`, and both outside `CoalescingMiddleware`. Each request's session cookie is then written from its own session, after coalescing, and is never shared. A coalesced request does not run the endpoint, so its cookie carries the session as it arrived and can overwrite what the endpoint wrote for the leader: do not coalesce a `GET` route that writes to the session ([Scoping to specific routes](coalescing.md#scoping-to-specific-routes)).
+7. **`ConcurrencyLimitMiddleware` innermost:** protects downstream resources (DB pools, worker capacity) directly in front of the app.
 
 ## Always-answered routes
 

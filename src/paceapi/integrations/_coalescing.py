@@ -7,10 +7,12 @@ from contextvars import ContextVar
 from typing import Final, final
 
 from starlette.datastructures import Headers
+from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from paceapi._headers import names_of_headers
 from paceapi.cache._http import directives
+from paceapi.integrations._callers import user_apart
 from paceapi.integrations._copies import Asking, Passing, Shared
 from paceapi.integrations._response_options import whole_bytes
 
@@ -32,6 +34,20 @@ _TERMS: Final = (
 What answers one such request, a 304 or a part, does not answer a request
 that asked without, and the whole thing does not answer one that asked with.
 """
+
+
+type _Whose = tuple[object, tuple[str, ...]]
+"""Who is signed in to a request and what it may do, as far as the app's authentication says."""
+
+
+def _its_own(headers: Headers) -> bool:
+    """Whether a request is to be answered by the app, whatever else is asked meanwhile."""
+    if headers.get("content-length", "0") != "0" or "transfer-encoding" in headers:
+        return True  # a GET with a body: what it asks for is not all in its headers
+    wants = directives(headers.getlist("cache-control"))
+    # It asks for an answer made for it. Not `max-age=0`, which a browser sends with
+    # every reload: a page that many reload at once is the case this is for.
+    return "no-cache" in wants or "no-store" in wants
 
 
 @final
@@ -56,7 +72,7 @@ class CoalescingMiddleware:
     a similar conditional header, or asks for a part with `Range`, does
     not coalesce with one that does not.
 
-    - **Callers are identified only by the headers in `credentials`:**
+    - **Callers are identified by the headers in `credentials`:**
       Callers your app distinguishes by those headers never receive one
       another's responses. If it distinguishes them by anything else,
       such as an `X-API-Key` header or the `X-Forwarded-For` a proxy
@@ -65,6 +81,20 @@ class CoalescingMiddleware:
       by something outside the headers, such as a client certificate or
       the peer address of the connection, is not distinguished here: do
       not coalesce such routes.
+    - **A signed-in user receives only that user's responses:** This
+      applies to the user and the scopes Starlette's
+      `AuthenticationMiddleware` sets. Where it runs outside this
+      middleware, two requests match only when it gave both the same
+      user and the same scopes. A request from a user whose `identity`
+      is not a string, an integer or a UUID, or whose scopes are not
+      strings, always reaches the app. The `identity` must be unique
+      across the whole app: if IDs repeat between tenants, include the
+      tenant in it. Where it runs inside this
+      middleware, requests are matched on their headers alone, and a
+      response made for a signed-in user is not shared. A request that
+      would have been signed in can still receive a response made for
+      nobody, and a middleware between the two that copies the scope
+      hides the user: put authentication outside.
     - **Waiters do not run the app:** A waiting request does not reach
       the route's dependencies or a limit on the route, which counts
       only the one request that reached it. Per-request response headers,
@@ -81,10 +111,13 @@ class CoalescingMiddleware:
     - **Only a response the response cache would store is shared:** It
       must be successful, set no cookie, and carry neither `no-store` nor
       `no-cache`, nor `private` unless the request carried one of the
-      `credentials`. It must declare its length in `Content-Length` and
-      be no longer than `max_body`: a response without `Content-Length`
-      is treated as a stream. If its own `Vary` lists request headers, a
-      copy goes only to a request with the same values in those headers.
+      `credentials` or is from a signed-in user. It must be for the user
+      the request was matched as: one from an endpoint that signs the
+      request in or out is not shared. It must declare its length in
+      `Content-Length` and be no longer than `max_body`: a response
+      without `Content-Length` is treated as a stream. If its own `Vary`
+      lists request headers, a copy goes only to a request with the same
+      values in those headers.
     - **Waiting on an unshared response is wasted latency:** The waiter
       waits until the leader starts its response, then calls the app
       itself. So does every waiter when the leader fails, or is
@@ -104,9 +137,17 @@ class CoalescingMiddleware:
     **Middleware order:** Middleware outside this one sees every request.
     Middleware inside sees one request of each coalesced group.
 
+    - Starlette's `AuthenticationMiddleware` goes outside, so that the
+      user is known when a request is matched.
     - Anything that makes a response specific to one caller on its way
       out goes inside, where this middleware sees the result: sessions,
       and anything else that sets a cookie.
+    - A session that authentication reads is the exception. It goes
+      outside both: `SessionMiddleware`, then `AuthenticationMiddleware`,
+      then this. Each request's session cookie is then written from its
+      own session. A request that is sent a copy does not run the
+      endpoint, so a `GET` route that writes to the session is not one
+      to coalesce.
     - A limit that must count every request goes outside.
     - A concurrency limit goes inside: outside, a request that is only
       waiting holds a slot.
@@ -160,15 +201,22 @@ class CoalescingMiddleware:
         # A list of its own: what the app does to the request's headers afterwards does
         # not change what was asked.
         headers = Headers(raw=list(scope["headers"]))
-        what = self._asked_for(scope, headers)
-        if what is None or what in _ANSWERING.get():
-            # Its own to be answered. And an endpoint that asks its own app for the very
-            # request it is answering would wait for itself.
+        # Read once: what an app's user says of itself may not be there to be read again.
+        whose = None if _its_own(headers) else user_apart(HTTPConnection(scope))
+        if whose is None:
+            # Whom it is from, or what it may do, nothing here can tell: what is made
+            # for it could be handed to another, so it is this request's alone.
+            await self._app(scope, receive, send)
+            return
+        what = self._asked_for(scope, headers, whose)
+        if what in _ANSWERING.get():
+            # An endpoint that asks its own app for the very request it is answering
+            # would wait for itself.
             await self._app(scope, receive, send)
             return
         asking = self._asking.get(what)
         if asking is None:
-            await self._first(what, headers, scope, receive, send)
+            await self._first(what, scope, receive, send, whose=whose, headers=headers)
             return
         asking.waiting += 1
         try:
@@ -181,15 +229,8 @@ class CoalescingMiddleware:
             return
         await shared.to(send)
 
-    def _asked_for(self, scope: Scope, headers: Headers) -> tuple[object, ...] | None:
-        """What tells a request from every other, or `None` for one that is the app's alone."""
-        if headers.get("content-length", "0") != "0" or "transfer-encoding" in headers:
-            return None  # a GET with a body: what it asks for is not all in its headers
-        wants = directives(headers.getlist("cache-control"))
-        if "no-cache" in wants or "no-store" in wants:
-            # It asks for an answer made for it. Not `max-age=0`, which a browser sends
-            # with every reload: a page that many reload at once is the case this is for.
-            return None
+    def _asked_for(self, scope: Scope, headers: Headers, whose: _Whose) -> tuple[object, ...]:
+        """What tells a request from every other."""
         return (
             # What one event loop is waiting on cannot be waited on from another, as a
             # second thread's test client has: each loop's requests are among themselves.
@@ -201,15 +242,24 @@ class CoalescingMiddleware:
             # As it was sent, where the server says: an app can tell `a%2Fb` from `a/b`.
             scope.get("raw_path"),
             scope.get("query_string", b""),
+            # The user and the scopes the app's authentication has for it, where that
+            # ran before this.
+            whose,
             *(tuple(headers.getlist(name)) for name in self._told_by),
         )
 
-    async def _first(
-        self, what: tuple[object, ...], headers: Headers, scope: Scope, receive: Receive, send: Send
+    async def _first(  # noqa: PLR0913 - a request, and what it was matched by
+        self,
+        what: tuple[object, ...],
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        *,
+        whose: _Whose,
+        headers: Headers,
     ) -> None:
         """Pass a request on to the app, and copy its response for whoever asks meanwhile."""
         asking = Asking(asyncio.get_running_loop().create_future())
-        self._asking[what] = asking
 
         def decide(shared: Shared | None) -> None:
             if not asking.decided.done():
@@ -218,9 +268,26 @@ class CoalescingMiddleware:
                 del self._asking[what]
                 asking.decided.set_result(shared)
 
-        # An empty credential names nobody.
-        for_one = any(headers.get(name) for name in self._credentials)
-        passing = Passing(send, asking, decide, headers, for_one=for_one, most=self._most)
+        def unchanged() -> bool:
+            # Asked when the response starts. Authentication that runs after this
+            # middleware has signed the request in by then, or said what it may do,
+            # and an endpoint may have signed it in or out: what was made for that
+            # user is not for whoever matched the request as it came.
+            try:
+                return user_apart(HTTPConnection(scope)) == whose
+            except Exception:  # noqa: BLE001 - a user's class is the app's, and can fail
+                # Who it is from now cannot be told. The response is not shared, and
+                # still goes to the caller it was made for.
+                return False
+
+        # An empty credential names nobody. A signed-in user is one caller without
+        # one. What a request may do is not who it is from: two keys may do the same.
+        for_one = whose[0] is not None or any(headers.get(name) for name in self._credentials)
+        passing = Passing(
+            send, asking, decide, headers, for_one=for_one, most=self._most, unchanged=unchanged
+        )
+        # Waited on from here, and from here whatever happens lets the waiting go.
+        self._asking[what] = asking
         mark = _ANSWERING.set(_ANSWERING.get() | {what})
         try:
             await self._app(scope, receive, passing.send)

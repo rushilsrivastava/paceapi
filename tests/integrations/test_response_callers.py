@@ -122,6 +122,14 @@ class Asked(Member):
         return True
 
 
+class Unsaid(Member):
+    """A user class that never said whether a user is signed in: Starlette's own raises."""
+
+    @property
+    def is_authenticated(self) -> bool:
+        raise NotImplementedError
+
+
 class NamedByTheGateway(AuthenticationBackend):
     """Authentication behind a gateway: the user is named in a header of the gateway's own."""
 
@@ -541,6 +549,17 @@ def test_a_user_class_that_made_a_method_of_being_signed_in_is_taken_to_be() -> 
         assert client.get("/me", headers={"X-User": "ada"}).json()["made"] == 2
         assert client.get("/me", headers={"X-User": "grace"}).json()["made"] == 3
         assert client.get("/me", headers={"X-User": "ada"}).json()["made"] == 2
+
+
+def test_a_user_class_that_does_not_say_whether_it_is_signed_in_is_taken_to_be() -> None:
+    # Starlette's own base class raises where it is asked, and Starlette never asks.
+    kept = Kept()
+    with TestClient(behind_a_gateway(kept, Unsaid)) as client:
+        assert client.get("/me").json() == {"secret_of": None, "made": 1}
+        ada, grace = {"X-User": "ada"}, {"X-User": "grace"}
+        assert client.get("/me", headers=ada).json() == {"secret_of": "ada", "made": 2}
+        assert client.get("/me", headers=grace).json() == {"secret_of": "grace", "made": 3}
+        assert client.get("/me", headers=ada).json() == {"secret_of": "ada", "made": 2}
 
 
 def test_a_shared_response_sent_to_a_user_starlette_has_authenticated_is_private() -> None:

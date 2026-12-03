@@ -38,13 +38,41 @@ def signed_in_user(connection: HTTPConnection) -> object | None:
 
     The user is what Starlette's `AuthenticationMiddleware` sets. Anything
     but `False` for `is_authenticated` counts as signed in: a user class
-    that made it a method, and a user of another kind that does not say.
-    Read as signed out, such a user would be sent what is kept for anyone.
+    that made it a method, one that does not say, as Starlette's own base
+    class does not, and a user of another kind. Read as signed out, such
+    a user would be sent what is kept for anyone.
     """
     user: object = connection.scope.get("user")
     if user is None:
         return None
-    return None if getattr(user, "is_authenticated", True) is False else user
+    try:
+        signed_in: object = getattr(user, "is_authenticated", True)
+    except NotImplementedError:  # what Starlette's own base class does
+        return user
+    return None if signed_in is False else user
+
+
+def user_apart(connection: HTTPConnection) -> tuple[object, tuple[str, ...]] | None:
+    """What the app's authentication has for a request, within one process.
+
+    The user's class is told with its identity: staff numbered 5 and the
+    client numbered 5 are two users. A class is the same only within a
+    process, so this is not for a key that is kept in a store.
+
+    Returns:
+        Who is signed in, `None` for nobody, and the scopes the request
+        was given. `None` instead where one of the two cannot be told
+        from another request's: a signed-in user whose class does not
+        say what identifies it, or scopes that are not text.
+    """
+    allowed = _scopes(connection)
+    if allowed is None:
+        return None
+    user = signed_in_user(connection)
+    if user is None:
+        return (None, allowed)
+    who = _identity(user)
+    return None if who is None else ((type(user), *who), allowed)
 
 
 def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) -> Caller:

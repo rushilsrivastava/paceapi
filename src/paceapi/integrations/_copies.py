@@ -148,6 +148,8 @@ class Passing:
         asked: The request's headers.
         for_one: Whether the request said who it is from.
         most: The longest body, in bytes, that is copied.
+        unchanged: Says, when the response starts, whether the request is
+            still from whoever it was from when it was matched.
     """
 
     def __init__(  # noqa: PLR0913 - what one request's response needs, handed over once
@@ -159,6 +161,7 @@ class Passing:
         *,
         for_one: bool,
         most: int,
+        unchanged: Callable[[], bool],
     ) -> None:
         self._send = send
         self._asking = asking
@@ -166,6 +169,7 @@ class Passing:
         self._asked = asked
         self._for_one = for_one
         self._most = most
+        self._unchanged = unchanged
         self._copy: Copy | None = None
 
     async def send(self, message: Message) -> None:
@@ -185,7 +189,9 @@ class Passing:
                 self._decide(self._copy.shared(self._asked))
                 await self.over()
         elif message["type"] == "http.response.start":
-            if self._asking.waiting:  # copied only if someone is waiting for it
+            # Copied only if someone is waiting for it, and only if it was made for
+            # whoever they were matched with.
+            if self._asking.waiting and self._unchanged():
                 self._copy = copy_of(message, for_one=self._for_one, most=self._most)
             if self._copy is None:
                 self._decide(None)

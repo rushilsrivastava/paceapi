@@ -20,6 +20,7 @@ Two requests coalesce only when both are `GET` requests (without a body) matchin
 
 - Scheme, host, path, query string, and `Origin` header
 - **`credentials=`** headers (`Authorization`, `Cookie` by default) so authenticated callers only coalesce with their own concurrent requests
+- **The signed-in user and the request's scopes**, where Starlette's `AuthenticationMiddleware` runs before coalescing ([Signed-in users](#signed-in-users))
 - **`vary=`** headers (e.g., `Accept-Language`)
 - Conditional and range headers (`If-None-Match`, `If-Modified-Since`, `Range`)
 
@@ -41,6 +42,29 @@ A `GET` that announces a body (`Content-Length` or `Transfer-Encoding`) always r
 
 If the downstream response includes its own `Vary` header, it is only shared with waiters whose matching request headers equal the leader's.
 
+## Signed-in users
+
+A response made for a user that Starlette's `AuthenticationMiddleware` signed in is sent only to that user's own requests. How that is enforced depends on which middleware runs first:
+
+- **Authentication outside coalescing (recommended):** The user is known when a request is matched. Requests coalesce only when authentication gave them the same user and the same scopes, whatever their headers carry. Two users behind one gateway token are two callers.
+- **Authentication inside coalescing:** The user is not known when a request is matched, so requests are matched on their headers alone. A response made for a signed-in user is not shared: the requests waiting on it reach the app themselves once it starts. A response made for nobody is still shared, including with a request that authentication would have signed in. A middleware between the two that copies the scope hides the user from coalescing.
+
+Add `AuthenticationMiddleware` after `CoalescingMiddleware`, so that it runs first:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:coalescing-authentication"
+```
+
+If the authentication backend reads `request.session`, `SessionMiddleware` must run before it. Add `SessionMiddleware` last, so the order is sessions, authentication, coalescing. A coalesced request does not run the endpoint, so do not coalesce a `GET` route that writes to the session ([Middleware order](together.md#rationale-for-each-layer)).
+
+The user's `identity` must be a string, an integer or a UUID, and the scopes must be strings. A request with any other user or scopes always reaches the app. Users of two classes are two callers, even with the same `identity`. The `identity` must be unique across the whole app: if IDs repeat between tenants, include the tenant in it. Starlette's `SimpleUser` has no `identity`, so give your user class one:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:coalescing-user"
+```
+
+This covers `request.user` only. Callers that a FastAPI dependency identifies from a header are told apart by the headers in [`credentials=`](#request-matching-rules).
+
 ## Which responses are shared
 
 Only cacheable responses with a known `Content-Length` ≤ `max_body` (1 MiB default) are shared:
@@ -48,7 +72,8 @@ Only cacheable responses with a known `Content-Length` ≤ `max_body` (1 MiB def
 - 2xx success (excluding partial responses)
 - No `Set-Cookie`
 - No `Cache-Control: no-store` or `no-cache`
-- No `Cache-Control: private` unless the request carried credentials
+- No `Cache-Control: private` unless the request carried credentials or is from a signed-in user
+- Made for the user the request was matched as: a response from an endpoint that signs the request in or out is not shared
 
 Set the size limit in bytes with `max_body=`:
 
