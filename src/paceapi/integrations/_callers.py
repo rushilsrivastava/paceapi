@@ -56,6 +56,10 @@ def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) 
     authentication gave the request go with the identity: no header may
     say what a request is allowed.
 
+    Where the cache was told of the headers and the request carries one,
+    an identity or scopes that cannot be told are left out and the other
+    is kept: what is known of a caller is never dropped for what is not.
+
     Args:
         request: The request.
         credentials: The request headers that say who a request is from.
@@ -68,16 +72,11 @@ def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) 
     user = signed_in_user(request)
     if user is None and not by_header:
         return Caller(signed=False, apart=(carried, None))
-    who = None if user is None else _known(request, user)
-    if who is None and not (named and by_header):
+    who = None if user is None else _identity(user)
+    allowed = None if user is None else _scopes(request)
+    if (who is None or allowed is None) and not (named and by_header):
         return Caller(signed=True, apart=None, by_header=by_header)
-    return Caller(signed=True, apart=(carried, who), by_header=by_header)
-
-
-def _known(request: HTTPConnection, user: object) -> tuple[object, ...] | None:
-    """A user's identity and what the request is allowed, or `None` if either cannot be told."""
-    who, allowed = _identity(user), _scopes(request)
-    return None if who is None or allowed is None else (*who, allowed)
+    return Caller(signed=True, apart=(carried, who, allowed), by_header=by_header)
 
 
 def _scopes(request: HTTPConnection) -> tuple[str, ...] | None:

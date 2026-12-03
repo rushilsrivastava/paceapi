@@ -419,6 +419,36 @@ def test_a_user_whose_scopes_are_not_text_is_not_one_the_cache_can_tell_from_ano
     assert ["scopes" in record.getMessage() for record in caplog.records] == [True]
 
 
+def test_scopes_that_are_not_text_take_nothing_from_what_tells_users_apart() -> None:
+    # The cache was told which header says who a request is from, and every request
+    # carries the gateway's. The users' identities still tell them apart.
+    kept, app = Kept(credentials=["Authorization"]), FastAPI()
+    app.add_middleware(AuthenticationMiddleware, backend=AllowedOddly([object()]))
+
+    @app.get("/me")
+    @kept.pages.response("me")
+    async def me(request: Request) -> dict[str, object]:
+        return {"secret_of": request.user.name, "made": kept.called()}
+
+    ada, grace = {**GATEWAY, "X-User": "ada"}, {**GATEWAY, "X-User": "grace"}
+    with TestClient(app) as client:
+        assert client.get("/me", headers=ada).json() == {"secret_of": "ada", "made": 1}
+        assert client.get("/me", headers=grace).json() == {"secret_of": "grace", "made": 2}
+        assert client.get("/me", headers=ada).json() == {"secret_of": "ada", "made": 1}
+
+
+def test_a_user_with_no_identity_is_still_told_apart_by_what_they_are_allowed() -> None:
+    # Told which header says who, the cache keeps by it for a user with no identity.
+    # What each request is allowed is known all the same, and is not left out.
+    kept = Kept(credentials=["Authorization"])
+    reads = {**GATEWAY, "X-User": "ada", "X-Allowed": "read"}
+    runs = {**GATEWAY, "X-User": "ada", "X-Allowed": "admin"}
+    with TestClient(behind_a_gateway(kept, Unnamed)) as client:
+        assert client.get("/me", headers=reads).json()["made"] == 1
+        assert client.get("/me", headers=runs).json()["made"] == 2
+        assert client.get("/me", headers=reads).json()["made"] == 1
+
+
 def test_a_user_with_no_scopes_at_all_is_told_from_another_by_identity() -> None:
     kept, app = Kept(), FastAPI()
     app.add_middleware(AuthenticationMiddleware, backend=AllowedOddly(None))
