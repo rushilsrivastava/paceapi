@@ -163,9 +163,9 @@ class Namespace(Decorating):
                 value. It is called only on a miss, and once for all the
                 callers that request the same missing value at that
                 moment: the others wait and receive its result. Callers
-                whose reads an invalidation lands between do not share.
-                If the store cannot be read, or the cache is disabled,
-                each caller calls it itself. It runs
+                whose reads an invalidation lands between may each call
+                it. If the store cannot be read, or the cache is
+                disabled, each caller calls it itself. It runs
                 in its own task, which is cancelled when no caller is
                 still waiting for it. If it raises, nothing is stored and
                 the error propagates to every caller that waited.
