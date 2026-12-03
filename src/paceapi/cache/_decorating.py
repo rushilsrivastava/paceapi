@@ -39,8 +39,9 @@ class Decorating:
         - **Hits and concurrent misses:** A call with arguments seen before
           returns the cached value. Callers that request the same missing
           value at the same moment share one call to the function, as long
-          as the store can be read. If a read fails, or the cache is
-          disabled, each caller calls the function itself.
+          as the store can be read and no invalidation lands between
+          their reads. If a read fails, or the cache is disabled, each
+          caller calls the function itself.
         - **Cache key:** Every argument is part of the key, by parameter
           name and with defaults applied, so `f(1)` and `f(user_id=1)` are
           the same call.
