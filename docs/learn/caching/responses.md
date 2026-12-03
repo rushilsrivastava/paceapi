@@ -109,7 +109,7 @@ Responses are **not** cached if they:
 - Emit a `Vary` header referencing a request header absent from `vary=` (credential headers count on routes without `shared=True`)
 - Answer a request that was signed in or out while the endpoint ran, on a route without `shared=True`. Authenticate in a dependency, or in a decorator above `@ns.response`, so the caller is known before the cache is read
 
-A response that sets a cookie, has a body that is not in memory, has a background task, or has a `Vary` header that `vary=` does not list is logged at `WARNING` on the `paceapi` logger, once per route and reason, with the endpoint's name and what to change. A status that is not cached and the endpoint's own `no-store`, `no-cache` or `private` are not logged.
+A response that sets a cookie, has a body that is not in memory, has a background task, or has a `Vary` header that `vary=` does not list is logged at `WARNING` on the `paceapi` logger, once per route and reason, with the endpoint's name and what to change. A status that is not cached and the endpoint's own `no-store`, `no-cache`, `private` or `Vary: *` are not logged.
 
 Note: FastAPI `BackgroundTasks` parameters are not executed on cache hits—avoid attaching required per-request side effects to cached routes.
 
