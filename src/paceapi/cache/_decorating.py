@@ -150,8 +150,13 @@ class Decorating:
         - **Signed-in requests:** A request is signed in when it carries
           one of the cache's `credentials` headers (`Authorization` or
           `Cookie` when the cache names none), or when Starlette's
-          `AuthenticationMiddleware` has authenticated it. Requests that
-          are not signed in share one copy.
+          `AuthenticationMiddleware` has authenticated it. On a FastAPI
+          route, a header that one of the route's security schemes
+          reads, such as the one `APIKeyHeader` names, counts as a
+          `credentials` header whether or not the cache names it: a
+          request that carries it is signed in, and gets its own copy
+          only once the cache's `credentials` list that header.
+          Requests that are not signed in share one copy.
         - **Per caller:** A signed-in request gets its own cached copy
           when the cache knows what identifies the caller: the cache was
           created with `credentials=[...]`, or the authenticated user's

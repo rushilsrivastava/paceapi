@@ -81,6 +81,13 @@ class CoalescingMiddleware:
       by something outside the headers, such as a client certificate or
       the peer address of the connection, is not distinguished here: do
       not coalesce such routes.
+    - **FastAPI security schemes:** A header that a security scheme of
+      the matched route reads, such as the one `APIKeyHeader` names,
+      identifies a caller whether or not `credentials` lists it. A
+      response is sent only to waiting requests that carry the same
+      value of it. Requests with different values still wait for the
+      first response to start, until `credentials` lists the header. A
+      header that a dependency of your own reads is not detected.
     - **A signed-in user receives only that user's responses:** This
       applies to the user and the scopes Starlette's
       `AuthenticationMiddleware` sets. Where it runs outside this

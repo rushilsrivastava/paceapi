@@ -32,7 +32,7 @@ Response keys are derived from the HTTP request, not arbitrary endpoint paramete
 
 ## Per-caller and shared responses
 
-A cached response is never sent to a caller it was not made for. A request is signed in when it carries a credential header (`Authorization` or `Cookie`, unless the cache names others) or when Starlette's `AuthenticationMiddleware` has authenticated it.
+A cached response is never sent to a caller it was not made for. A request is signed in when it carries a credential header (`Authorization` or `Cookie`, unless the cache names others) or when Starlette's `AuthenticationMiddleware` has authenticated it. On a FastAPI route, a header that one of the route's [security schemes](#fastapi-security-schemes) reads is a credential header too.
 
 - **Not signed in:** Requests share one cached copy.
 - **Signed in, caller unknown (default):** The request is not cached. The endpoint runs, and a warning is logged once per route.
@@ -83,6 +83,19 @@ Trade-offs of per-caller copies:
     Starlette's `AuthenticationMiddleware` covers all three in this cache: the user it authenticates is part of the key, whatever headers the request carries. A browser's cache is separate, and tells requests apart only by the headers in `Vary`. A response to a signed-in request that carries no credential header is therefore sent `Cache-Control: private, no-store`, and a session cookie that keeps its value across logins still has to be rotated at login.
 
     On plain Starlette, authenticate in a decorator above `@ns.response`. An endpoint that checks the caller in its own body is not run on a hit.
+
+### FastAPI security schemes
+
+A security scheme from `fastapi.security` (`APIKeyHeader`, `APIKeyCookie`, `HTTPBearer`, `HTTPBasic`, `OAuth2PasswordBearer`, ...) reads a caller's credentials from a request header. paceapi finds the schemes among a route's dependencies, including those of its routers and of the app, and treats the header each one reads as a credential header on that route, whether or not `credentials=` lists it:
+
+- **Listed in `credentials=`:** each caller gets a cached copy, as above.
+- **Not listed:** a request that carries the header is not cached. The endpoint runs, the response is sent `Cache-Control: private` with the header in `Vary`, and a warning names the header once per route. A request without the header (on a route where the scheme is optional) is cached as usual.
+
+```python
+--8<-- "tests/examples/test_cache_options.py:security-scheme"
+```
+
+An `APIKeyHeader` scheme reads the header it names, an `APIKeyCookie` scheme reads `Cookie`, and every other scheme reads `Authorization`. A key in the query string (`APIKeyQuery`) is already part of the cache key. A header that a dependency of your own reads (`x_token: Annotated[str, Header()]`) is not detected: list it in `credentials=`.
 
 ## What is cached
 
@@ -175,6 +188,7 @@ Key differences from `@ns.response`:
 
 - **Runs before the app:** Requests with `Authorization` or `Cookie` bypass the middleware by default. So does a request Starlette's `AuthenticationMiddleware` has authenticated, when that middleware is added after this one and so runs first. If it runs inside this middleware instead, the response to a request it authenticated is not stored, but that request can still be served a response cached for anonymous requests. `credentials=` defaults to the cache's; pass a full replacement list to override it for this middleware. For a fully public site whose only cookies are ones your pages never read, pass `credentials=[]`; otherwise every browser carrying any cookie bypasses the cache.
 - **Bypassed routes skip route dependencies:** Place rate limits that must count cache hits *outside* `ResponseCacheMiddleware` (see [Middleware order](../traffic/together.md#with-a-response-cache)).
+- **FastAPI security schemes:** The middleware looks a request up before it is matched to a route, so it cannot know in advance which header a route's [security scheme](#fastapi-security-schemes) reads. It stores nothing for a route whose scheme reads a header that is not in `credentials=`, and a warning names the header once. List the header: requests that carry it then bypass the middleware, and the rest are cached.
 - **Keying & methods:** Keys on scheme, host, path, query, and `vary=`. Caches `GET` only (`HEAD` passes through). Adds `vary=` and `credentials=` headers to response `Vary`.
 - **Buffering:** Buffers cacheable responses up to `max_body` (1 MiB default). Event streams, uncacheable statuses/headers, and bodies exceeding `max_body` stream through unbuffered. Non-SSE streaming responses and responses with background tasks under `max_body` *are* cached (background tasks do not rerun on hits).
 - **Middleware that adds `Vary`:** Place `CORSMiddleware` (`Vary: Origin`) and `GZipMiddleware` (`Vary: Accept-Encoding`) *outside* `ResponseCacheMiddleware`, or include their headers in `vary=`.

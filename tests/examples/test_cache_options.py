@@ -16,6 +16,7 @@ from typing import Annotated
 
 import pytest
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.security import APIKeyHeader
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from starlette.authentication import AuthCredentials, AuthenticationBackend, BaseUser, SimpleUser
@@ -468,6 +469,46 @@ def test_a_cache_told_which_headers_say_who_is_calling_keeps_a_response_for_each
         assert theirs.headers["vary"] == "Authorization, Cookie, X-API-Key"
         assert client.get("/usage", headers=acme).headers["cache-status"].startswith(HIT)
     assert db.reads == ["usage of acme", "usage of globex"]
+
+
+def test_a_header_a_security_scheme_reads_is_cached_by_once_the_cache_is_told_of_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    db, app = Database(), FastAPI()
+    # --8<-- [start:security-scheme]
+    api_key = APIKeyHeader(name="X-API-Key")
+    # The route's security scheme reads `X-API-Key`, so the header says who is calling.
+    # Listed here, each key gets its own cached copy. Left out, a request that carries
+    # the header is not cached, and a warning names the header once for each route.
+    cache = Cache(credentials=["Authorization", "Cookie", "X-API-Key"])
+    accounts = cache.namespace("account", ttl=60)
+
+    @app.get("/usage")
+    @accounts.response("usage")
+    async def usage(key: Annotated[str, Depends(api_key)]) -> dict[str, str]:
+        return await db.usage_of(CUSTOMERS[key])
+
+    # --8<-- [end:security-scheme]
+    untold = Cache().namespace("account", ttl=60)
+
+    @app.get("/untold")
+    @untold.response("usage")
+    async def not_cached(key: Annotated[str, Depends(api_key)]) -> dict[str, str]:
+        return await db.usage_of(CUSTOMERS[key])
+
+    acme, globex = {"X-API-Key": "acme-key"}, {"X-API-Key": "globex-key"}
+    with caplog.at_level(logging.WARNING, logger="paceapi"), TestClient(app) as client:
+        assert client.get("/usage", headers=acme).json()["customer"] == "acme"
+        assert client.get("/usage", headers=globex).json()["customer"] == "globex"
+        assert client.get("/usage", headers=acme).headers["cache-status"].startswith(HIT)
+        assert not caplog.records
+        for _ in range(2):
+            theirs = client.get("/untold", headers=globex)
+            assert theirs.headers["cache-status"] == BYPASSED
+            assert theirs.headers["cache-control"] == "private"
+    assert db.reads == ["usage of acme", "usage of globex", "usage of globex", "usage of globex"]
+    (logged,) = [record.getMessage() for record in caplog.records]
+    assert logged.startswith("not_cached(): a request that carries x-api-key was not cached.")
 
 
 def test_a_user_starlette_authenticates_is_cached_a_response_of_their_own() -> None:

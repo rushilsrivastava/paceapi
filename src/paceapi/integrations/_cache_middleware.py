@@ -58,6 +58,12 @@ class ResponseCacheMiddleware:
       instead, with
       [`Namespace.response`][paceapi.cache.namespace.Namespace.response],
       which runs after the route's dependencies.
+    - **FastAPI security schemes:** A header that a security scheme of
+      a route reads, such as the one `APIKeyHeader` names, identifies a
+      caller whether or not `credentials` lists it. Nothing is stored
+      for a route whose scheme reads a header that is not listed, and a
+      warning names the header once. A header that a dependency of your
+      own reads is not detected.
     - **Routes that cache their own responses:** A route behind this
       middleware that caches its own responses with `Namespace.response`
       sends `Vary` with the cache's credential headers unless it is
