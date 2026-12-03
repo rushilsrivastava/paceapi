@@ -157,11 +157,12 @@ class Decorating:
           when the cache knows what identifies the caller: the cache was
           created with `credentials=[...]`, or the authenticated user's
           `identity` is a string, an integer or a UUID. The values of the
-          credential headers and the identity are part of the cache key.
-          Two requests with the same values are treated as one caller, so
-          the headers you name must identify your users. Any other
-          signed-in request is not cached, which is logged once per
-          route.
+          credential headers, the identity and the scopes Starlette's
+          authentication gave the request are part of the cache key. Two
+          requests with the same values are treated as one caller, so
+          the headers you name must identify your users, and an
+          `identity` must be unique across your app. Any other signed-in
+          request is not cached, which is logged once per route.
         - **`shared=True`:** Every caller the route admits is sent the
           same copy.
         - **`Cache-Control: private`:** On either kind of route, a response
