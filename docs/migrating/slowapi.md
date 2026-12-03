@@ -60,8 +60,11 @@ Full example: [`examples/from_slowapi.py`](https://github.com/rushilsrivastava/p
 
 ## Behavioral differences
 
+Before you switch, compare the `429` body, `Retry-After`, and what happens when the store is down ([Failure modes](../learn/rate-limiting/failure-modes.md)) with what your clients and alerts rely on today.
+
 - **Route limits stack with router/app limits:** Unlike `slowapi` (where route limits override defaults unless `override_defaults=False`), all applicable limits are enforced.
 - **Default algorithm is `SlidingWindow`:** `slowapi` defaults to fixed window. Pass `Limiter(algorithm=FixedWindow())` for fixed-window behavior. Note that `paceapi`'s sliding window is a constant-memory counter approximation, not a per-request timestamp log.
+- **A fixed window starts on the clock, not at the first request:** `slowapi` leaves the counting to [`limits`](https://limits.readthedocs.io/en/stable/strategies.html#fixed-window), which documents its fixed window as starting when a key's first request arrives. `paceapi`'s `FixedWindow` is clock-aligned: windows begin at multiples of the period, at the same moment for every key ([Algorithms](../concepts/algorithms.md)). A daily quota whose first request arrives at 15:00 resets at 15:00 the next day under `limits`; under `FixedWindow` it resets at 00:00 UTC, whenever the first request arrived. No built-in algorithm starts a window at a key's first request.
 - **Route templates, not concrete paths:** `/items/1` and `/items/2` share one route bucket by default.
 - **Multiple rates are separate args:** `"5/minute;100/hour"` becomes `limiter.limit("5/minute", "100/hour")`. Supported units are seconds, minutes, hours, and days (express months/years in days).
 - **Runs before body validation:** As a FastAPI dependency, a limit runs before the body is validated against the endpoint's model, so a request whose body fails validation is still counted. A body that is not parseable JSON is rejected before any dependency runs and is not counted.
