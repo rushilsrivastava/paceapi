@@ -71,5 +71,6 @@ def create_app(cache: Cache, db: Catalogue) -> FastAPI:
     return app
 
 
-cache = Cache()
+# The headers callers sign in with, so the basket is cached per caller.
+cache = Cache(credentials=["Authorization", "Cookie"])
 app = create_app(cache, Catalogue())

@@ -112,7 +112,8 @@ def test_from_fastapi_cache_keeps_what_the_app_kept_before() -> None:
     module = load("from_fastapi_cache")
     db = module.Database()
     ada, grace = {"Authorization": "Bearer 1"}, {"Authorization": "Bearer 2"}
-    with TestClient(module.create_app(Cache(), db)) as client:
+    cache = Cache(credentials=["Authorization", "Cookie"])  # as the example's
+    with TestClient(module.create_app(cache, db)) as client:
         # A route kept for everyone, and told apart by the language asked for.
         assert len(client.get("/articles").json()) == 2
         assert client.get("/articles").headers["cache-status"].startswith("paceapi; hit")

@@ -66,7 +66,7 @@ def test_each_endpoint_has_a_time_to_live_of_its_own() -> None:
 
 def test_each_user_has_responses_of_their_own() -> None:
     made, app = Made(), FastAPI()
-    users = Cache(ttl=60).namespace("user")
+    users = Cache(ttl=60, credentials=["Authorization"]).namespace("user")
 
     @app.get("/me")
     @users.response("me", entity=user_id)
@@ -160,7 +160,7 @@ def test_a_response_says_whether_it_came_from_the_cache() -> None:
 
 def test_a_response_can_be_private_and_kept_by_the_browser_for_a_time_of_its_own() -> None:
     clock, made, app = FrozenClock(), Made(), FastAPI()
-    users = Cache(clock=clock).namespace("user")
+    users = Cache(clock=clock, credentials=["Authorization"]).namespace("user")
 
     @app.get("/me")
     @users.response("me", entity=user_id, ttl=300, client_ttl=30)
@@ -297,7 +297,7 @@ async def test_clearing_a_namespace_is_one_step_however_much_is_in_it() -> None:
 
 def test_a_write_clears_what_it_made_out_of_date() -> None:
     made, app = Made(), FastAPI()
-    users = Cache(ttl=60).namespace("user")
+    users = Cache(ttl=60, credentials=["Authorization"]).namespace("user")
 
     @app.get("/me")
     @users.response("me", entity=user_id)

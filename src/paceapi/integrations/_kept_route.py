@@ -21,6 +21,7 @@ from paceapi.cache._kept import Kept, KeptResponses
 from paceapi.cache._keys import arguments
 from paceapi.cache._names import Place
 from paceapi.cache._values import Codec
+from paceapi.integrations._callers import NOBODY, Caller
 from paceapi.integrations._endpoints import is_async_endpoint
 from paceapi.integrations._hidden import Hidden
 from paceapi.integrations._kept_responses import (
@@ -57,12 +58,15 @@ class Asking(NamedTuple):
         seen: The tokens as they were when it was looked for, or `None` if
             the store could not be read.
         come: How the response will have been come by.
+        who: Who the request was from as it was looked for, where that
+            tells one kept response of the route from another.
     """
 
     target: Handle | None
     where: Place | None
     seen: tuple[str, ...] | None
     come: Come
+    who: Caller = NOBODY
 
 
 @final
@@ -103,6 +107,7 @@ class KeptRoute:
         self._codec = Codec(KeptResponses(self._inner), kind, handle.how.schema)
         self._said = said
         self._told_public = False
+        self._told_why = False
 
     async def answer(self, args: tuple[object, ...], kwargs: dict[str, object]) -> object:
         """Answer one request: with what is kept, or with what the endpoint makes of it."""
@@ -131,25 +136,30 @@ class KeptRoute:
             `None`, and what it takes to keep what the endpoint makes of
             it, for [`keep`][paceapi.integrations._kept_route.KeptRoute.keep].
         """
-        target = self._for(given)
-        if target is not None and not target.backend.enabled:
+        # Read once. Read again further on, it may have been turned on meanwhile, and a
+        # caller taken as known while it was off would then be kept for.
+        on = self._handle.backend.enabled
+        target = self._for(request, given, on=on)
+        if target is not None and not on:
             # The cache is off: the endpoint answers, as for a request nothing is kept for.
             target.backend.tell((target.name, target.entity, self._resource), "skip")
             target = None
         wants = asked(request.headers.getlist("cache-control"), request.headers.getlist("pragma"))
         if target is None or wants.unkept:
             return None, Asking(None, None, None, "bypass")
-        where = target.place(self._resource, route_scope(request), self._told_by(request, given))
+        who = NOBODY if self._said.shared else self._said.caller(request)
+        told = self._told_by(request, given, who)
+        where = target.place(self._resource, route_scope(request), told)
         if wants.anew:
             # Read for the tokens alone: what is made now is kept under them.
             _, seen, _ = await target.backend.read(where)
             target.backend.tell(where.about, "miss")
-            return None, Asking(target, where, seen, "request")
+            return None, Asking(target, where, seen, "request", who)
         found = await target.look(where, self._codec)
         if found.there:
             there = cast("Kept", found.value)
             return self._sent(there, request, out, "hit", ttl=found.fresh_for), None
-        return None, Asking(target, where, found.seen, "miss")
+        return None, Asking(target, where, found.seen, "miss", who)
 
     async def keep(
         self,
@@ -170,7 +180,12 @@ class KeptRoute:
         """
         if asking.target is None or asking.where is None:
             return self._passed_on(made, out, request, asking.come)
-        kept = self._to_keep(made, out, before, asking.target, request)
+        who = asking.who
+        if not self._said.shared and self._said.caller(request) != who:
+            # Signed in, or out, while the endpoint ran. Where the response would be kept
+            # was settled before, for who the request was from then: it is not theirs.
+            return self._passed_on(made, out, request, asking.come)
+        kept = self._to_keep(made, out, before, asking.target, signed=who.signed)
         if kept is None:
             return self._passed_on(made, out, request, asking.come)
         life = asking.target.how.spread(self._keep)
@@ -179,25 +194,49 @@ class KeptRoute:
         )
         return self._sent(kept, request, out, asking.come, stored=stored, made=made)
 
-    def _for(self, given: dict[str, object]) -> Handle | None:
+    def _for(self, request: Request, given: dict[str, object], *, on: bool) -> Handle | None:
         """The handle of whoever a request is about, or `None` for a request nothing is kept for.
 
-        That is one that is about nobody, on a route with an entity.
+        That is a signed request that nothing tells from another caller's,
+        on a route that keeps each caller's own while the cache is `on`;
+        and one that is about nobody, on a route with an entity.
         """
+        about = (self._handle.name, None, self._resource)
+        if on and not self._said.shared and self._said.caller(request).apart is None:
+            # Kept, it would be sent to the next caller who signed in the same way.
+            self._tell_why()
+            self._handle.backend.tell(about, "skip")
+            return None
         if self._entity_of is None:
             return self._handle
         entity = self._entity_of(given)
         if entity is None:
             # Kept under a placeholder, it would be sent to the next caller with no entity.
-            self._handle.backend.tell((self._handle.name, None, self._resource), "skip")
+            self._handle.backend.tell(about, "skip")
             return None
         return self._handle.narrowed(entity_text(entity))
+
+    def _tell_why(self) -> None:
+        if not self._told_why:
+            self._told_why = True
+            say(
+                logging.WARNING,
+                "%s(): a signed-in request was not cached, because the cache does not know "
+                "what identifies a caller. To cache a response for each caller, name the "
+                "request headers your callers sign in with, such as "
+                'Cache(credentials=["Authorization", "Cookie"]), or use Starlette\'s '
+                "AuthenticationMiddleware with a user class whose identity is a string, an "
+                "integer or a UUID. To cache one response for every caller, pass "
+                "shared=True to @response. This is logged once for each route.",
+                self._owner,
+            )
 
     def _dressed(
         self, response: Response, request: Request, status: str, tag: str | None
     ) -> Response:
         """Put on a response what the route says of it, for the request it answers."""
-        signed = self._said.signed(request.headers)
+        who = self._said.caller(request)
+        signed = who.signed
         if signed and not self._told_public and says_public(response):
             self._told_public = True
             say(
@@ -207,23 +246,27 @@ class KeptRoute:
                 "the caller does not check who is asking. This is logged once for each route.",
                 self._owner,
             )
-        return dressed(response, self._said, status, tag, signed=signed)
+        # Known by the app's own user alone, a request carries no header a browser's cache
+        # could tell from the next user's: what it stored, it could show to them.
+        storable = self._said.shared or not signed or who.by_header
+        return dressed(response, self._said, status, tag, signed=signed, storable=storable)
 
-    def _told_by(self, request: Request, given: dict[str, object]) -> str:
+    def _told_by(self, request: Request, given: dict[str, object], who: Caller) -> str:
         """What tells one kept response of a route from another, in a few characters.
 
         The request's path parameters, its query with the names in order,
         and the headers the route says its response depends on. Unless the
-        route's responses are shared, also the headers that say who a
-        request is from: each caller's are kept apart, and so are those of
-        requests that carry none. Then what `key=` picks from the
+        route's responses are shared, also who the request is from: each
+        caller's are kept apart, and so are those of requests that are
+        from nobody. Then what `key=` picks from the
         endpoint's arguments, and nothing else of them: a session or a
         client among them never reaches the key.
         """
         told: list[object] = [
             sorted((name, str(value)) for name, value in request.path_params.items()),
             sorted(request.query_params.multi_items(), key=lambda pair: pair[0]),
-            [request.headers.getlist(name) for name in self._said.told_apart_by],
+            [request.headers.getlist(name) for name in self._said.varying],
+            None if self._said.shared else who.apart,
         ]
         if self._key_of is not None:
             told.append(self._key_of(given))
@@ -241,13 +284,14 @@ class KeptRoute:
         out: Response | None,
         before: Headers,
         target: Handle,
-        request: Request,
+        *,
+        signed: bool,
     ) -> Kept | None:
         """What to keep of what an endpoint returned, or `None` to keep nothing."""
         said = self._said
         # What is kept is one caller's own where its request said who that is, and the
         # route does not share its responses.
-        for_one = said.private or (said.signed(request.headers) and not said.shared)
+        for_one = said.private or (signed and not said.shared)
         varying = said.told_apart_by
         if isinstance(made, Response):
             return built(made, for_one=for_one, varying=varying)
@@ -339,5 +383,10 @@ class KeptRoute:
             private: Whether every response is for one caller.
         """
         self._said = replace(
-            self._said, varying=varying, private=private, credentials=(), shared=True
+            self._said,
+            varying=varying,
+            private=private,
+            credentials=(),
+            shared=True,
+            decided=True,
         )

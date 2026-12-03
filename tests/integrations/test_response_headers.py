@@ -12,6 +12,7 @@ from paceapi import Cache
 from paceapi.testing import FrozenClock
 from tests.integrations.responses import (
     ADA,
+    BY_HEADER,
     BYPASSED,
     MADE,
     STORED,
@@ -110,7 +111,7 @@ def test_what_is_already_said_about_keeping_a_response_is_heeded_and_left() -> N
 
 
 def test_a_route_that_is_private_says_so_whatever_else_is_said() -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/own")
     @kept.users.response("own", entity=user_id, client_ttl=30)
@@ -133,7 +134,7 @@ def test_a_route_that_is_private_says_so_whatever_else_is_said() -> None:
 def test_private_for_one_header_alone_is_not_private_for_the_response() -> None:
     # `private="Set-Cookie"` keeps a shared cache from storing that one header, and lets
     # it store the rest: the body, which was made for one caller.
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/partly")
     @kept.users.response("partly", entity=user_id)
@@ -149,7 +150,7 @@ def test_private_for_one_header_alone_is_not_private_for_the_response() -> None:
 
 def test_a_response_that_is_passed_on_still_says_what_the_route_says_of_it() -> None:
     # Whether it is kept here or not, it is for one user, and depends on what it depends on.
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/me")
     @kept.users.response("me", entity=user_id, client_ttl=30, vary=["Accept"])

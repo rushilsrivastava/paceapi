@@ -71,5 +71,9 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     return app
 
 
-cache = Cache()
+# --8<-- [start:cache]
+# The headers callers sign in with. Naming them lets `@users.response` cache a copy per
+# caller. Without `credentials`, signed-in requests are not cached.
+cache = Cache(credentials=["Authorization", "Cookie"])
+# --8<-- [end:cache]
 app = create_app(cache, Database())

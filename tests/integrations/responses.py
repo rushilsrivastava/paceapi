@@ -1,6 +1,7 @@
 """What the tests of kept responses share: a cache to watch, and someone to sign in as."""
 
-from typing import Annotated
+from collections.abc import Mapping, Sequence
+from typing import Annotated, Protocol
 
 from fastapi import Depends, Header, HTTPException
 from pydantic import BaseModel
@@ -14,6 +15,21 @@ GRACE = {"Authorization": "Bearer grace"}
 STORED = "paceapi; fwd=miss; stored"
 MADE = "paceapi; fwd=miss"
 BYPASSED = "paceapi; fwd=bypass"
+BY_HEADER = ("Authorization", "Cookie")
+"""What a cache is told of, to keep each caller's responses apart by what they signed in with."""
+
+
+class Answered(Protocol):
+    """A response, as far as its headers go: whichever client it came back through."""
+
+    @property
+    def headers(self) -> Mapping[str, str]: ...
+
+
+def said(response: Answered, name: str = "cache-control") -> list[str]:
+    """What one of a response's headers says, a piece at a time and in lower case."""
+    value = response.headers.get(name, "")
+    return [piece.strip().lower() for piece in value.split(",") if piece.strip()]
 
 
 class User(BaseModel):
@@ -65,10 +81,12 @@ class Watching:
 class Kept:
     """A cache with a clock to move and an observer to ask, and a count of what endpoints did."""
 
-    def __init__(self) -> None:
+    def __init__(self, credentials: Sequence[str] | None = None) -> None:
         self.clock = FrozenClock()
         self.watching = Watching()
-        self.cache = Cache(clock=self.clock, ttl=60, observers=[self.watching])
+        self.cache = Cache(
+            clock=self.clock, ttl=60, observers=[self.watching], credentials=credentials
+        )
         self.users = self.cache.namespace("user")
         self.pages = self.cache.namespace("page")
         self.calls = 0

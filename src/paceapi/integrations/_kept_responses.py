@@ -1,13 +1,15 @@
 """Which responses are kept, as what, and how a kept one is built again."""
 
-from collections.abc import Buffer, Mapping, Sequence
+from collections.abc import Buffer, Sequence
 from dataclasses import KW_ONLY, dataclass
 from typing import Final, cast, final
 
+from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
 from paceapi.cache._http import directives, etag, is_private, members, vary
 from paceapi.cache._kept import Kept
+from paceapi.integrations._callers import NOBODY, Caller, caller
 
 type Headers = Sequence[tuple[str, str]]
 """A response's headers, names in lower case."""
@@ -27,9 +29,14 @@ class Said:
         allowed: The methods whose responses are kept.
         credentials: The request headers that say who a request is from.
             A request that carries one is signed.
+        named: Whether the cache was told of those headers. Told, what
+            they carry tells one caller's responses from another's. Not
+            told, they say only that a request is from someone.
         shared: Whether one response is kept for everyone, signed or not.
-            Otherwise what a signed request carries in those headers is
-            part of what tells kept responses apart.
+            Otherwise who a signed request is from is part of what tells
+            kept responses apart.
+        decided: Whether who a request is from was seen to before the
+            route, as the middleware does. No request is signed then.
     """
 
     cache_control: str | None
@@ -38,16 +45,20 @@ class Said:
     varying: tuple[str, ...]
     allowed: frozenset[str]
     credentials: tuple[str, ...]
+    named: bool
     shared: bool
+    decided: bool = False
 
     @property
     def told_apart_by(self) -> tuple[str, ...]:
         """The request headers that tell one kept response of the route from another."""
         return self.varying if self.shared else (*self.varying, *self.credentials)
 
-    def signed(self, headers: Mapping[str, str]) -> bool:
-        """Whether a request's headers say who it is from."""
-        return any(name in headers for name in self.credentials)
+    def caller(self, request: HTTPConnection) -> Caller:
+        """Who a request is from, unless that was seen to before the route."""
+        if self.decided:
+            return NOBODY
+        return caller(request, self.credentials, named=self.named)
 
 
 _NOT_KEPT: Final = frozenset(
@@ -174,8 +185,49 @@ def says_public(response: Response) -> bool:
     return "public" in directives(all_of(headers_of(response), "cache-control"))
 
 
-def dressed(
-    response: Response, said: Said, status: str, tag: str | None, *, signed: bool = False
+def _control(
+    controls: Sequence[str], said: Said, *, kept: bool, signed: bool, storable: bool
+) -> str | None:
+    """The `Cache-Control` a response is sent with, or `None` to leave it as it is.
+
+    Args:
+        controls: The `Cache-Control` lines the response has already.
+        said: What its route says of its responses.
+        kept: Whether the response is kept here.
+        signed: Whether its request said who it was from.
+        storable: Whether whoever receives it may store it.
+    """
+    if not controls:
+        if not storable:
+            return "private, no-store"
+        ours = said.cache_control if kept else None
+        if said.private or signed:
+            return "private" if ours is None else f"private, {ours}"
+        return ours
+    if signed:
+        stand = [
+            member
+            for member in members(controls)
+            if member.partition("=")[0].strip().lower() != "public"
+        ]
+        if not is_private(controls):
+            stand.append("private")
+        if not storable and "no-store" not in directives(controls):
+            stand.append("no-store")
+        return ", ".join(stand)
+    if said.private and not is_private(controls):
+        return ", ".join([*controls, "private"])
+    return None
+
+
+def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of its own
+    response: Response,
+    said: Said,
+    status: str,
+    tag: str | None,
+    *,
+    signed: bool = False,
+    storable: bool = True,
 ) -> Response:
     """Put on a response what the route says of it, and how this cache came by it.
 
@@ -185,7 +237,9 @@ def dressed(
     is from. On a route whose every response is for one caller, `private`
     is added and nothing is taken out.
     A response that is not kept is not said to be good for any length of
-    time. What the response varies by already is added to, never replaced:
+    time. One that is not `storable` is said not to be stored at all,
+    whatever `Cache-Control` it has already. What the response varies by
+    already is added to, never replaced:
     by the headers that tell the route's responses apart, and for a signed
     request by the headers that say who it is from, so that a browser does
     not hand what it kept to a request that carries none.
@@ -196,27 +250,17 @@ def dressed(
         status: Its `Cache-Status`, as far as this cache goes.
         tag: Its entity tag, or `None` for a response that is not kept.
         signed: Whether its request said who it was from.
+        storable: Whether whoever receives it may store it. Not a
+            response for one caller whose request carries nothing a cache
+            further on could tell from the next caller's: given no length
+            of time, a browser may still store it and guess one.
     """
     have = headers_of(response)
-    controls = all_of(have, "cache-control")
-    private = said.private or signed
-    if not controls:
-        ours = said.cache_control if tag is not None else None
-        if private:
-            ours = "private" if ours is None else f"private, {ours}"
-        if ours is not None:
-            response.headers["cache-control"] = ours
-    elif signed:
-        kept = [
-            member
-            for member in members(controls)
-            if member.partition("=")[0].strip().lower() != "public"
-        ]
-        response.headers["cache-control"] = ", ".join(
-            kept if is_private(controls) else [*kept, "private"]
-        )
-    elif said.private and not is_private(controls):
-        response.headers["cache-control"] = ", ".join([*controls, "private"])
+    control = _control(
+        all_of(have, "cache-control"), said, kept=tag is not None, signed=signed, storable=storable
+    )
+    if control is not None:
+        response.headers["cache-control"] = control
     # Sent to a signed request, a response depends on who asked as far as anything
     # that keeps it further on can tell, whether or not the route shares it.
     by = (*said.varying, *said.credentials) if signed else said.told_apart_by

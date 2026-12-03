@@ -11,6 +11,7 @@ from typing import Final, cast
 
 from starlette.responses import Response
 
+from paceapi._headers import CREDENTIALS
 from paceapi._signatures import evaluated
 from paceapi.cache._checks import named, yes_or_no
 from paceapi.cache._declared import Entity, Key, chosen, keyed, one_entity, returned, typed
@@ -55,12 +56,14 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
     named("resource", resource)
     one_entity(handle, entity)
     varying, allowed = header_names(vary), methods_kept(methods, key)
+    told = handle.backend.credentials
     said = Said(
         cache_control(private=False, client_ttl=whole(client_ttl)),
         private=False,
         varying=varying,
         allowed=allowed,
-        credentials=handle.backend.credentials,
+        credentials=CREDENTIALS if told is None else told,
+        named=told is not None,
         shared=yes_or_no("shared", shared),
     )
 

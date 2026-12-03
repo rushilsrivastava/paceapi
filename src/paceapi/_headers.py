@@ -7,6 +7,9 @@ from typing import Final, cast
 _A_NAME: Final = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 """What a header's name is made of."""
 
+CREDENTIALS: Final = ("Authorization", "Cookie")
+"""The request headers that say a request is from someone, where a cache names none."""
+
 
 def texts(what: str, each: str, given: object) -> tuple[str, ...]:
     """Check a list of names: a list, and not one piece of text, with text in it.

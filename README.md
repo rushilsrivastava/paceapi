@@ -147,7 +147,7 @@ async def update_profile(user_id: int, profile: Profile) -> Profile:
     return profile
 ```
 
-- **Function & response decorators:** `@ns.cached` for async functions (explicit key selection so DB sessions never leak into keys) and `@ns.response` for endpoints (runs after auth, keeps each signed-in caller's responses separate by default, handles `ETag`/`304`, `Cache-Control`, `Vary`, and `Cache-Status`).
+- **Function & response decorators:** `@ns.cached` for async functions (explicit key selection so DB sessions never leak into keys) and `@ns.response` for endpoints (runs after auth, caches a signed-in caller's response only as that caller's own, handles `ETag`/`304`, `Cache-Control`, `Vary`, and `Cache-Status`).
 - **Response middleware:** `ResponseCacheMiddleware` caches public responses before requests reach the app.
 - **Typed values & safe deploys:** Pydantic round-trip serialization with schema fingerprinting and `release=` isolation so rolling deploys never serve incompatible cached data.
 - **Stampede protection:** in-process single-flight deduplication, best-effort distributed locks (`lock=True`, bounded by `lock_wait` and `lock_ttl`), `stale=` / `refresh_after=` background refresh, and TTL `jitter=`.

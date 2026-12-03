@@ -114,17 +114,25 @@ class Cache:
         observers: Observers notified of every cache operation and every
             store failure. Their methods are called synchronously. An
             observer that raises is logged, and the call continues.
-        credentials: The request headers that carry a caller's
-            credentials. A route cached with
-            [`response`][paceapi.cache.namespace.Namespace.response]
+        credentials: The request headers your callers sign in with, such
+            as `["Authorization", "Cookie"]`. With a list, a route cached
+            with [`response`][paceapi.cache.namespace.Namespace.response]
             stores a separate copy for each caller whose request carries
-            one of them. The list replaces the two default headers.
+            one of them. List every such header: a request that carries
+            none of them is treated as not signed in, and shares the copy
+            cached for anonymous requests. The list is also the default
+            for the requests that
+            [`ResponseCacheMiddleware`][paceapi.integrations.starlette.ResponseCacheMiddleware]
+            passes through to the app. With `None`, a request that
+            carries `Authorization` or `Cookie` is not cached by such a
+            route, unless Starlette's `AuthenticationMiddleware` has
+            authenticated it as a user with an `identity`.
 
     Raises:
         TypeError: If the store or the serializer is a class instead of
             an instance or is not a valid cache store or serializer, an
-            observer's methods are async, `credentials` is not a list of
-            header names, or an argument has the wrong type.
+            observer's methods are async, `credentials` is neither `None`
+            nor a list of header names, or an argument has the wrong type.
         ValueError: If a duration is not greater than zero and finite, the
             prefix or the release is empty, the jitter is not at least 0
             and less than 1, or `credentials` holds something that could
@@ -146,7 +154,7 @@ class Cache:
         lock_wait: float = 5.0,
         enabled: bool = True,
         observers: Sequence[CacheObserver] = (),
-        credentials: Sequence[str] = ("Authorization", "Cookie"),
+        credentials: Sequence[str] | None = None,
     ) -> None:
         an_instance("store", store)
         self._ttl = None if ttl is None else lifetime(ttl)
@@ -167,7 +175,9 @@ class Cache:
             lock_ttl=seconds("lock_ttl", lock_ttl),
             lock_wait=seconds("lock_wait", lock_wait),
             enabled=yes_or_no("enabled", enabled),
-            credentials=names_of_headers("credentials", credentials),
+            credentials=(
+                None if credentials is None else names_of_headers("credentials", credentials)
+            ),
         )
 
     @property

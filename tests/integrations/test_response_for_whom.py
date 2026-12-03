@@ -2,37 +2,27 @@
 
 import logging
 import uuid
-from collections.abc import Mapping
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any
 
 import pytest
 from fastapi import Depends, FastAPI, Response
 from fastapi.testclient import TestClient
+from pydantic import EmailStr, GetCoreSchemaHandler, SecretStr
+from pydantic_core import CoreSchema, core_schema
 
 from paceapi import Cache
 from tests.integrations.responses import (
     ADA,
+    BY_HEADER,
     GRACE,
     MADE,
     STORED,
     CurrentUser,
     Kept,
     User,
+    said,
     user_id,
 )
-
-
-class Answered(Protocol):
-    """A response, as far as its headers go: whichever client it came back through."""
-
-    @property
-    def headers(self) -> Mapping[str, str]: ...
-
-
-def said(response: Answered, name: str = "cache-control") -> list[str]:
-    """What one of a response's headers says, a piece at a time and in lower case."""
-    value = response.headers.get(name, "")
-    return [piece.strip().lower() for piece in value.split(",") if piece.strip()]
 
 
 def acme() -> str:
@@ -45,7 +35,7 @@ ByHeader = Annotated[str, Depends(acme)]
 def test_a_request_that_says_who_it_is_from_is_kept_a_copy_of_its_own() -> None:
     # The route is behind a login and says nothing of whose each response is. Each
     # caller is kept their own, told apart by what they signed in with.
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/me")
     @kept.pages.response("me")
@@ -66,7 +56,7 @@ def test_a_request_that_says_who_it_is_from_is_kept_a_copy_of_its_own() -> None:
 def test_what_is_kept_for_anyone_is_not_sent_to_whoever_says_who_they_are(
     says_who: dict[str, str],
 ) -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/page")
     @kept.pages.response("page")
@@ -98,7 +88,7 @@ def test_a_route_can_say_its_response_is_shared_by_everyone_who_is_let_in() -> N
 def test_an_entity_or_a_key_does_not_say_who_may_be_sent_a_response() -> None:
     # A product's page with a caller's own price on it. The entity is there so that one
     # product can be invalidated, and says nothing of who is asking.
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/products/{product_id}")
     @kept.pages.response("product", entity="product_id")
@@ -122,7 +112,7 @@ def test_an_entity_or_a_key_does_not_say_who_may_be_sent_a_response() -> None:
 
 
 def test_what_is_sent_to_someone_signed_in_is_private_whatever_the_route_keeps() -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/mine")
     @kept.pages.response("mine", client_ttl=30)
@@ -151,7 +141,7 @@ def test_what_is_sent_to_someone_signed_in_is_private_whatever_the_route_keeps()
 def test_an_endpoint_cannot_call_public_what_is_sent_to_someone_signed_in(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/returned")
     @kept.pages.response("returned")
@@ -177,7 +167,7 @@ def test_an_endpoint_cannot_call_public_what_is_sent_to_someone_signed_in(
 
 
 def test_what_an_endpoint_calls_private_is_kept_only_as_a_callers_own() -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/mine")
     @kept.pages.response("mine")
@@ -199,7 +189,7 @@ def test_what_an_endpoint_calls_private_is_kept_only_as_a_callers_own() -> None:
 
 
 def test_a_response_that_varies_by_who_asked_is_kept_only_where_callers_are_kept_apart() -> None:
-    kept, app = Kept(), FastAPI()
+    kept, app = Kept(BY_HEADER), FastAPI()
 
     @app.get("/mine")
     @kept.pages.response("mine")
@@ -306,6 +296,49 @@ def test_an_entity_named_by_an_argument_has_to_be_one_that_can_name_an_entity() 
         @kept.users.cached("several", entity="ids")
         async def several(ids: list[int]) -> int:
             return len(ids)
+
+
+class Slug:
+    """Text in lower case, as pydantic validates it: a type of the app's own, and not a model."""
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: object, handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        return core_schema.no_info_after_validator_function(str.lower, core_schema.str_schema())
+
+
+def test_a_type_pydantic_makes_an_id_of_may_name_an_entity() -> None:
+    # `EmailStr` is a class of its own, and what pydantic gives for it is plain text. What
+    # such a class is validated into cannot be told from here, so it is taken at its word.
+    kept, app = Kept(), FastAPI()
+
+    @kept.users.cached("mail", entity="email")
+    async def by_email(email: EmailStr) -> str:
+        return email
+
+    @app.get("/posts/{slug}")
+    @kept.pages.response("post", entity="slug")
+    async def post(slug: Slug) -> str:
+        return f"{slug} {kept.called()}"
+
+    with TestClient(app) as client:
+        assert client.get("/posts/Hello").json() == "hello 1"
+        assert client.get("/posts/Hello").json() == "hello 1"
+    assert kept.watching.events[0].entity == "hello"
+    assert callable(by_email)
+
+
+@pytest.mark.anyio
+async def test_what_such_a_type_turns_out_to_be_is_still_checked_on_each_call() -> None:
+    kept = Kept()
+
+    @kept.users.cached("token", entity="token")
+    async def by_token(token: SecretStr) -> str:
+        return token.get_secret_value()
+
+    with pytest.raises(TypeError, match="entity must be text, a whole number or a UUID"):
+        await by_token(SecretStr("hunter2"))
 
 
 def test_an_argument_that_is_an_id_or_says_nothing_of_its_type_may_name_an_entity() -> None:
