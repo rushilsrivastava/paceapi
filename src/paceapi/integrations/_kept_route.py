@@ -21,6 +21,7 @@ from paceapi.cache._kept import Kept, KeptResponses
 from paceapi.cache._keys import arguments
 from paceapi.cache._names import Place
 from paceapi.cache._values import Codec
+from paceapi.integrations._callers import NOBODY, Caller
 from paceapi.integrations._endpoints import is_async_endpoint
 from paceapi.integrations._hidden import Hidden
 from paceapi.integrations._kept_responses import (
@@ -57,12 +58,15 @@ class Asking(NamedTuple):
         seen: The tokens as they were when it was looked for, or `None` if
             the store could not be read.
         come: How the response will have been come by.
+        who: Who the request was from as it was looked for, where that
+            tells one kept response of the route from another.
     """
 
     target: Handle | None
     where: Place | None
     seen: tuple[str, ...] | None
     come: Come
+    who: Caller = NOBODY
 
 
 @final
@@ -143,17 +147,19 @@ class KeptRoute:
         wants = asked(request.headers.getlist("cache-control"), request.headers.getlist("pragma"))
         if target is None or wants.unkept:
             return None, Asking(None, None, None, "bypass")
-        where = target.place(self._resource, route_scope(request), self._told_by(request, given))
+        who = NOBODY if self._said.shared else self._said.caller(request)
+        told = self._told_by(request, given, who)
+        where = target.place(self._resource, route_scope(request), told)
         if wants.anew:
             # Read for the tokens alone: what is made now is kept under them.
             _, seen, _ = await target.backend.read(where)
             target.backend.tell(where.about, "miss")
-            return None, Asking(target, where, seen, "request")
+            return None, Asking(target, where, seen, "request", who)
         found = await target.look(where, self._codec)
         if found.there:
             there = cast("Kept", found.value)
             return self._sent(there, request, out, "hit", ttl=found.fresh_for), None
-        return None, Asking(target, where, found.seen, "miss")
+        return None, Asking(target, where, found.seen, "miss", who)
 
     async def keep(
         self,
@@ -174,7 +180,12 @@ class KeptRoute:
         """
         if asking.target is None or asking.where is None:
             return self._passed_on(made, out, request, asking.come)
-        kept = self._to_keep(made, out, before, asking.target, request)
+        who = asking.who
+        if not self._said.shared and self._said.caller(request) != who:
+            # Signed in, or out, while the endpoint ran. Where the response would be kept
+            # was settled before, for who the request was from then: it is not theirs.
+            return self._passed_on(made, out, request, asking.come)
+        kept = self._to_keep(made, out, before, asking.target, signed=who.signed)
         if kept is None:
             return self._passed_on(made, out, request, asking.come)
         life = asking.target.how.spread(self._keep)
@@ -240,7 +251,7 @@ class KeptRoute:
         storable = self._said.shared or not signed or who.by_header
         return dressed(response, self._said, status, tag, signed=signed, storable=storable)
 
-    def _told_by(self, request: Request, given: dict[str, object]) -> str:
+    def _told_by(self, request: Request, given: dict[str, object], who: Caller) -> str:
         """What tells one kept response of a route from another, in a few characters.
 
         The request's path parameters, its query with the names in order,
@@ -255,7 +266,7 @@ class KeptRoute:
             sorted((name, str(value)) for name, value in request.path_params.items()),
             sorted(request.query_params.multi_items(), key=lambda pair: pair[0]),
             [request.headers.getlist(name) for name in self._said.varying],
-            None if self._said.shared else self._said.caller(request).apart,
+            None if self._said.shared else who.apart,
         ]
         if self._key_of is not None:
             told.append(self._key_of(given))
@@ -273,13 +284,14 @@ class KeptRoute:
         out: Response | None,
         before: Headers,
         target: Handle,
-        request: Request,
+        *,
+        signed: bool,
     ) -> Kept | None:
         """What to keep of what an endpoint returned, or `None` to keep nothing."""
         said = self._said
         # What is kept is one caller's own where its request said who that is, and the
         # route does not share its responses.
-        for_one = said.private or (said.caller(request).signed and not said.shared)
+        for_one = said.private or (signed and not said.shared)
         varying = said.told_apart_by
         if isinstance(made, Response):
             return built(made, for_one=for_one, varying=varying)

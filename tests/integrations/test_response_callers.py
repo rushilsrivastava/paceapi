@@ -106,6 +106,15 @@ class Lettered(Member):
         return uuid.uuid5(uuid.NAMESPACE_DNS, self.name)  # type: ignore[return-value]  # pyright: ignore[reportReturnType] - what is tested
 
 
+class Mixed(Member):
+    """A user whose identity is a number for staff and text for a client."""
+
+    @property
+    def identity(self) -> str:
+        kind, _, number = self.name.partition("-")
+        return int(number) if kind == "staff" else number  # type: ignore[return-value]  # pyright: ignore[reportReturnType] - what is tested
+
+
 class Asked(Member):
     """A user class that made a method of what Starlette has as a property."""
 
@@ -317,6 +326,45 @@ def test_an_identity_that_is_a_whole_number_or_a_uuid_tells_users_apart(
         assert client.get("/me", headers={"X-User": "ada"}).json()["made"] == 1
         assert client.get("/me", headers={"X-User": "grace"}).json()["made"] == 2
         assert client.get("/me", headers={"X-User": "ada"}).json()["made"] == 1
+
+
+def test_users_whose_identities_read_the_same_and_are_not_of_one_type_are_told_apart() -> None:
+    # The staff account numbered 5 and the client whose key is "5" are two users.
+    kept = Kept()
+    with TestClient(behind_a_gateway(kept, Mixed)) as client:
+        staff = client.get("/me", headers={"X-User": "staff-5"})
+        assert staff.json() == {"secret_of": "staff-5", "made": 1}
+        other = client.get("/me", headers={"X-User": "client-5"})
+        assert other.json() == {"secret_of": "client-5", "made": 2}
+        assert client.get("/me", headers={"X-User": "staff-5"}).json()["made"] == 1
+
+
+@pytest.mark.parametrize("its_own", [None, "private"])
+def test_a_request_signed_in_while_its_endpoint_ran_has_nothing_kept_of_its_response(
+    its_own: str | None,
+) -> None:
+    # What tells a kept response from another caller's is settled as the request is
+    # looked for, and this one was from nobody then. What the endpoint made is for
+    # the user it found: kept, it would be sent to everyone who is not signed in.
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/me")
+    @kept.pages.response("me")
+    async def me(request: Request) -> PlainTextResponse:
+        name = request.headers.get("x-user")
+        if name:
+            request.scope["user"] = Member(name)
+        said_of_it = {"Cache-Control": its_own} if name and its_own else None
+        return PlainTextResponse(f"for {name}, {kept.called()}", headers=said_of_it)
+
+    with TestClient(app) as client:
+        hers = client.get("/me", headers={"X-User": "ada"})
+        assert hers.text == "for ada, 1"
+        assert hers.headers["cache-status"] == MADE
+        assert said(hers) == ["private", "no-store"]
+        assert client.get("/me").text == "for None, 2"
+        # What is made for nobody is kept for anyone, as it was.
+        assert client.get("/me").text == "for None, 2"
 
 
 class PutsAUser:

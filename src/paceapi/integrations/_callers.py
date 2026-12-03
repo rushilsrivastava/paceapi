@@ -71,14 +71,17 @@ def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) 
     return Caller(signed=True, apart=(carried, who), by_header=by_header)
 
 
-def _identity(user: object) -> str | None:
-    """What identifies a user, or `None` for one whose class does not say.
+def _identity(user: object) -> tuple[str, str] | None:
+    """What identifies a user and its type's name, or `None` for one whose class does not say.
 
     It is text, a whole number or a UUID, as an entity is. Anything else
     has no text that is one user's alone: a method reads as where its
     object is in memory, which the next user's may be too. A user's
     `display_name` is not asked for instead: two users may share one,
     and here it would be all that keeps their responses apart.
+
+    The type is told too: the account numbered 5 and the one whose key is
+    `"5"` are two users.
     """
     try:
         name: object = getattr(user, "identity", None)
@@ -86,4 +89,5 @@ def _identity(user: object) -> str | None:
         return None
     if isinstance(name, bool) or not isinstance(name, (str, int, uuid.UUID)):
         return None
-    return str(name) or None
+    text = str(name)
+    return (type(name).__name__, text) if text else None

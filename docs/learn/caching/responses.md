@@ -103,6 +103,7 @@ Responses are **not** cached if they:
 - Emit `Cache-Control: no-store` or `no-cache`
 - Emit `Cache-Control: private`, unless the copy is one caller's own (a signed-in request on a route without `shared=True`)
 - Emit a `Vary` header referencing a request header absent from `vary=` (credential headers count on routes without `shared=True`)
+- Answer a request that was signed in or out while the endpoint ran, on a route without `shared=True`. Authenticate in a dependency, or in a decorator above `@ns.response`, so the caller is known before the cache is read
 
 Note: FastAPI `BackgroundTasks` parameters are not executed on cache hits—avoid attaching required per-request side effects to cached routes.
 
