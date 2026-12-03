@@ -19,7 +19,7 @@ Because `app.add_middleware()` wraps outer layers last, read the block above **b
 ```
 Client
   → CORSMiddleware (if used)
-  → Auth middleware (if LoadShedding priority reads authenticated user)
+  → AuthenticationMiddleware (if used)
   → LoadSheddingMiddleware
   → DeadlineMiddleware
   → RateLimitMiddleware
@@ -38,8 +38,9 @@ Full example: [`examples/traffic_together.py`](https://github.com/rushilsrivasta
 2. **`DeadlineMiddleware` outside all waiting layers:** covers time spent waiting on rate-limit stores, coalescing leaders, and concurrency queues so queued requests still time out with `504` on schedule.
 3. **`RateLimitMiddleware` outside coalescing and response caching:** ensures every inbound request is counted against the caller's rate limit, even when served from cache or coalesced.
 4. **`CoalescingMiddleware` outside `ResponseCacheMiddleware` and `ConcurrencyLimitMiddleware`:** coalesced callers never consume concurrency slots, and concurrent cache misses perform a single cache lookup, app execution, and cache write.
-5. **Session / cookie middleware inside `CoalescingMiddleware`:** ensures `Set-Cookie` is visible to coalescing, so a response that sets a cookie is never shared. Callers identified by any header other than `Authorization` or `Cookie` must be listed in [`credentials=`](coalescing.md#request-matching-rules).
-6. **`ConcurrencyLimitMiddleware` innermost:** protects downstream resources (DB pools, worker capacity) directly in front of the app.
+5. **Starlette's `AuthenticationMiddleware` outside `CoalescingMiddleware`:** the signed-in user is known when a request is matched, so a user's requests coalesce only with that user's own ([Signed-in users](coalescing.md#signed-in-users)). Outermost, it also serves a load shedder whose `priority` reads the user.
+6. **Session / cookie middleware inside `CoalescingMiddleware`:** ensures `Set-Cookie` is visible to coalescing, so a response that sets a cookie is never shared. Callers identified by any header other than `Authorization` or `Cookie` must be listed in [`credentials=`](coalescing.md#request-matching-rules).
+7. **`ConcurrencyLimitMiddleware` innermost:** protects downstream resources (DB pools, worker capacity) directly in front of the app.
 
 ## Always-answered routes
 

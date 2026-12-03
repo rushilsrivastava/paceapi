@@ -20,6 +20,7 @@ Two requests coalesce only when both are `GET` requests (without a body) matchin
 
 - Scheme, host, path, query string, and `Origin` header
 - **`credentials=`** headers (`Authorization`, `Cookie` by default) so authenticated callers only coalesce with their own concurrent requests
+- **The signed-in user**, where Starlette's `AuthenticationMiddleware` runs before coalescing ([Signed-in users](#signed-in-users))
 - **`vary=`** headers (e.g., `Accept-Language`)
 - Conditional and range headers (`If-None-Match`, `If-Modified-Since`, `Range`)
 
@@ -41,6 +42,27 @@ A `GET` that announces a body (`Content-Length` or `Transfer-Encoding`) always r
 
 If the downstream response includes its own `Vary` header, it is only shared with waiters whose matching request headers equal the leader's.
 
+## Signed-in users
+
+A response made for a user that Starlette's `AuthenticationMiddleware` signed in is sent only to that user's own requests. How that is enforced depends on which middleware runs first:
+
+- **Authentication outside coalescing (recommended):** The user is known when a request is matched. Requests coalesce only when they come from the same user with the same scopes, whatever their headers carry. Two users behind one gateway token are two callers.
+- **Authentication inside coalescing:** The user is not known when a request is matched. A response made for a signed-in user is not shared, so signed-in requests wait for the leader's response to start and then reach the app themselves. Anonymous requests still coalesce.
+
+Add `AuthenticationMiddleware` after `CoalescingMiddleware`, so that it runs first:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:coalescing-authentication"
+```
+
+The user's `identity` must be a string, an integer or a UUID, and its scopes must be strings. A request from any other signed-in user always reaches the app. Starlette's `SimpleUser` has no `identity`, so give your user class one:
+
+```python
+--8<-- "tests/examples/test_traffic_options.py:coalescing-user"
+```
+
+This covers `request.user` only. Callers that a FastAPI dependency identifies from a header are told apart by the headers in [`credentials=`](#request-matching-rules).
+
 ## Which responses are shared
 
 Only cacheable responses with a known `Content-Length` ≤ `max_body` (1 MiB default) are shared:
@@ -48,7 +70,8 @@ Only cacheable responses with a known `Content-Length` ≤ `max_body` (1 MiB def
 - 2xx success (excluding partial responses)
 - No `Set-Cookie`
 - No `Cache-Control: no-store` or `no-cache`
-- No `Cache-Control: private` unless the request carried credentials
+- No `Cache-Control: private` unless the request carried credentials or is from a signed-in user
+- Made for the user the request was matched as: a response from an endpoint that signs the request in or out is not shared
 
 Set the size limit in bytes with `max_body=`:
 

@@ -47,6 +47,22 @@ def signed_in_user(connection: HTTPConnection) -> object | None:
     return None if getattr(user, "is_authenticated", True) is False else user
 
 
+def user_apart(connection: HTTPConnection) -> tuple[object, ...] | None:
+    """What tells a request's signed-in user from every other user.
+
+    Returns:
+        `()` for a request nobody is signed in to. The user's identity
+        and scopes for a user that can be told from another. `None` for
+        a signed-in user that cannot: one whose class does not say what
+        identifies it, or whose scopes are not text.
+    """
+    user = signed_in_user(connection)
+    if user is None:
+        return ()
+    who, allowed = _identity(user), _scopes(connection)
+    return None if who is None or allowed is None else (who, allowed)
+
+
 def caller(request: HTTPConnection, credentials: Sequence[str], *, named: bool) -> Caller:
     """Work out who a request is from.
 

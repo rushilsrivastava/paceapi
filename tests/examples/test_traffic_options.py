@@ -10,7 +10,9 @@ from typing import Annotated
 
 import pytest
 from fastapi import Depends, FastAPI, Header
-from starlette.requests import HTTPConnection
+from starlette.authentication import AuthCredentials, AuthenticationBackend, BaseUser, SimpleUser
+from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import PlainTextResponse
 
 from paceapi import (
@@ -73,6 +75,26 @@ def current_plan(x_api_key: Annotated[str | None, Header()] = None) -> str:
 def by_plan(connection: HTTPConnection) -> str | None:
     """The same, read from the connection alone, as `LoadSheddingMiddleware` needs it."""
     return PLANS.get(connection.headers.get("x-api-key", ""), "anonymous")
+
+
+# --8<-- [start:coalescing-user]
+class Account(SimpleUser):
+    """A user that says what identifies it, which Starlette's `SimpleUser` does not."""
+
+    @property
+    def identity(self) -> str:
+        return self.username
+
+
+class NamedByTheGateway(AuthenticationBackend):
+    """A stand-in for your authentication: here a gateway names the user in `X-User`."""
+
+    async def authenticate(self, conn: HTTPConnection) -> tuple[AuthCredentials, BaseUser] | None:
+        name = conn.headers.get("x-user")
+        return (AuthCredentials(["authenticated"]), Account(name)) if name else None
+
+
+# --8<-- [end:coalescing-user]
 
 
 @pytest.mark.anyio
@@ -304,6 +326,32 @@ async def test_callers_told_apart_by_a_header_named_in_credentials_are_each_answ
     db.answer.set()
     replies = [*await paid, *await free, *await ada]
     assert [reply.status_code for reply in replies] == [200] * 4
+
+
+@pytest.mark.anyio
+async def test_two_users_behind_one_gateway_token_are_each_answered() -> None:
+    db, app = Warehouse(), FastAPI()
+    # --8<-- [start:coalescing-authentication]
+    # The middleware added last runs first. Authentication is added after coalescing,
+    # so a request's user is known when it is matched, and is part of the match.
+    app.add_middleware(CoalescingMiddleware)
+    app.add_middleware(AuthenticationMiddleware, backend=NamedByTheGateway())
+    # --8<-- [end:coalescing-authentication]
+
+    @app.get("/orders")
+    async def orders(request: Request) -> list[str]:
+        return await db.orders_of(request.user.identity)
+
+    gateway = {"Authorization": "Bearer the-gateway"}  # the same for every user
+    ada = asyncio.create_task(asking(app, "/orders", "/orders", **gateway, **{"X-User": "ada"}))
+    await until(lambda: len(db.asked) == 1)
+    grace = asyncio.create_task(asking(app, "/orders", **gateway, **{"X-User": "grace"}))
+    await until(lambda: len(db.asked) == 2)  # not left to wait for what is ada's
+    await asyncio.sleep(0.01)
+    assert db.asked == ["ada", "grace"]  # ada's own two requests are answered by one
+    db.answer.set()
+    replies = [*await ada, *await grace]
+    assert [reply.status_code for reply in replies] == [200] * 3
 
 
 @pytest.mark.parametrize(("length", "reached"), [(64 * 1024, 1), (64 * 1024 + 1, 2)])
