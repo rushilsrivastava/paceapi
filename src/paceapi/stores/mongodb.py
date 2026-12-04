@@ -80,9 +80,27 @@ class _MongoBackend:
     async def _create_indexes(self) -> None:
         if self._indexed:
             return
+        await self._check_collations()
         for collection in (self._limits, self._cache, self._tokens, self._locks):
             await collection.create_index([("expire_at", 1)], expireAfterSeconds=0)
         self._indexed = True
+
+    async def _check_collations(self) -> None:
+        cursor = await self._db.list_collections(
+            filter={"name": {"$in": [_LIMITS, _CACHE, _TOKENS, _LOCKS]}}
+        )
+        async for info in cursor:
+            options = cast("Mapping[str, object]", info.get("options", {}))
+            collation = cast("Mapping[str, object] | None", options.get("collation"))
+            if collation is not None:
+                name = info.get("name")
+                locale = collation.get("locale")
+                msg = (
+                    f"MongoDB collection {name!r} has a non-simple default collation "
+                    f"({locale!r}). MongoStore requires MongoDB's default simple collation so "
+                    "_id lookups and prefix sweeps stay exact and index-backed."
+                )
+                raise ValueError(msg)
 
     async def server_time(self) -> float:
         hello = await self._db.command("hello")
@@ -186,29 +204,30 @@ class _MongoBackend:
     ) -> tuple[dict[str, object] | None, float | None]:
         return await self._read_doc(_CACHE, self._cache, key, need_clock=need_clock)
 
-    async def write_entry(
-        self,
-        key: str,
-        value: bytes,
-        tokens: list[str],
-        expires_at: float,
-        expire_at: datetime,
-    ) -> None:
-        await self._cache.replace_one(
-            {"_id": key},
-            {
-                "_id": key,
-                "value": value,
-                "tokens": tokens,
-                "expires_at": expires_at,
-                "expire_at": expire_at,
-            },
-            upsert=True,
-            collation=_SIMPLE_COLLATION,
+    async def write_entry(self, key: str, doc: dict[str, object]) -> None:
+        await self._cache.replace_one({"_id": key}, doc, upsert=True, collation=_SIMPLE_COLLATION)
+
+    async def insert_entry(self, doc: dict[str, object]) -> bool:
+        try:
+            await self._cache.insert_one(doc)
+        except DuplicateKeyError:
+            return False
+        return True
+
+    async def replace_entry(self, key: str, expected_ver: object, doc: dict[str, object]) -> bool:
+        result = await self._cache.replace_one(
+            {"_id": key, "ver": expected_ver}, doc, collation=_SIMPLE_COLLATION
         )
+        return result.modified_count == 1
 
     async def delete_entry(self, key: str) -> None:
         await self._cache.delete_one({"_id": key}, collation=_SIMPLE_COLLATION)
+
+    async def delete_entry_if_ver(self, key: str, expected_ver: object) -> bool:
+        result = await self._cache.delete_one(
+            {"_id": key, "ver": expected_ver}, collation=_SIMPLE_COLLATION
+        )
+        return result.deleted_count == 1
 
     async def sweep_batch(
         self, lower: str, upper: str | None, *, after: str | None, limit: int
@@ -317,7 +336,10 @@ class MongoStore:
       [`ensure_indexes`][paceapi.stores.mongodb.MongoStore.ensure_indexes] at
       app startup to create them eagerly, or let the first store call create
       them lazily. If your runtime database role has data-only privileges and
-      indexes are provisioned out of band, pass `create_indexes=False`.
+      indexes are provisioned out of band, pass `create_indexes=False`. All
+      four collections must use MongoDB's default simple collation so `_id`
+      lookups and prefix sweeps stay exact and index-backed; `ensure_indexes()`
+      rejects pre-created collections with non-simple default collations.
     - **Bounded in-flight calls:** Caps concurrency at half of the client's
       `maxPoolSize` (at most 64) and implements
       [`QueueingStore`][paceapi.stores.limiting.QueueingStore].
@@ -356,9 +378,14 @@ class MongoStore:
         self._turns: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
     async def ensure_indexes(self) -> None:
-        """Create the store's TTL indexes if they have not been created yet.
+        """Validate collection collations and create the store's TTL indexes.
 
         Safe to call repeatedly, for example during application startup.
+
+        Raises:
+            ValueError: If any of `paceapi_limits`, `paceapi_cache`,
+                `paceapi_tokens`, or `paceapi_locks` already exists with a
+                non-simple default collation.
         """
         async with self._room:
             await self._backend.ensure_indexes()

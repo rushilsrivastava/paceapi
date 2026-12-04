@@ -99,19 +99,24 @@ class MongoBackend(Protocol):
         """Fetch a cache entry document, and server time when requested."""
         ...
 
-    async def write_entry(
-        self,
-        key: str,
-        value: bytes,
-        tokens: list[str],
-        expires_at: float,
-        expire_at: datetime,
-    ) -> None:
+    async def write_entry(self, key: str, doc: dict[str, object]) -> None:
         """Upsert a cache entry document."""
+        ...
+
+    async def insert_entry(self, doc: dict[str, object]) -> bool:
+        """Insert a new cache entry document; return `False` on duplicate key."""
+        ...
+
+    async def replace_entry(self, key: str, expected_ver: object, doc: dict[str, object]) -> bool:
+        """Replace a cache entry only if its `ver` matches `expected_ver`."""
         ...
 
     async def delete_entry(self, key: str) -> None:
         """Delete a cache entry document if present."""
+        ...
+
+    async def delete_entry_if_ver(self, key: str, expected_ver: object) -> bool:
+        """Delete a cache entry only if its `ver` matches `expected_ver`."""
         ...
 
     async def sweep_batch(
@@ -238,23 +243,65 @@ class MongoCache:
         if renew is not None and seen is not None:
             raise ValueError(RENEW_WITH_SEEN)
         await self._backend.prepare()
+        if seen is not None:
+            return await self._write_seen(key, value, tokens=tokens, seen=seen, ttl=ttl, now=now)
         if renew is not None:
             await self.replace(renew)
         current = await self._tokens(tokens)
-        if seen is not None and current != tuple(seen):
-            return False
         if ttl <= 0:
             await self._backend.delete_entry(key)
             return True
         real_now = await self._backend.server_time() if now is None else time.time()
         moment = real_now if now is None else now
         grace = 0.0 if now is None else OWN_CLOCK_GRACE_SECONDS
-        expire_at = utc_after(real_now, ttl + grace)
-        await self._backend.write_entry(key, value, list(current), moment + ttl, expire_at)
-        if tokens:
-            keep = utc_after(real_now, ttl + grace + SPARE_TOKEN_SECONDS)
-            await self._backend.extend_tokens(tokens, keep)
+        doc = _cache_doc(key, value, list(current), moment + ttl, utc_after(real_now, ttl + grace))
+        await self._backend.write_entry(key, doc)
+        await self._extend_tokens(tokens, real_now, ttl + grace)
         return True
+
+    async def _write_seen(  # noqa: PLR0913 - mirrors write's CAS inputs
+        self,
+        key: str,
+        value: bytes,
+        *,
+        tokens: Sequence[str],
+        seen: Sequence[str],
+        ttl: float,
+        now: float | None,
+    ) -> bool:
+        expected = tuple(seen)
+        for _ in range(ATTEMPTS):
+            existing, _ = await self._backend.read_entry(key, need_clock=False)
+            current = await self._tokens(tokens)
+            if current != expected:
+                return False
+            if ttl <= 0:
+                if existing is None or await self._backend.delete_entry_if_ver(
+                    key, existing.get("ver")
+                ):
+                    return True
+                continue
+            real_now = await self._backend.server_time() if now is None else time.time()
+            moment = real_now if now is None else now
+            grace = 0.0 if now is None else OWN_CLOCK_GRACE_SECONDS
+            doc = _cache_doc(
+                key, value, list(current), moment + ttl, utc_after(real_now, ttl + grace)
+            )
+            wrote = (
+                await self._backend.insert_entry(doc)
+                if existing is None
+                else await self._backend.replace_entry(key, existing.get("ver"), doc)
+            )
+            if wrote:
+                await self._extend_tokens(tokens, real_now, ttl + grace)
+                return True
+        return False
+
+    async def _extend_tokens(self, tokens: Sequence[str], real_now: float, keep: float) -> None:
+        if tokens:
+            await self._backend.extend_tokens(
+                tokens, utc_after(real_now, keep + SPARE_TOKEN_SECONDS)
+            )
 
     async def remove(self, key: str, renew: str | None) -> None:
         await self._backend.prepare()
@@ -330,6 +377,19 @@ def _merged(
         else:
             merged[sub] = [moment + decision.reset_after, *state]
     return merged
+
+
+def _cache_doc(
+    key: str, value: bytes, tokens: list[str], expires_at: float, expire_at: datetime
+) -> dict[str, object]:
+    return {
+        "_id": key,
+        "ver": uuid4().hex,
+        "value": value,
+        "tokens": tokens,
+        "expires_at": expires_at,
+        "expire_at": expire_at,
+    }
 
 
 def _decode_entry(doc: dict[str, object] | None, moment: float) -> Entry | None:
