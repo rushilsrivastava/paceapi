@@ -2,11 +2,14 @@
 
 import asyncio
 import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, cast
 
 import pytest
 from pymongo.asynchronous.database import AsyncDatabase
+from starlette.applications import Starlette
 
 from paceapi import Limiter
 from paceapi.ratelimit.algorithms import FixedWindow, SlidingWindow, TokenBucket
@@ -52,10 +55,90 @@ async def test_ensure_indexes_creates_ttl_indexes_and_is_idempotent(
         assert len(ttls) == 1
 
 
-async def test_create_indexes_false_never_creates_indexes_until_asked(
-    mongo_db: AsyncDatabase[dict[str, object]], prefix: str
+COLLECTIONS = ("paceapi_limits", "paceapi_cache", "paceapi_tokens", "paceapi_locks")
+
+
+async def ttl_indexes(db: AsyncDatabase[dict[str, object]]) -> dict[str, int]:
+    """How many TTL indexes each of the store's collections has."""
+    found: dict[str, int] = {}
+    for name in COLLECTIONS:
+        info = await db[name].index_information()
+        found[name] = sum("expireAfterSeconds" in spec for spec in info.values())
+    return found
+
+
+async def test_create_indexes_false_refuses_a_database_without_the_ttl_indexes(
+    mongo_db: AsyncDatabase[dict[str, object]],
 ) -> None:
     store = MongoStore(mongo_db, create_indexes=False)
+    all_four = "paceapi_limits, paceapi_cache, paceapi_tokens, paceapi_locks"
+    missing = f"create_indexes=False, but no TTL index on 'expire_at' was found on: {all_four}"
+    with pytest.raises(ValueError, match=missing):
+        await store.ensure_indexes()
+    assert await ttl_indexes(mongo_db) == dict.fromkeys(COLLECTIONS, 0)  # and it made none
+
+
+async def test_a_missing_ttl_index_never_fails_a_call_only_the_check(
+    mongo_db: AsyncDatabase[dict[str, object]], prefix: str
+) -> None:
+    # The app never asked at startup. A missing index only leaves expired documents
+    # behind, so limits are still counted and values are still cached.
+    store = MongoStore(mongo_db, create_indexes=False)
+    bucket = Bucket(f"{{{prefix}}}:a", FW, Rate(2, 60.0))
+    taken = [(await store.apply([bucket], cost=1, force=False, now=0.0))[0] for _ in range(3)]
+    assert [each.allowed for each in taken] == [True, True, False]
+    assert await store.write(f"{prefix}:k", b"v", tokens=[f"{prefix}:t"], seen=None, ttl=60.0)
+    entry, _ = await store.read(f"{prefix}:k", [f"{prefix}:t"])
+    assert entry is not None
+    assert await ttl_indexes(mongo_db) == dict.fromkeys(COLLECTIONS, 0)
+    # Having served calls does not count as having been checked.
+    with pytest.raises(ValueError, match="no TTL index"):
+        await store.ensure_indexes()
+
+
+async def test_the_check_at_startup_stops_an_app_whose_database_is_not_set_up(
+    mongo_db: AsyncDatabase[dict[str, object]],
+) -> None:
+    db = mongo_db
+    # --8<-- [start:startup-check]
+    store = MongoStore(db, create_indexes=False)
+
+    @asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncGenerator[None]:
+        await store.ensure_indexes()  # raises ValueError if a TTL index is missing
+        yield
+
+    app = Starlette(lifespan=lifespan)
+    # --8<-- [end:startup-check]
+    with pytest.raises(ValueError, match="no TTL index"):
+        async with lifespan(app):
+            pytest.fail("the app started")
+    await MongoStore(db).ensure_indexes()  # the deploy step, with a user that may
+    async with lifespan(app):
+        pass
+
+
+async def test_create_indexes_false_names_only_the_collections_without_one(
+    mongo_db: AsyncDatabase[dict[str, object]],
+) -> None:
+    for name in ("paceapi_limits", "paceapi_tokens", "paceapi_locks"):
+        await mongo_db[name].create_index([("expire_at", 1)], expireAfterSeconds=0)
+    # An index on the field that expires nothing is not one, and neither is one that
+    # expires on another field.
+    await mongo_db["paceapi_cache"].create_index([("expire_at", 1)])
+    await mongo_db["paceapi_cache"].create_index([("made_at", 1)], expireAfterSeconds=0)
+    store = MongoStore(mongo_db, create_indexes=False)
+    with pytest.raises(ValueError, match=r"was found on: paceapi_cache\. "):
+        await store.ensure_indexes()
+
+
+async def test_create_indexes_false_uses_indexes_made_elsewhere_and_makes_none(
+    mongo_db: AsyncDatabase[dict[str, object]], prefix: str
+) -> None:
+    await MongoStore(mongo_db).ensure_indexes()  # as a deploy step with more rights does
+    before = [await mongo_db[name].index_information() for name in COLLECTIONS]
+    store = MongoStore(mongo_db, create_indexes=False)
+    # Every kind of call goes through, whether or not the app asked at startup.
     bucket = Bucket(f"{{{prefix}}}:a", FW, Rate(2, 60.0))
     assert (await store.apply([bucket], cost=1, force=False, now=0.0))[0].allowed
     assert await store.write(f"{prefix}:k", b"v", tokens=[f"{prefix}:t"], seen=None, ttl=60.0)
@@ -65,16 +148,21 @@ async def test_create_indexes_false_never_creates_indexes_until_asked(
     assert held is not None
     await store.release(f"{prefix}:l", held)
     assert await store.sweep(f"{prefix}:") == 1
-    for name in ("paceapi_limits", "paceapi_cache", "paceapi_tokens", "paceapi_locks"):
-        info = await mongo_db[name].index_information()
-        ttls = [spec for spec in info.values() if spec.get("expireAfterSeconds") == 0]
-        assert ttls == []
-    # Explicit ensure_indexes() still creates the TTL indexes when invoked by a migration.
+    await asyncio.gather(store.ensure_indexes(), store.ensure_indexes())
+    assert [await mongo_db[name].index_information() for name in COLLECTIONS] == before
+
+
+async def test_a_store_that_was_refused_works_once_the_indexes_are_there(
+    mongo_db: AsyncDatabase[dict[str, object]], prefix: str
+) -> None:
+    store = MongoStore(mongo_db, create_indexes=False)
+    with pytest.raises(ValueError, match="no TTL index"):
+        await store.ensure_indexes()
+    for name in COLLECTIONS:
+        await mongo_db[name].create_index([("expire_at", -1)], expireAfterSeconds=0)
     await store.ensure_indexes()
-    for name in ("paceapi_limits", "paceapi_cache", "paceapi_tokens", "paceapi_locks"):
-        info = await mongo_db[name].index_information()
-        ttls = [spec for spec in info.values() if spec.get("expireAfterSeconds") == 0]
-        assert len(ttls) == 1
+    bucket = Bucket(f"{{{prefix}}}:a", FW, Rate(2, 60.0))
+    assert (await store.apply([bucket], cost=1, force=False, now=0.0))[0].allowed
 
 
 async def test_recreated_limit_document_gets_a_fresh_version_preventing_aba(

@@ -75,14 +75,26 @@ class _MongoBackend:
         if self._indexed:
             return
         async with self._index_lock:
-            await self._create_indexes()
+            await self._set_up()
 
-    async def _create_indexes(self) -> None:
+    async def _set_up(self) -> None:
         if self._indexed:
             return
         await self._check_collations()
-        for collection in (self._limits, self._cache, self._tokens, self._locks):
-            await collection.create_index([("expire_at", 1)], expireAfterSeconds=0)
+        collections = (self._limits, self._cache, self._tokens, self._locks)
+        if self._auto_index:
+            for collection in collections:
+                await collection.create_index([("expire_at", 1)], expireAfterSeconds=0)
+        else:
+            without = [each.name for each in collections if not await _has_ttl_index(each)]
+            if without:
+                msg = (
+                    "create_indexes=False, but no TTL index on 'expire_at' was found on: "
+                    f"{', '.join(without)}. MongoDB would never delete expired documents "
+                    "there. Create the index with expireAfterSeconds=0, or leave "
+                    "create_indexes at its default so that the store creates it."
+                )
+                raise ValueError(msg)
         self._indexed = True
 
     async def _check_collations(self) -> None:
@@ -335,11 +347,18 @@ class MongoStore:
       reclaim expired documents automatically. Call
       [`ensure_indexes`][paceapi.stores.mongodb.MongoStore.ensure_indexes] at
       app startup to create them eagerly, or let the first store call create
-      them lazily. If your runtime database role has data-only privileges and
-      indexes are provisioned out of band, pass `create_indexes=False`. All
-      four collections must use MongoDB's default simple collation so `_id`
-      lookups and prefix sweeps stay exact and index-backed; `ensure_indexes()`
-      rejects pre-created collections with non-simple default collations.
+      them lazily. All four collections must use MongoDB's default simple
+      collation so `_id` lookups and prefix sweeps stay exact and
+      index-backed; a collection created with another default collation is
+      refused.
+    - **Indexes created separately:** If your database user may not create
+      indexes, create the four TTL indexes in a deploy step and pass
+      `create_indexes=False`. The store then creates nothing, and
+      [`ensure_indexes`][paceapi.stores.mongodb.MongoStore.ensure_indexes]
+      checks instead: it raises `ValueError` naming the collections without
+      a TTL index. Call it at app startup. Nothing else checks, so a missing
+      index never fails a request: MongoDB only keeps that collection's
+      expired documents.
     - **Bounded in-flight calls:** Caps concurrency at half of the client's
       `maxPoolSize` (at most 64) and implements
       [`QueueingStore`][paceapi.stores.limiting.QueueingStore].
@@ -349,10 +368,14 @@ class MongoStore:
             by your app. The store uses it as given and never closes its client.
         token_ttl: Seconds a cache invalidation token lives when no value is
             written under it. Stored values extend their tokens to outlive them.
-        create_indexes: Whether runtime store calls create the four TTL indexes
-            lazily if [`ensure_indexes`][paceapi.stores.mongodb.MongoStore.ensure_indexes]
-            has not run yet. Pass `False` when indexes are provisioned separately
-            and the runtime MongoDB user has data-only permissions.
+        create_indexes: Whether the store creates its four TTL indexes. Pass
+            `False` when they are created separately and the app's MongoDB
+            user may not create indexes. The store then creates nothing, and
+            [`ensure_indexes`][paceapi.stores.mongodb.MongoStore.ensure_indexes]
+            checks that each collection has a TTL index on `expire_at`.
+            Nothing else checks, so call it at app startup. The check needs
+            the `listCollections` and `listIndexes` actions, which MongoDB's
+            `read` role includes.
 
     Raises:
         TypeError: If `database` is a URL, a client, or a synchronous database,
@@ -378,14 +401,27 @@ class MongoStore:
         self._turns: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
     async def ensure_indexes(self) -> None:
-        """Validate collection collations and create the store's TTL indexes.
+        """Check the store's collections, and create or check their TTL indexes.
 
-        Safe to call repeatedly, for example during application startup.
+        Call it at app startup, so that a database that is not set up for
+        the store stops the app there.
+
+        - **By default:** It creates the TTL index of each collection.
+          Without it, the store does the same on its first call, where an
+          error is reported as a store failure: a limiter then applies its
+          `on_store_error`, and a cache treats its reads as misses.
+        - **With `create_indexes=False`:** It creates nothing, and checks
+          that each collection has a TTL index. Only this call checks. The
+          store's other calls work without the indexes, and MongoDB keeps
+          a collection's expired documents until its index exists.
+
+        Safe to call repeatedly.
 
         Raises:
             ValueError: If any of `paceapi_limits`, `paceapi_cache`,
                 `paceapi_tokens`, or `paceapi_locks` already exists with a
-                non-simple default collation.
+                non-simple default collation, or, with
+                `create_indexes=False`, has no TTL index on `expire_at`.
         """
         async with self._room:
             await self._backend.ensure_indexes()
@@ -494,6 +530,17 @@ def _a_database(database: object) -> None:
             "client.get_database(..., read_preference=ReadPreference.PRIMARY)."
         )
         raise ValueError(msg)
+
+
+async def _has_ttl_index(collection: AsyncCollection[Mapping[str, object]]) -> bool:
+    """Whether MongoDB deletes the collection's documents once their `expire_at` has passed."""
+    indexes = cast("Mapping[str, Mapping[str, object]]", await collection.index_information())
+    return any(
+        "expireAfterSeconds" in index
+        and [field for field, _ in cast("Sequence[tuple[str, object]]", index["key"])]
+        == ["expire_at"]
+        for index in indexes.values()
+    )
 
 
 def _a_bool(name: str, value: object) -> bool:

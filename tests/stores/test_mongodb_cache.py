@@ -113,7 +113,13 @@ async def test_non_simple_collection_collation_is_refused_during_setup(
     with pytest.raises(ValueError, match=r"paceapi_cache.*simple collation"):
         await store.ensure_indexes()
 
-    # Even if create_indexes=False bypasses setup validation, queries keep simple ordering.
+    # A store that creates no indexes checks the collections all the same.
+    checking = MongoStore(mongo_db, create_indexes=False)
+    with pytest.raises(ValueError, match=r"paceapi_cache.*simple collation"):
+        await checking.ensure_indexes()
+
+    # A store that creates no indexes checks nothing until it is asked, and its
+    # queries keep simple ordering even so.
     bypass = MongoStore(mongo_db, create_indexes=False)
     await bypass.write("c:user:1", b"lower-1", tokens=["t"], seen=None, ttl=60.0, now=None)
     await bypass.write("c:user:2", b"lower-2", tokens=["t"], seen=None, ttl=60.0, now=None)
