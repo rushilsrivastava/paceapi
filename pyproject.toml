@@ -174,7 +174,12 @@ minversion = "9.0"
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 xfail_strict = true
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # FastAPI imports `opentelemetry._logs`, which OpenTelemetry deprecated in
+    # 1.46. The import is FastAPI's to change. Remove this once it has.
+    "ignore:The opentelemetry\\._logs module is deprecated:DeprecationWarning:fastapi\\.telemetry",
+]
 
 [tool.coverage.run]
 branch = true
