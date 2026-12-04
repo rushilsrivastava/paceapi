@@ -74,7 +74,7 @@ def unread(function: Callable[..., object]) -> inspect.Signature:
     reference to that name instead.
     """
     # Typed loosely: only the newer `inspect.signature` takes `annotation_format`.
-    read: Callable[..., inspect.Signature] = inspect.signature
+    read = cast("Callable[..., inspect.Signature]", inspect.signature)
     try:
         # One line, so that the module that is missing before 3.14 is found missing here.
         return read(

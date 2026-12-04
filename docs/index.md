@@ -2,7 +2,7 @@
 
 **Rate limiting, caching, and traffic management for Starlette and FastAPI.**
 
-Async-native, strictly typed (pyright and mypy), zero global state, and one required dependency: Starlette. It is [opinionated](concepts/defaults.md): safe defaults, and configuration mistakes raised at startup.
+Async-native, strictly typed (pyright, mypy, and ty), zero global state, and one required dependency: Starlette. It is [opinionated](concepts/defaults.md): safe defaults, and configuration mistakes raised at startup.
 
 !!! warning "Alpha"
 

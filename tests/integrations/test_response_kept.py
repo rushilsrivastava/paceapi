@@ -207,7 +207,7 @@ class Down:
 
 def test_a_store_that_fails_is_never_the_callers_problem() -> None:
     watching, app = Watching(), FastAPI()
-    pages = Cache(Down(), ttl=60, observers=[watching]).namespace("page")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - a double
+    pages = Cache(Down(), ttl=60, observers=[watching]).namespace("page")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - a double
     calls: list[int] = []
 
     @app.get("/count")

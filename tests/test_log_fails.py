@@ -104,7 +104,7 @@ async def test_what_an_observer_raised_is_logged_with_it(caplog: pytest.LogCaptu
     with caplog.at_level(logging.ERROR, logger="paceapi"):
         await limiter.hit("user:1", "5/minute")
     (record,) = caplog.records
-    assert record.exc_info is not None
+    assert isinstance(record.exc_info, tuple)
     assert isinstance(record.exc_info[1], ValueError)
 
 

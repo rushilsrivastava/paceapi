@@ -254,19 +254,19 @@ def test_options_that_make_no_sense_are_refused(
     args: tuple[object, ...], options: dict[str, object], message: str
 ) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
-        ConcurrencyLimit(*args, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        ConcurrencyLimit(*args, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 async def test_a_key_is_text() -> None:
     limit = ConcurrencyLimit(1)
     with pytest.raises(TypeError, match="A key must be text or None"):
-        await limit.acquire(42)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        await limit.acquire(42)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("given", ["10", 1.5, True])
 def test_a_limit_of_the_wrong_kind_is_a_type_error(given: object) -> None:
     with pytest.raises(TypeError, match="limit must be a whole number"):
-        ConcurrencyLimit(given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        ConcurrencyLimit(given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def test_a_limit_of_nothing_is_a_value_error() -> None:

@@ -8,7 +8,7 @@ worked out from them and from nothing else.
 
 import functools
 from collections.abc import Callable, Coroutine
-from typing import Protocol, cast, overload
+from typing import Never, Protocol, cast, overload
 
 from paceapi._signatures import evaluated, unread
 from paceapi.cache._checks import entity_text, named, yes_or_no
@@ -47,7 +47,9 @@ class EndpointDecorator(Protocol):
     """
 
     @overload
-    def __call__[**P, T](self, endpoint: AsyncFunction[P, T], /) -> AsyncFunction[P, T]: ...
+    def __call__[**P, T](
+        self, endpoint: Callable[P, Coroutine[object, Never, T]], /
+    ) -> AsyncFunction[P, T]: ...
     @overload
     def __call__[**P, T](self, endpoint: Callable[P, T], /) -> AsyncFunction[P, T]: ...
 
@@ -67,6 +69,10 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
 
     def decorate(function: AsyncFunction[P, T]) -> AsyncFunction[P, T]:
         owner = async_function("cached", function)
+        qualname: object = getattr(function, "__qualname__", None)
+        if isinstance(function, functools.partial) or not isinstance(qualname, str):
+            msg = f"cached() needs an async function with a distinct __qualname__, not {owner}."
+            raise TypeError(msg)
         signature = unread(function)
         # Read with its annotations, so that an argument named as the entity is checked
         # whichever way its type was written.
@@ -75,7 +81,7 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
         codec = codec_for(handle, function, owner, kind)
         # A resource can have more than one function, and what one of them made must
         # never be handed out by another that happens to take the same arguments.
-        itself = f"{function.__module__}.{function.__qualname__}"
+        itself = f"{function.__module__}.{qualname}"
 
         @functools.wraps(function)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:

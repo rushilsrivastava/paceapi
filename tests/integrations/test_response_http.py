@@ -13,7 +13,7 @@ def counting(kept: Kept, **options: object) -> FastAPI:
     app = FastAPI()
 
     @app.get("/count")
-    @kept.pages.response("count", **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - passed through as given
+    @kept.pages.response("count", **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - passed through as given
     async def count() -> int:
         return kept.called()
 

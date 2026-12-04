@@ -169,11 +169,11 @@ async def test_a_namespace_can_have_a_serializer_of_its_own() -> None:
 
 def test_a_serializer_has_to_be_an_instance_that_can_serialize() -> None:
     with pytest.raises(TypeError, match=r"write PickleSerializer\(\)"):
-        Cache(serializer=PickleSerializer)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Cache(serializer=PickleSerializer)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match=r"write JSONSerializer\(\)"):
-        Cache().namespace("n", serializer=JSONSerializer)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Cache().namespace("n", serializer=JSONSerializer)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError) as refused:
-        Cache(serializer="json")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Cache(serializer="json")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     assert str(refused.value) == (
         "str cannot write a cache's values: it has no name, fingerprint, dumps or loads. "
         "A serializer has name, fingerprint, dumps and loads, as JSONSerializer has."
@@ -183,7 +183,7 @@ def test_a_serializer_has_to_be_an_instance_that_can_serialize() -> None:
 @pytest.mark.parametrize("schema", [True, 1.0, "2", None])
 def test_a_schema_number_must_be_a_whole_number(schema: object) -> None:
     with pytest.raises(TypeError, match="schema must be a whole number"):
-        Cache().namespace("n", schema=schema)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Cache().namespace("n", schema=schema)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 async def test_json_says_what_it_cannot_keep_and_why() -> None:

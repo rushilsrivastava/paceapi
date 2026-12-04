@@ -368,10 +368,10 @@ async def test_a_place_is_let_go_as_soon_as_the_sending_is_over_however_it_ends(
     done: list[str] = []
     failing = Sent(Unsendable("fails"), lambda: done.append("failed"))
     with pytest.raises(RuntimeError, match="the connection dropped"):
-        await failing({"type": "http"}, None, None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        await failing({"type": "http"}, None, None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     assert done == ["failed"]
     hanging = Sent(Unsendable("hangs"), lambda: done.append("cancelled"))
-    sending = asyncio.ensure_future(hanging({"type": "http"}, None, None))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    sending = asyncio.ensure_future(hanging({"type": "http"}, None, None))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     await asyncio.sleep(0)
     sending.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -406,5 +406,5 @@ def test_a_limit_is_switched_with_true_or_false_and_nothing_else() -> None:
     limit.enabled = False
     assert not limit.enabled
     with pytest.raises(TypeError, match="enabled must be True or False"):
-        limit.enabled = "yes"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]
+        limit.enabled = "yes"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[invalid-assignment]
     assert not limit.enabled

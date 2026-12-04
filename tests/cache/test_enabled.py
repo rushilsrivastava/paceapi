@@ -276,9 +276,9 @@ async def test_a_cache_can_be_turned_off_and_on_while_it_runs() -> None:
     assert await things.get("name") == "Ada"  # nothing was changed meanwhile: it is still good
     assert store.asked[asked:] == ["read"]
     with pytest.raises(TypeError, match="enabled must be True or False"):
-        cache.enabled = "yes"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]
+        cache.enabled = "yes"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[invalid-assignment]
     with pytest.raises(TypeError, match="enabled must be True or False"):
-        Cache(enabled=1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Cache(enabled=1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("change", ["set", "delete", "invalidate", "purge", "invalidates"])

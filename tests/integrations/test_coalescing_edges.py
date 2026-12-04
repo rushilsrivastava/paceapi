@@ -29,7 +29,7 @@ def answering(door: Door, make: Callable[[], Response], **options: object) -> St
 
     return Starlette(
         routes=[Route("/", page)],
-        middleware=[Middleware(CoalescingMiddleware, **options)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - passed through as given
+        middleware=[Middleware(CoalescingMiddleware, **options)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - passed through as given
     )
 
 
@@ -380,7 +380,7 @@ def test_options_that_make_no_sense_are_refused(
     options: dict[str, object], error: type[Exception], message: str
 ) -> None:
     with pytest.raises(error, match=message):
-        CoalescingMiddleware(Slow(), **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - wrong on purpose
+        CoalescingMiddleware(Slow(), **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - wrong on purpose
 
 
 @pytest.mark.parametrize(

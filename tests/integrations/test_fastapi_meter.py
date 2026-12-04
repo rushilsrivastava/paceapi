@@ -169,4 +169,4 @@ def test_mistakes_in_a_meter_are_refused_when_it_is_made() -> None:
     with pytest.raises(ValueError, match="scope must not be empty"):
         limiter.meter("1/day", scope="")
     with pytest.raises(ValueError, match="on_missing_key must be"):
-        limiter.meter("1/day", on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.meter("1/day", on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]

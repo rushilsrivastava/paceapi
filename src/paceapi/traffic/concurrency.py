@@ -6,7 +6,7 @@ import math
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
-from typing import Final, Protocol, final, overload
+from typing import Final, Never, Protocol, final, overload
 
 from paceapi.policies import MissingKeyPolicy
 
@@ -28,7 +28,7 @@ class HeldEndpoint(Protocol):
 
     @overload
     def __call__[**P, T](
-        self, endpoint: Callable[P, Coroutine[object, object, T]], /
+        self, endpoint: Callable[P, Coroutine[object, Never, T]], /
     ) -> Callable[P, Coroutine[object, object, T]]: ...
     @overload
     def __call__[**P, T](

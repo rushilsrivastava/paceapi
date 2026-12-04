@@ -281,7 +281,7 @@ async def test_no_scope_is_none_and_an_empty_one_is_refused() -> None:
     with pytest.raises(ValueError, match="scope must not be empty"):
         await limiter.hit("user:1", "2/minute", scope="  ")
     with pytest.raises(TypeError, match="scope must be a string or None"):
-        await limiter.hit("user:1", "2/minute", scope=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        await limiter.hit("user:1", "2/minute", scope=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 async def test_a_count_with_no_scope_tells_observers_none() -> None:
@@ -501,9 +501,9 @@ def test_passing_a_class_where_an_instance_is_needed_fails_at_once() -> None:
     # The ignores below are deliberate: each call passes a class where an
     # instance belongs, to prove the runtime guard catches what untyped code can do.
     with pytest.raises(TypeError, match=r"TokenBucket\(\)"):
-        Limiter(algorithm=TokenBucket)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Limiter(algorithm=TokenBucket)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match=r"MemoryStore\(\)"):
-        Limiter(MemoryStore)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Limiter(MemoryStore)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 class NotAStore:
@@ -516,11 +516,11 @@ def test_a_store_that_cannot_count_fails_at_once() -> None:
     # A cache's store has no `apply`. Left to the first request, the missing method would be
     # a store error, and a store error lets the request through by default.
     with pytest.raises(TypeError, match=r"store must be a limiter's store.*TieredStore has no"):
-        Limiter(TieredStore(MemoryStore()))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Limiter(TieredStore(MemoryStore()))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match=r"fallback must be a limiter's store.*object has no"):
-        Limiter(fallback=object())  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Limiter(fallback=object())  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match=r"store must be a limiter's store.*NotAStore has no"):
-        Limiter(NotAStore())  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Limiter(NotAStore())  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def test_a_limiter_reports_headers_in_the_default_style_unless_told_otherwise() -> None:

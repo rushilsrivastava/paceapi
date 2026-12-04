@@ -34,7 +34,7 @@ def a_site(door: Door, **options: object) -> Starlette:
 
     return Starlette(
         routes=[Route("/a", page), Route("/b", page), WebSocketRoute("/ws", echo)],
-        middleware=[Middleware(ConcurrencyLimitMiddleware, **options)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - passed through as given
+        middleware=[Middleware(ConcurrencyLimitMiddleware, **options)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - passed through as given
     )
 
 
@@ -169,7 +169,7 @@ def test_options_that_make_no_sense_are_refused(options: dict[str, object], mess
     async def app(scope: object, receive: object, send: object) -> None: ...
 
     with pytest.raises((TypeError, ValueError), match=message):
-        ConcurrencyLimitMiddleware(app, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        ConcurrencyLimitMiddleware(app, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 async def test_an_address_is_a_key_like_any_other() -> None:

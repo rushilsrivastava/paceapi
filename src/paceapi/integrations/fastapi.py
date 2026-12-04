@@ -20,7 +20,7 @@ from paceapi.ratelimit.limiter import (
     RateLimitDependency,
     RateSource,
 )
-from paceapi.rates import RateLike, as_rate
+from paceapi.rates import Rate, RateLike, as_rate
 
 __all__ = [
     "too_many_requests",
@@ -68,8 +68,8 @@ def rate_limit(  # noqa: PLR0913 - mirrors Limiter.limit, whose options are inde
     """
     check_limit(rates, key=key, cost=cost, scope=scope, on_missing_key=on_missing_key)
     statuses = failure_statuses(count, failures)
-    sources = [rate for rate in rates if callable(rate)]
-    fixed = tuple(as_rate(rate) for rate in rates if not callable(rate))
+    sources = [rate for rate in rates if not isinstance(rate, (str, Rate))]
+    fixed = tuple(as_rate(rate) for rate in rates if isinstance(rate, (str, Rate)))
     if fixed and not callable(cost):
         check_fits(cost, fixed)
     kind = RateLimit if statuses is None else OnlyFailures
@@ -111,8 +111,8 @@ def meter(
         InvalidRateError: If a rate given as text cannot be read.
     """
     check_limit(rates, key=key, cost=1, scope=scope, on_missing_key=on_missing_key)
-    sources = [rate for rate in rates if callable(rate)]
-    fixed = tuple(as_rate(rate) for rate in rates if not callable(rate))
+    sources = [rate for rate in rates if not isinstance(rate, (str, Rate))]
+    fixed = tuple(as_rate(rate) for rate in rates if isinstance(rate, (str, Rate)))
     return Metered(
         limiter,
         sources[0] if sources else fixed,

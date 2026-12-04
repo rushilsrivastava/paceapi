@@ -70,7 +70,7 @@ class Blank(Member):
 class Called(Member):
     """A user class that made a method of what identifies a user."""
 
-    def identity(self) -> str:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride] - what is tested
+    def identity(self) -> str:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride]  # ty: ignore[incompatible-property-override] - what is tested
         return f"member-{self.name}"
 
 
@@ -79,7 +79,7 @@ class Described(Member):
 
     @property
     def identity(self) -> str:
-        return object()  # type: ignore[return-value]  # pyright: ignore[reportReturnType] - what is tested
+        return object()  # type: ignore[return-value]  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-explicit-return] - what is tested
 
 
 class Flagged(Member):
@@ -87,7 +87,7 @@ class Flagged(Member):
 
     @property
     def identity(self) -> str:
-        return True  # type: ignore[return-value]  # pyright: ignore[reportReturnType] - what is tested
+        return True  # type: ignore[return-value]  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-explicit-return] - what is tested
 
 
 class Numbered(Member):
@@ -95,7 +95,7 @@ class Numbered(Member):
 
     @property
     def identity(self) -> str:
-        return len(self.name)  # type: ignore[return-value]  # pyright: ignore[reportReturnType] - what is tested
+        return len(self.name)  # type: ignore[return-value]  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-explicit-return] - what is tested
 
 
 class Lettered(Member):
@@ -103,7 +103,7 @@ class Lettered(Member):
 
     @property
     def identity(self) -> str:
-        return uuid.uuid5(uuid.NAMESPACE_DNS, self.name)  # type: ignore[return-value]  # pyright: ignore[reportReturnType] - what is tested
+        return uuid.uuid5(uuid.NAMESPACE_DNS, self.name)  # type: ignore[return-value]  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-explicit-return] - what is tested
 
 
 class Mixed(Member):
@@ -112,13 +112,13 @@ class Mixed(Member):
     @property
     def identity(self) -> str:
         kind, _, number = self.name.partition("-")
-        return int(number) if kind == "staff" else number  # type: ignore[return-value]  # pyright: ignore[reportReturnType] - what is tested
+        return int(number) if kind == "staff" else number  # type: ignore[return-value]  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-explicit-return] - what is tested
 
 
 class Asked(Member):
     """A user class that made a method of what Starlette has as a property."""
 
-    def is_authenticated(self) -> bool:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride] - what is tested
+    def is_authenticated(self) -> bool:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride]  # ty: ignore[incompatible-property-override] - what is tested
         return True
 
 
@@ -402,7 +402,7 @@ class AllowedOddly(NamedByTheGateway):
         found = await super().authenticate(conn)
         if found is None:
             return None
-        found[0].scopes = self._scopes  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue] - what is tested
+        found[0].scopes = self._scopes  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[invalid-assignment] - what is tested
         return found
 
 
@@ -585,7 +585,7 @@ def in_front(kept: Kept, *, of_authentication: bool = False, **options: object) 
         ResponseCacheMiddleware,
         namespace=kept.pages,
         resource="page",
-        **options,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - passed through as given
+        **options,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - passed through as given
     )
     order = [keeps, signs_in] if of_authentication else [signs_in, keeps]
     return Starlette(routes=[Route("/page", page)], middleware=order)

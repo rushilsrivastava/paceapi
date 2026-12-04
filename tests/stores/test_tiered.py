@@ -402,7 +402,7 @@ def test_it_is_a_cache_store_and_not_a_limiters() -> None:
     # needed), and so does a limiter when it is made: one that could not count would let
     # every request through.
     with pytest.raises(TypeError, match="TieredStore has no apply"):
-        Limiter(store)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Limiter(store)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize(
@@ -421,8 +421,8 @@ def test_it_is_a_cache_store_and_not_a_limiters() -> None:
 )
 def test_options_that_make_no_sense_are_refused(options: dict[str, object], message: str) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
-        TieredStore(MemoryStore(), **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        TieredStore(MemoryStore(), **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match="store must be a cache's store"):
-        TieredStore(object())  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        TieredStore(object())  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match="an instance"):
-        TieredStore(MemoryStore)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        TieredStore(MemoryStore)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]

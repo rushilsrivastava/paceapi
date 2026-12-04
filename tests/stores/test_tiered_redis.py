@@ -84,12 +84,13 @@ async def test_a_change_by_another_process_is_unseen_for_no_longer_than_the_stor
 
     script = ELSEWHERE.format(url=address("redis8", SERVERS["redis8"]), prefix=prefix)
     elsewhere = await asyncio.to_thread(
-        subprocess.Popen,  # this interpreter, and a script written just above
-        [sys.executable, "-c", script],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
+        lambda: subprocess.Popen(  # noqa: S603 - this interpreter, and a script written just above
+            [sys.executable, "-c", script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
     )
     with elsewhere:
         assert elsewhere.stdout is not None

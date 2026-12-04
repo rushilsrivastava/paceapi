@@ -27,7 +27,7 @@ except ModuleNotFoundError as _error:
 _OLDEST_PYMONGO: Final = (4, 13)
 """The oldest PyMongo version with the stable native AsyncMongoClient API."""
 
-if pymongo.version_tuple[:2] < _OLDEST_PYMONGO:
+if (int(pymongo.version_tuple[0]), int(pymongo.version_tuple[1])) < _OLDEST_PYMONGO:
     _too_old = (
         f"MongoStore needs pymongo {_OLDEST_PYMONGO[0]}.{_OLDEST_PYMONGO[1]} or newer, "
         f"and found {pymongo.__version__}. Upgrade it with: pip install -U 'paceapi[mongodb]'"

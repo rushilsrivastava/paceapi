@@ -107,7 +107,7 @@ test = [
 types = [
     "mypy>=2.4.1",
     "pyright>=1.1.414",
-    "ty>=0.0.115",
+    "ty>=1.0.0",
 ]
 
 [build-system]
@@ -176,6 +176,35 @@ python_version = "3.12"
 strict = true
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.ty.src]
+include = ["src", "tests", "examples", "benchmarks"]
+
+[tool.ty.analysis]
+# Only `# ty: ignore[...]` silences ty, and an ignore that silences nothing or
+# names no rule is an error — matching pyright so tests/typing proves every
+# rejected call is refused by ty as well.
+respect-type-ignore-comments = false
+
+[tool.ty.rules]
+blanket-ignore-comment = "error"
+division-by-zero = "error"
+dynamic-function-decorator-return = "error"
+invalid-ignore-comment = "error"
+missing-type-argument = "error"
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+possibly-unresolved-reference = "error"
+redundant-cast = "error"
+renamed-rule-in-ignore-comment = "error"
+unknown-rule-in-ignore-comment = "error"
+unused-ignore-comment = "error"
+
+[tool.ty.terminal]
+error-on-warning = true
 
 [tool.pytest.ini_options]
 minversion = "9.0"

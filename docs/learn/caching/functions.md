@@ -8,7 +8,7 @@ Decorate async functions with `@ns.cached` to memoize results by arguments with 
 
 Full example: [`examples/cache_functions.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/cache_functions.py).
 
-`@ns.cached` preserves the function's exact type signature for editors, pyright, and mypy. Concurrent calls for the same uncached key within a process execute the function once.
+`@ns.cached` preserves the function's exact type signature for editors, pyright, mypy, and ty. Concurrent calls for the same uncached key within a process execute the function once.
 
 ## Cache keys
 

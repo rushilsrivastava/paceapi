@@ -105,7 +105,7 @@ async def test_switched_off_nobody_is_turned_away_and_nothing_is_counted() -> No
     assert off.admit("anonymous") is not None  # nothing was counted while it was off
     assert off.admit("anonymous") is None
     with pytest.raises(TypeError, match="enabled must be True or False"):
-        off.enabled = "no"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]
+        off.enabled = "no"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[invalid-assignment]
 
 
 def test_a_shedder_says_what_it_was_given() -> None:
@@ -154,10 +154,10 @@ def test_options_that_make_no_sense_are_refused(
     args: tuple[object, ...], options: dict[str, object], message: str
 ) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
-        LoadShedder(*args, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        LoadShedder(*args, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 async def test_a_class_is_text() -> None:
     shedder = LoadShedder(CLASSES, max_in_flight=1)
     with pytest.raises(TypeError, match="A class must be text or None"):
-        shedder.admit(7)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        shedder.admit(7)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
