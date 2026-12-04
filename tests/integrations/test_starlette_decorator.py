@@ -266,7 +266,7 @@ def test_an_endpoint_that_does_not_return_a_response_is_limited_all_the_same() -
     app = FastAPI()
 
     @app.get("/items")
-    @limiter.limited("2/minute")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    @limiter.limited("2/minute")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     async def items(request: Request) -> dict[str, str]:
         return {"items": "none"}
 
@@ -279,7 +279,7 @@ def test_an_endpoint_that_does_not_return_a_response_is_limited_all_the_same() -
 def test_a_websocket_endpoint_is_limited_when_it_connects() -> None:
     limiter = new_limiter()
 
-    @limiter.limited("1/minute")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    @limiter.limited("1/minute")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     async def echo(socket: WebSocket) -> None:
         await socket.accept()
         await socket.send_text("hello")
@@ -332,7 +332,7 @@ def test_a_class_is_refused_because_the_limit_goes_on_its_methods() -> None:
             return PlainTextResponse("items")
 
     with pytest.raises(TypeError, match="on a method of Items"):
-        limiter.limited("1/minute")(Items)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.limited("1/minute")(Items)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.anyio
@@ -375,13 +375,13 @@ def test_a_key_of_none_is_refused_when_the_limit_is_made() -> None:
     async def app(scope: Scope, receive: Receive, send: Send) -> None: ...
 
     with pytest.raises(TypeError, match="key cannot be None"):
-        limiter.limited("1/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.limited("1/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match="key cannot be None"):
         RateLimitMiddleware(
             app,
             limiter=limiter,
             rates="5/minute",
-            key=None,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+            key=None,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
         )
 
 

@@ -329,6 +329,19 @@ def test_limit_explains_itself_when_fastapi_is_not_installed(
 def test_a_key_of_none_is_refused_when_the_limit_is_declared() -> None:
     limiter, _ = new_limiter()
     with pytest.raises(TypeError, match="key cannot be None"):
-        limiter.limit("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.limit("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match="key cannot be None"):
-        limiter.meter("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.meter("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+
+
+def test_a_callable_rate_string_is_classified_consistently_with_fixed_rates() -> None:
+    class CallableRate(str):
+        __slots__ = ()
+
+        def __call__(self) -> str:
+            return "1/minute"
+
+    limiter, _ = new_limiter()
+    # Validation and construction must classify a str subclass the same way: as a fixed rate.
+    assert callable(limiter.limit(CallableRate("5/minute"), "10/hour"))
+    assert callable(limiter.meter(CallableRate("5/minute"), "10/hour"))

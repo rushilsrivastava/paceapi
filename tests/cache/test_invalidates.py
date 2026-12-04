@@ -150,13 +150,13 @@ async def test_the_wrapper_is_the_function_to_anyone_who_looks() -> None:
 
     wrapped = users.invalidates("profile", entity="user_id")(rename)
     assert inspect.signature(wrapped) == inspect.signature(rename)
-    assert wrapped.__name__ == "rename"
+    assert getattr(wrapped, "__name__", None) == "rename"
     assert wrapped.__doc__ == "Give a user another name."
 
     def not_async(user_id: int) -> None: ...
 
     with pytest.raises(TypeError, match=r"invalidates\(\) is for async functions"):
-        users.invalidates("profile")(not_async)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        users.invalidates("profile")(not_async)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(
         TypeError, match="entity names 'nobody', which is not an argument of rename"
     ):

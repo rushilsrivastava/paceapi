@@ -86,12 +86,12 @@ async def test_a_cached_function_is_kept_for_its_release() -> None:
 )
 def test_a_release_is_a_name(release: object, error: type[Exception]) -> None:
     with pytest.raises(error, match="release must"):
-        Cache(release=release)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Cache(release=release)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def test_whether_a_namespace_is_kept_across_releases_is_yes_or_no() -> None:
     with pytest.raises(TypeError, match="persistent must be True or False"):
-        Cache().namespace("geo", persistent="yes")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Cache().namespace("geo", persistent="yes")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 # A store that takes too long

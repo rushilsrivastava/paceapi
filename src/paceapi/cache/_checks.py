@@ -130,11 +130,14 @@ def plain_observers(observers: Sequence[CacheObserver]) -> tuple[CacheObserver, 
     """
     watching = tuple(observers)  # gone through once, in case it can be gone through only once
     for observer in watching:
-        for method in (observer.on_cache, observer.on_cache_error):
+        for name, method in (
+            ("on_cache", observer.on_cache),
+            ("on_cache_error", observer.on_cache_error),
+        ):
             if inspect.iscoroutinefunction(method):
                 owner = type(observer).__name__
                 msg = (
-                    f"{owner}.{method.__name__} is async, but observers are called "
+                    f"{owner}.{name} is async, but observers are called "
                     "synchronously and would never run. Make it a plain method."
                 )
                 raise TypeError(msg)

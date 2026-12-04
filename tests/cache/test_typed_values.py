@@ -89,18 +89,19 @@ async def test_a_changed_model_misses_on_its_own() -> None:
     # Read as the new model, the old value would validate: `is_admin` would be filled in
     # as False for someone who is an admin. The fingerprint is what stops that.
     users = Cache(ttl=60).namespace("user")
-    await users.set("account", Before(name="Ada"), type=Before)
+    await users.set("account", Before.model_validate({"name": "Ada"}), type=Before)
     assert await users.get("account", type=After) is None
-    await users.set("account", After(name="Ada", is_admin=True), type=After)
-    assert await users.get("account", type=After) == After(name="Ada", is_admin=True)
+    after = After.model_validate({"name": "Ada", "is_admin": True})
+    await users.set("account", after, type=After)
+    assert await users.get("account", type=After) == after
     assert await users.get("account", type=Before) is None  # an old process, still running
 
 
 async def test_the_same_type_declared_twice_is_the_same_type() -> None:
     again = create_model("Account", name=(str, ...))
     users = Cache(ttl=60).namespace("user")
-    await users.set("account", Before(name="Ada"), type=Before)
-    assert await users.get("account", type=again) == again(name="Ada")
+    await users.set("account", Before.model_validate({"name": "Ada"}), type=Before)
+    assert await users.get("account", type=again) == again.model_validate({"name": "Ada"})
 
 
 class Forging:
@@ -257,8 +258,10 @@ async def test_a_field_renamed_under_the_same_alias_is_still_read_as_it_was_kept
     old, new = account_before(), account_after()
     assert JSONSerializer().fingerprint(old) == JSONSerializer().fingerprint(new)
     users = Cache(ttl=60).namespace("user")
-    await users.set("account", old(name="Ada", is_admin=True), type=old)
-    assert await users.get("account", type=new) == new(name="Ada", admin=True)
+    await users.set("account", old.model_validate({"name": "Ada", "is_admin": True}), type=old)
+    assert await users.get("account", type=new) == new.model_validate(
+        {"name": "Ada", "admin": True}
+    )
 
 
 async def test_a_refusal_names_the_type_and_does_not_show_the_value() -> None:

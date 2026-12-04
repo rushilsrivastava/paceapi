@@ -33,7 +33,7 @@ def down(style: HeaderStyle | None = None) -> Limiter:
 
 
 def said(headers: object) -> list[str]:
-    return [name for name in OURS if name in headers]  # type: ignore[operator]  # pyright: ignore[reportOperatorIssue]
+    return [name for name in OURS if name in headers]  # type: ignore[operator]  # pyright: ignore[reportOperatorIssue]  # ty: ignore[unsupported-operator]
 
 
 @pytest.mark.parametrize("style", [XRateLimitHeaders(), IETFRateLimitHeaders()])

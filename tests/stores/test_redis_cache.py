@@ -232,7 +232,7 @@ def test_a_tokens_life_is_more_than_nothing_and_not_for_ever(
 @pytest.mark.parametrize("token_ttl", ["3600", True, None])
 def test_a_tokens_life_is_a_number(redis_client: Redis, token_ttl: object) -> None:
     with pytest.raises(TypeError, match="token_ttl must be a number of seconds"):
-        RedisStore(redis_client, token_ttl=token_ttl)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        RedisStore(redis_client, token_ttl=token_ttl)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 class Odd:

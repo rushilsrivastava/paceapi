@@ -131,7 +131,7 @@ def test_the_example_app_counts_in_the_file(tmp_path: Path) -> None:
     ],
 )
 def test_the_example_algorithm_keeps_every_rule_the_built_in_ones_keep(rule: object) -> None:
-    rule(algorithm=own_window.WindowFromFirstUse())  # type: ignore[operator]  # pyright: ignore[reportCallIssue] - a test called as a function
+    rule(algorithm=own_window.WindowFromFirstUse())  # type: ignore[operator]  # pyright: ignore[reportCallIssue]  # ty: ignore[not-callable] - a test called as a function
 
 
 # --8<-- [end:rules]

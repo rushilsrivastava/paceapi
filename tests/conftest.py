@@ -43,7 +43,7 @@ def every_new_loop_is_uvloops() -> None:
                 return uvloop.new_event_loop()
 
         # Deprecated from Python 3.14, and the only way to reach a loop a test starts itself.
-        asyncio.set_event_loop_policy(OnUvloop())  # pyright: ignore[reportDeprecated]
+        asyncio.set_event_loop_policy(OnUvloop())  # pyright: ignore[reportDeprecated]  # ty: ignore[deprecated]
 
 
 @pytest.fixture

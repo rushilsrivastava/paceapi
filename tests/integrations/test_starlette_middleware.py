@@ -145,9 +145,9 @@ def test_a_caller_with_no_address_is_told_about_unix_sockets() -> None:
 
     async def from_nowhere(scope: dict[str, object], receive: object, send: object) -> None:
         scope["client"] = None
-        await app(scope, receive, send)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        await app(scope, receive, send)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
-    with TestClient(from_nowhere) as client, pytest.raises(MissingKeyError, match="Unix socket"):  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    with TestClient(from_nowhere) as client, pytest.raises(MissingKeyError, match="Unix socket"):  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
         client.get("/")
 
 

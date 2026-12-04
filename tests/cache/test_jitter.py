@@ -119,4 +119,4 @@ def test_a_jitter_is_a_fraction_of_the_time_to_live(jitter: float) -> None:
 @pytest.mark.parametrize("jitter", ["0.1", True, None])
 def test_a_jitter_is_a_number(jitter: object) -> None:
     with pytest.raises(TypeError, match="jitter must be a number"):
-        Cache(jitter=jitter)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Cache(jitter=jitter)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]

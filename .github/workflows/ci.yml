@@ -67,9 +67,8 @@ jobs:
         run: uv run --no-sync pyright --pythonversion "$TARGET"
       - name: mypy
         run: uv run --no-sync mypy --python-version "$TARGET"
-      - name: ty (informational, does not gate)
+      - name: ty
         run: uv run --no-sync ty check --python-version "$TARGET"
-        continue-on-error: true
 
   test:
     name: Test (${{ matrix.os }}, ${{ matrix.python }}, ${{ matrix.resolution }})

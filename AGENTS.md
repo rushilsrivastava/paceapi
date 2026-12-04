@@ -28,7 +28,7 @@ paceapi is opinionated, and its public API is the product.
 
 - Write the failing test first, and watch it fail before implementing.
 - Keep branch coverage at 100%.
-- Both pyright and mypy run in strict mode. No `Any` in public signatures, and
+- pyright, mypy, and ty all gate CI in strict mode. No `Any` in public signatures, and
   no `# type: ignore` without an error code and a reason.
 - A change to a public signature needs a case in `tests/typing/`.
 - `tests/api_surface.txt` records every public name and signature. After an

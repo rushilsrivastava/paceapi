@@ -20,7 +20,7 @@ Install git hooks with `prek install` or `pre-commit install` to run checks befo
 |---|---|
 | `just fmt` | Format code and apply safe lint fixes |
 | `just lint` | Run ruff format/lint checks, typos, and zizmor |
-| `just types` | Type-check with pyright and mypy (strict mode, Python 3.12 and 3.15) |
+| `just types` | Type-check with pyright, mypy, and ty (strict mode, Python 3.12 and 3.15) |
 | `just services` | Start local Redis and Valkey containers |
 | `just test` | Run pytest (extra args forwarded) |
 | `just test-uvloop` | Run pytest on uvloop, as one CI job does |
@@ -35,7 +35,7 @@ Install git hooks with `prek install` or `pre-commit install` to run checks befo
 
 - **TDD first:** Write a failing test before implementing the change.
 - **100% branch coverage:** Keep branch coverage at 100%.
-- **Strict typing:** Both pyright and mypy run in strict mode. Avoid `Any` in public signatures, and include an error code and reason on any ignore comment. Add cases in `tests/typing/` for public signature changes.
+- **Strict typing:** pyright, mypy, and ty all gate CI in strict mode. Avoid `Any` in public signatures, and include an error code and reason on any ignore comment. Add cases in `tests/typing/` for public signature changes.
 - **Google-style docstrings:** All public symbols need Google-style docstrings (rendered in the API reference).
 - **Minimal dependencies:** Starlette is the only required runtime dependency. Optional extras must be imported only by the module that uses them.
 - **Real Redis/Valkey tests:** Never fake Redis; tests run against real servers started by `just services` using isolated prefixes (never `FLUSHDB`).

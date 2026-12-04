@@ -259,7 +259,7 @@ def test_headers_that_could_never_say_who_are_refused(
     given: object, error: type[Exception], message: str
 ) -> None:
     with pytest.raises(error, match=message):
-        Cache(credentials=given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Cache(credentials=given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def test_an_entity_named_by_an_argument_has_to_be_one_that_can_name_an_entity() -> None:

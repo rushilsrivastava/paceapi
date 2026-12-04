@@ -314,16 +314,16 @@ def test_a_limit_on_everything_and_one_on_failures_can_sit_on_one_endpoint(
 def test_mistakes_in_the_option_are_refused_when_the_limit_is_made() -> None:
     limiter = new_limiter()
     with pytest.raises(ValueError, match="count must be 'all' or 'failures'"):
-        limiter.limited("3/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.limited("3/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(ValueError, match="failures only means something"):
         limiter.limited("3/minute", failures={401})
     with pytest.raises(ValueError, match="400 to 599"):
         RateLimitMiddleware(
-            answer,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+            answer,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
             limiter=limiter,
             rates="3/minute",
             count="failures",
             failures={302},
         )
     with pytest.raises(TypeError, match="count='failures' needs rates"):
-        RateLimitMiddleware(answer, limiter=limiter, count="failures")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        RateLimitMiddleware(answer, limiter=limiter, count="failures")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]

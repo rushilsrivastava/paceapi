@@ -26,12 +26,14 @@ api-surface:
 workflows:
     actionlint
 
-# Type-check with both gating checkers, for the oldest and newest Python as CI does.
+# Type-check with all three gating checkers, for the oldest and newest Python as CI does.
 types:
     uv run pyright
     uv run mypy
+    uv run ty check
     uv run pyright --pythonversion 3.15
     uv run mypy --python-version 3.15
+    uv run ty check --python-version 3.15
 
 # Start the Redis, Valkey, MongoDB, and Memcached servers the tests use. Needs Docker.
 services:

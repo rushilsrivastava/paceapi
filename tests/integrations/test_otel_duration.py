@@ -133,7 +133,7 @@ class OldProvider:
 async def test_an_older_opentelemetry_gets_the_histogram_without_its_boundaries() -> None:
     reader = InMemoryMetricReader()
     provider = OldProvider(MeterProvider(metric_readers=[reader]))
-    observer = OTelObserver(meter_provider=provider)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - a stand-in for an older release
+    observer = OTelObserver(meter_provider=provider)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - a stand-in for an older release
     limiter = Limiter(Slow(), observers=[observer])
     await limiter.hit("user:1", "5/minute")
     assert provider.meters[0].made == [DURATION]

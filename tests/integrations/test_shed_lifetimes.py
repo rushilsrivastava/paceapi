@@ -119,7 +119,7 @@ def test_true_is_not_a_number_of_seconds(option: str) -> None:
     # S7.
     options: dict[str, object] = {"max_in_flight": 1, option: True}
     with pytest.raises(TypeError, match=f"{option} must be a number of seconds"):
-        LoadShedder(CLASSES, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        LoadShedder(CLASSES, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def test_a_request_of_no_class_is_admitted_when_every_class_named_is_turned_away() -> None:

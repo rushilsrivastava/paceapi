@@ -622,4 +622,4 @@ def test_a_locks_times_are_more_than_nothing(option: str) -> None:
 def test_whether_to_lock_is_yes_or_no() -> None:
     users = Cache(ttl=60).namespace("user")
     with pytest.raises(TypeError, match="lock must be True or False"):
-        users.cached("profile", lock="yes")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        users.cached("profile", lock="yes")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]

@@ -118,4 +118,4 @@ def test_a_deadline_is_a_deadline(deadline: object) -> None:
     async def app(scope: object, receive: object, send: object) -> None: ...
 
     with pytest.raises(TypeError, match="deadline must be a Deadline, such as Deadline\\(5\\)"):
-        DeadlineMiddleware(app, deadline=deadline)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        DeadlineMiddleware(app, deadline=deadline)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
