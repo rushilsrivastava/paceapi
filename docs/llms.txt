@@ -1,6 +1,6 @@
 # paceapi
 
-> Rate limiting, caching, and traffic management for Starlette and FastAPI. Async-native, strictly typed, and dependent only on Starlette. Redis/Valkey, OpenTelemetry, and Pydantic support are optional extras; FastAPI integration activates when FastAPI is installed.
+> Rate limiting, caching, and traffic management for Starlette and FastAPI. Async-native, strictly typed, and dependent only on Starlette. Redis/Valkey, MongoDB, Memcached, OpenTelemetry, and Pydantic support are optional extras; FastAPI integration activates when FastAPI is installed.
 
 All Python shown in these pages is included from `examples/` and `tests/` in the repository, where a test runs it: https://github.com/rushilsrivastava/paceapi
 
@@ -17,7 +17,7 @@ All Python shown in these pages is included from `examples/` and `tests/` in the
 - [Meters, failures, and WebSockets](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/counting/): Post-execution meters, counting only failures, FastAPI dependency visibility, and WebSocket limits.
 - [Headers, errors, and OpenAPI](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/headers-and-errors/): Response headers, IETF RateLimit headers, customizing 429 responses, and OpenAPI documentation.
 - [Starlette](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/starlette/): RateLimitMiddleware and the endpoint decorator for apps without FastAPI.
-- [Stores](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/stores/): In-memory and Redis/Valkey stores, key prefixes and clusters, memory limits, custom algorithms, and custom stores.
+- [Stores](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/stores/): In-memory, Redis/Valkey, MongoDB, and Memcached stores, key prefixes and clusters, memory limits, custom algorithms, and custom stores.
 - [Failure modes](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/failure-modes/): Store timeouts, the circuit breaker, in-memory fallback, failing closed or raising, and logging.
 - [Testing](https://rushilsrivastava.github.io/paceapi/learn/rate-limiting/testing/): Disabling limits, controlling time with FrozenClock, and overriding auth dependencies.
 
