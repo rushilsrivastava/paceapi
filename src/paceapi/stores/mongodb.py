@@ -34,10 +34,11 @@ if pymongo.version_tuple[:2] < _OLDEST_PYMONGO:
     )
     raise ImportError(_too_old)
 
-from pymongo import ReturnDocument  # noqa: E402 - version checked before async submodule imports
+from pymongo import ReadPreference, ReturnDocument  # noqa: E402 - version checked before async submodule imports
 from pymongo.asynchronous.collection import AsyncCollection  # noqa: E402
 from pymongo.asynchronous.database import AsyncDatabase  # noqa: E402
 from pymongo.asynchronous.mongo_client import AsyncMongoClient  # noqa: E402
+from pymongo.collation import Collation  # noqa: E402
 from pymongo.errors import DuplicateKeyError  # noqa: E402
 from pymongo.synchronous.database import Database  # noqa: E402
 from pymongo.synchronous.mongo_client import MongoClient  # noqa: E402
@@ -46,6 +47,8 @@ _LIMITS: Final = "paceapi_limits"
 _CACHE: Final = "paceapi_cache"
 _TOKENS: Final = "paceapi_tokens"
 _LOCKS: Final = "paceapi_locks"
+_SIMPLE_COLLATION: Final = Collation(locale="simple")
+"""Code-point collation so exact keys and prefix bounds match on custom-collation collections."""
 
 
 @final
@@ -112,15 +115,18 @@ class _MongoBackend:
         result = await self._limits.replace_one(
             {"_id": group, "ver": expected_ver},
             {"_id": group, "ver": next_ver, "buckets": buckets, "expire_at": expire_at},
+            collation=_SIMPLE_COLLATION,
         )
         return result.modified_count == 1
 
     async def delete_limit(self, group: str, expected_ver: object) -> bool:
-        result = await self._limits.delete_one({"_id": group, "ver": expected_ver})
+        result = await self._limits.delete_one(
+            {"_id": group, "ver": expected_ver}, collation=_SIMPLE_COLLATION
+        )
         return result.deleted_count == 1
 
     async def get_tokens(self, names: Sequence[str]) -> dict[str, tuple[str, float]]:
-        cursor = self._tokens.find({"_id": {"$in": list(names)}})
+        cursor = self._tokens.find({"_id": {"$in": list(names)}}, collation=_SIMPLE_COLLATION)
         found: dict[str, tuple[str, float]] = {}
         async for doc in cursor:
             name = doc.get("_id")
@@ -139,6 +145,7 @@ class _MongoBackend:
                 {"$setOnInsert": {"value": value, "expire_at": expire_at}},
                 upsert=True,
                 return_document=ReturnDocument.AFTER,
+                collation=_SIMPLE_COLLATION,
             )
             found = cast("Mapping[str, object]", doc).get("value")
             if isinstance(found, str):
@@ -153,6 +160,7 @@ class _MongoBackend:
             {"_id": name, "expire_at": {"$lte": cutoff}},
             {"$set": {"value": value, "expire_at": expire_at}},
             return_document=ReturnDocument.AFTER,
+            collation=_SIMPLE_COLLATION,
         )
         if updated is not None:
             return cast("str", updated["value"])
@@ -163,12 +171,14 @@ class _MongoBackend:
             {"_id": name},
             {"_id": name, "value": value, "expire_at": expire_at},
             upsert=True,
+            collation=_SIMPLE_COLLATION,
         )
 
     async def extend_tokens(self, names: Sequence[str], expire_at: datetime) -> None:
         await self._tokens.update_many(
             {"_id": {"$in": list(names)}},
             {"$max": {"expire_at": expire_at}},
+            collation=_SIMPLE_COLLATION,
         )
 
     async def read_entry(
@@ -194,10 +204,11 @@ class _MongoBackend:
                 "expire_at": expire_at,
             },
             upsert=True,
+            collation=_SIMPLE_COLLATION,
         )
 
     async def delete_entry(self, key: str) -> None:
-        await self._cache.delete_one({"_id": key})
+        await self._cache.delete_one({"_id": key}, collation=_SIMPLE_COLLATION)
 
     async def sweep_batch(
         self, lower: str, upper: str | None, *, after: str | None, limit: int
@@ -210,11 +221,15 @@ class _MongoBackend:
         if upper is not None:
             bounds["$lt"] = upper
         query: dict[str, object] = {"_id": bounds} if bounds else {}
-        cursor = self._cache.find(query, projection={"_id": 1}).sort("_id", 1).limit(limit)
+        cursor = (
+            self._cache.find(query, projection={"_id": 1}, collation=_SIMPLE_COLLATION)
+            .sort("_id", 1)
+            .limit(limit)
+        )
         ids = [cast("str", doc["_id"]) async for doc in cursor]
         if not ids:
             return 0, None
-        result = await self._cache.delete_many({"_id": {"$in": ids}})
+        result = await self._cache.delete_many({"_id": {"$in": ids}}, collation=_SIMPLE_COLLATION)
         next_after = ids[-1] if len(ids) == limit else None
         return result.deleted_count, next_after
 
@@ -231,13 +246,14 @@ class _MongoBackend:
                 {"_id": name, "expires_at": {"$lte": moment}},
                 {"$set": {"held": proof, "expires_at": expires_at, "expire_at": expire_at}},
                 upsert=True,
+                collation=_SIMPLE_COLLATION,
             )
         except DuplicateKeyError:
             return False
         return True
 
     async def release_lock(self, name: str, held: str) -> None:
-        await self._locks.delete_one({"_id": name, "held": held})
+        await self._locks.delete_one({"_id": name, "held": held}, collation=_SIMPLE_COLLATION)
 
     async def _read_doc(
         self,
@@ -248,7 +264,7 @@ class _MongoBackend:
         need_clock: bool,
     ) -> tuple[dict[str, object] | None, float | None]:
         if not need_clock:
-            doc = await collection.find_one({"_id": doc_id})
+            doc = await collection.find_one({"_id": doc_id}, collation=_SIMPLE_COLLATION)
             return (dict(doc) if doc is not None else None), None
         pipeline: list[Mapping[str, object]] = [
             {"$documents": [{"_id": doc_id}]},
@@ -262,7 +278,7 @@ class _MongoBackend:
             },
             {"$project": {"now": "$$NOW", "doc": {"$first": "$doc"}}},
         ]
-        cursor = await self._db.aggregate(pipeline)
+        cursor = await self._db.aggregate(pipeline, collation=_SIMPLE_COLLATION)
         row = await anext(cursor)
         server_now = utc_seconds(cast("datetime", row["now"]))
         raw_doc = row.get("doc")
@@ -319,7 +335,9 @@ class MongoStore:
     Raises:
         TypeError: If `database` is a URL, a client, or a synchronous database,
             or if `create_indexes` is not a `bool`.
-        ValueError: If `token_ttl` is not positive and finite.
+        ValueError: If `token_ttl` is not positive and finite, if `database`
+            uses an unacknowledged write concern (`w=0`), or if its
+            `read_preference` is not `ReadPreference.PRIMARY`.
     """
 
     def __init__[Doc: Mapping[str, object]](
@@ -424,7 +442,7 @@ class MongoStore:
 
 
 def _a_database(database: object) -> None:
-    """Refuse URLs, sync databases, and MongoClient instances at construction time."""
+    """Refuse URLs, sync databases, MongoClients, unacknowledged writes, and secondary reads."""
     if database is None or isinstance(
         database, (str, bytes, Database, MongoClient, AsyncMongoClient)
     ):
@@ -434,6 +452,21 @@ def _a_database(database: object) -> None:
             f"got {given}."
         )
         raise TypeError(msg)
+    write_concern: object = getattr(database, "write_concern", None)
+    if write_concern is not None and not getattr(write_concern, "acknowledged", True):
+        msg = (
+            "MongoStore requires an acknowledged write concern (w != 0) so rate-limit CAS "
+            "and cache invalidations are confirmed."
+        )
+        raise ValueError(msg)
+    read_preference: object = getattr(database, "read_preference", None)
+    if read_preference is not None and read_preference != ReadPreference.PRIMARY:
+        msg = (
+            "MongoStore requires ReadPreference.PRIMARY; secondary reads can lag behind "
+            "rate-limit updates and cache invalidations. Pass "
+            "client.get_database(..., read_preference=ReadPreference.PRIMARY)."
+        )
+        raise ValueError(msg)
 
 
 def _a_bool(name: str, value: object) -> bool:

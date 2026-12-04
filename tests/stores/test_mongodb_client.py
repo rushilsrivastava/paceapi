@@ -2,7 +2,7 @@
 
 import pymongo
 import pytest
-from pymongo import AsyncMongoClient
+from pymongo import AsyncMongoClient, ReadPreference, WriteConcern
 
 from paceapi.stores.mongodb import MongoStore
 
@@ -65,3 +65,26 @@ def test_create_indexes_must_be_a_bool(create_indexes: object) -> None:
             client["app"],
             create_indexes=create_indexes,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - invalid type under test
         )
+
+
+def test_an_unacknowledged_write_concern_is_refused() -> None:
+    client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient(NOWHERE, connect=False)
+    db = client.get_database("app", write_concern=WriteConcern(w=0))
+    with pytest.raises(ValueError, match="acknowledged write concern"):
+        MongoStore(db)
+
+
+@pytest.mark.parametrize(
+    "preference",
+    [
+        ReadPreference.SECONDARY,
+        ReadPreference.SECONDARY_PREFERRED,
+        ReadPreference.PRIMARY_PREFERRED,
+        ReadPreference.NEAREST,
+    ],
+)
+def test_a_non_primary_read_preference_is_refused(preference: object) -> None:
+    client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient(NOWHERE, connect=False)
+    db = client.get_database("app", read_preference=preference)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - parametrized read preference
+    with pytest.raises(ValueError, match=r"ReadPreference\.PRIMARY"):
+        MongoStore(db)

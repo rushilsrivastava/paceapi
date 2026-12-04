@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.collation import Collation
 
 from paceapi.stores.caching import CacheStore, LockingStore
 from paceapi.stores.mongodb import MongoStore
@@ -72,12 +73,14 @@ async def test_sweep_completes_even_when_concurrent_deletes_shorten_a_full_batch
     real_delete_many = collection.delete_many
     shortened = False
 
-    async def delete_one_before_first_batch(filter_doc: dict[str, object]) -> object:
+    async def delete_one_before_first_batch(
+        filter_doc: dict[str, object], **kwargs: object
+    ) -> object:
         nonlocal shortened
         if not shortened:
             shortened = True
             await collection.delete_one({"_id": "c:race:0000"})
-        return await real_delete_many(filter_doc)
+        return await real_delete_many(filter_doc, **kwargs)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - forwards pymongo kwargs
 
     # Wrap only the cache collection inside a fresh store's backend via a thin proxy.
     backend = vars(store)["_backend"]
@@ -87,8 +90,8 @@ async def test_sweep_completes_even_when_concurrent_deletes_shorten_a_full_batch
         def find(self, *args: object, **kwargs: object) -> object:
             return original_cache.find(*args, **kwargs)
 
-        async def delete_many(self, filter_doc: dict[str, object]) -> object:
-            return await delete_one_before_first_batch(filter_doc)
+        async def delete_many(self, filter_doc: dict[str, object], **kwargs: object) -> object:
+            return await delete_one_before_first_batch(filter_doc, **kwargs)
 
     backend._cache = _ShortFirstDelete()  # noqa: SLF001 - inject concurrent deletion race
     try:
@@ -98,6 +101,21 @@ async def test_sweep_completes_even_when_concurrent_deletes_shorten_a_full_batch
 
     assert removed == 519
     assert await collection.count_documents({"_id": {"$gte": "c:race:", "$lt": "c:race;"}}) == 0
+
+
+async def test_sweep_uses_simple_collation_on_non_simple_cache_collection(
+    mongo_db: AsyncDatabase[dict[str, object]],
+) -> None:
+    await mongo_db.create_collection("paceapi_cache", collation=Collation(locale="en"))
+    store = MongoStore(mongo_db)
+    await store.write("c:user:1", b"lower-1", tokens=["t"], seen=None, ttl=60.0, now=None)
+    await store.write("c:user:2", b"lower-2", tokens=["t"], seen=None, ttl=60.0, now=None)
+    await store.write("c:USER:1", b"upper-1", tokens=["t"], seen=None, ttl=60.0, now=None)
+
+    assert await store.sweep("c:user:") == 2
+    remaining, _ = await store.read("c:USER:1", ["t"], now=None)
+    assert remaining is not None
+    assert remaining.value == b"upper-1"
 
 
 async def test_binary_values_and_corrupt_docs_are_handled_cleanly(

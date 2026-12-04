@@ -444,3 +444,85 @@ async def test_seen_write_retries_benign_cas_conflicts_and_gives_up_when_stuck(
     assert not await stuck.write(
         key5, b"never", tokens=[tok5], seen=seen5, ttl=60.0, now=None, renew=None
     )
+
+
+class _InterleaveTokenCas(_InterleavingMemcached):
+    """Intercepts the first `cas` call on a token key (`t:...`)."""
+
+    def __init__(
+        self,
+        real: "MemcachedBackend",
+        *,
+        token_key: bytes,
+        on_token_cas: Callable[[], Awaitable[None]] | None,
+        always_fail: bool = False,
+    ) -> None:
+        super().__init__(real)
+        self._token_key = token_key
+        self._on_token_cas = on_token_cas
+        self._always_fail = always_fail
+
+    async def cas(self, key: bytes, value: bytes, cas_token: int, exptime: int) -> bool:
+        if key == self._token_key:
+            if not self._fired and self._on_token_cas is not None:
+                self._fired = True
+                await self._on_token_cas()
+            if self._always_fail:
+                return False
+        return await self._real.cas(key, value, cas_token, exptime)
+
+
+async def test_token_extension_retries_after_same_token_cas_conflict(
+    memcached_client: emcache.Client, prefix: str
+) -> None:
+    store = MemcachedStore(memcached_client, token_ttl=30.0)
+    real = cast("MemcachedBackend", vars(store)["_backend"])
+
+    # 1. Concurrent short-write wins the first token CAS; long-write retries and keeps longer TTL.
+    tok1 = f"{prefix}:t:ext-race-1"
+    tok1_key = encode_key("t", tok1)
+    _, (tok1_val,) = await store.read(f"{prefix}:c:seed1", [tok1], now=None)
+
+    async def short_write_wins() -> None:
+        await store.write(f"{prefix}:c:short1", b"s", tokens=[tok1], seen=None, ttl=120.0, now=None)
+
+    long_cache = MemcachedCache(
+        _InterleaveTokenCas(real, token_key=tok1_key, on_token_cas=short_write_wins), 30.0
+    )
+    assert await long_cache.write(
+        f"{prefix}:c:long1", b"l", tokens=[tok1], seen=None, ttl=3600.0, now=None, renew=None
+    )
+    item1 = await memcached_client.get(tok1_key)
+    assert item1 is not None
+    stored_val1, stored_exp1 = item1.value.decode().split()
+    assert stored_val1 == tok1_val
+    assert float(stored_exp1) > time.time() + 3500.0
+
+    # 2. Concurrent rotation wins the token CAS; retry preserves the rotated token.
+    tok2 = f"{prefix}:t:ext-race-2"
+    tok2_key = encode_key("t", tok2)
+    await store.read(f"{prefix}:c:seed2", [tok2], now=None)
+
+    async def rotate_wins() -> None:
+        await real.set(tok2_key, f"rotated {time.time() + 60:.6f}".encode(), 60)
+
+    rot_cache = MemcachedCache(
+        _InterleaveTokenCas(real, token_key=tok2_key, on_token_cas=rotate_wins), 30.0
+    )
+    assert await rot_cache.write(
+        f"{prefix}:c:long2", b"l", tokens=[tok2], seen=None, ttl=3600.0, now=None, renew=None
+    )
+    item2 = await memcached_client.get(tok2_key)
+    assert item2 is not None
+    assert item2.value.startswith(b"rotated ")
+
+    # 3. Exhausting token-extension CAS retries returns cleanly without hanging.
+    tok3 = f"{prefix}:t:ext-race-3"
+    tok3_key = encode_key("t", tok3)
+    await store.read(f"{prefix}:c:seed3", [tok3], now=None)
+    stuck_ext = MemcachedCache(
+        _InterleaveTokenCas(real, token_key=tok3_key, on_token_cas=None, always_fail=True), 30.0
+    )
+    assert await stuck_ext.write(
+        f"{prefix}:c:long3", b"l", tokens=[tok3], seen=None, ttl=3600.0, now=None, renew=None
+    )

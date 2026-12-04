@@ -350,16 +350,20 @@ class MemcachedCache:
         self, name: str, token: _Token, needed_exp: float, exptime: int
     ) -> None:
         mc_key = encode_key("t", name)
+        payload = _encode_token(token.value, needed_exp)
         cas_token = token.cas
-        if cas_token is None:
-            got = await self._backend.gets(mc_key)
-            if got is None:
+        for _ in range(ATTEMPTS):
+            if cas_token is None:
+                got = await self._backend.gets(mc_key)
+                if got is None:
+                    return
+                parsed = _decode_token(got[0])
+                if parsed is None or parsed[0] != token.value or parsed[1] >= needed_exp:
+                    return
+                cas_token = got[1]
+            if await self._backend.cas(mc_key, payload, cas_token, exptime):
                 return
-            parsed = _decode_token(got[0])
-            if parsed is None or parsed[0] != token.value or parsed[1] >= needed_exp:
-                return
-            cas_token = got[1]
-        await self._backend.cas(mc_key, _encode_token(token.value, needed_exp), cas_token, exptime)
+            cas_token = None
 
 
 def _decode_buckets(raw: bytes, moment: float) -> dict[str, tuple[float, tuple[float, ...]]]:
