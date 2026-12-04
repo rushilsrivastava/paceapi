@@ -132,7 +132,8 @@ class Cache:
             route, a header that one of the route's security schemes
             reads, such as the one `APIKeyHeader` names, says who is
             calling whether or not it is listed: a request that carries
-            it is not cached unless the list names that header.
+            it is not cached unless the list names that header, or the
+            request is from such an authenticated user.
 
     Raises:
         TypeError: If the store or the serializer is a class instead of

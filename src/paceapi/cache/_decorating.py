@@ -155,7 +155,8 @@ class Decorating:
           reads, such as the one `APIKeyHeader` names, counts as a
           `credentials` header whether or not the cache names it: a
           request that carries it is signed in, and gets its own copy
-          only once the cache's `credentials` list that header.
+          only when the cache's `credentials` list that header or the
+          authenticated user has an `identity`.
           Requests that are not signed in share one copy.
         - **Per caller:** A signed-in request gets its own cached copy
           when the cache knows what identifies the caller: the cache was
