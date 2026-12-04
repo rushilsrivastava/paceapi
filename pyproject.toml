@@ -102,13 +102,6 @@ types = [
     "ty>=0.0.115",
 ]
 
-[tool.uv]
-# FastAPI 0.165 calls OpenTelemetry's logs API in a way that OpenTelemetry 1.46
-# no longer accepts, so a FastAPI app fails on every request with both
-# installed. This keeps the tests on a pair that works. paceapi's own
-# instruments work with 1.46. Remove this once a FastAPI release does too.
-constraint-dependencies = ["opentelemetry-api<1.46"]
-
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
@@ -181,7 +174,12 @@ minversion = "9.0"
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 xfail_strict = true
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # FastAPI imports `opentelemetry._logs`, which OpenTelemetry deprecated in
+    # 1.46. The import is FastAPI's to change. Remove this once it has.
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning:fastapi.telemetry",
+]
 
 [tool.coverage.run]
 branch = true
