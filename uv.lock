@@ -8,6 +8,9 @@ resolution-markers = [
     "python_full_version < '3.13'",
 ]
 
+[manifest]
+constraints = [{ name = "opentelemetry-api", specifier = "<1.46" }]
+
 [[package]]
 name = "annotated-doc"
 version = "0.0.7"
