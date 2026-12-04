@@ -242,6 +242,17 @@ async def test_a_long_ttl_is_capped_safely_for_mongodb(
     assert entry.value == b"v"
 
 
+@pytest.mark.parametrize("key", ["$$NOW", "$field", "$$ROOT"])
+async def test_dollar_prefixed_keys_round_trip_with_the_default_server_clock(
+    mongo_db: AsyncDatabase[dict[str, object]], key: str
+) -> None:
+    store = MongoStore(mongo_db)
+    assert await store.write(key, b"literal", tokens=["t"], seen=None, ttl=60.0, now=None)
+    entry, _ = await store.read(key, ["t"], now=None)
+    assert entry is not None
+    assert entry.value == b"literal"
+
+
 class _InterleavingMongoCacheBackend:
     """Delegates to the real MongoDB backend while injecting one event before cache CAS writes."""
 

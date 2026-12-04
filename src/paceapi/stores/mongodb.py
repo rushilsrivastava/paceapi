@@ -286,7 +286,7 @@ class _MongoBackend:
             doc = await collection.find_one({"_id": doc_id}, collation=_SIMPLE_COLLATION)
             return (dict(doc) if doc is not None else None), None
         pipeline: list[Mapping[str, object]] = [
-            {"$documents": [{"_id": doc_id}]},
+            {"$documents": {"$literal": [{"_id": doc_id}]}},
             {
                 "$lookup": {
                     "from": collection_name,
