@@ -38,6 +38,7 @@ def test_from_limits_enforces_multi_rate_direct_hit_and_quota_peek() -> None:
         assert over_minute.headers["retry-after"] == "58"
 
         # Direct hit() with variable cost and cost=0 peek without consuming quota.
+        assert client.post("/exports/ada", params={"items": -1}).status_code == 422
         assert client.get("/exports/ada/quota").json() == {"remaining": 10, "reset_after": 0}
         assert client.get("/exports/ada/quota").json() == {"remaining": 10, "reset_after": 0}
         assert client.post("/exports/ada", params={"items": 4}).json() == {

@@ -1,8 +1,9 @@
 """FastAPI app migrated from direct limits / limits.aio usage to paceapi."""
 
 import math
+from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Query
 
 from paceapi import Limiter, RateLimitExceeded
 
@@ -23,7 +24,7 @@ def create_app(limiter: Limiter) -> FastAPI:
     # Replaces `await strategy.hit(limit, "export", user, cost=items)` followed by
     # `await strategy.get_window_stats(...)`: one call returns the full Decision.
     @app.post("/exports/{user}")
-    async def export_data(user: str, items: int = 1) -> dict[str, int]:
+    async def export_data(user: str, items: Annotated[int, Query(ge=0)] = 1) -> dict[str, int]:
         decision = await limiter.hit(f"user:{user}", "10/minute", cost=items, scope="export")
         if not decision.allowed:
             raise RateLimitExceeded(decision)
