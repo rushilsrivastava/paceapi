@@ -347,7 +347,9 @@ def test_concurrency_limit_lets_so_many_in_and_tells_the_rest_to_come_back() -> 
 def test_deadline_stops_the_work_and_answers_504_on_a_route_and_on_the_whole_app() -> None:
     module = load("deadline")
     db = module.Warehouse()
-    app = module.create_app(Deadline(0.02), Deadline(0.05), db)
+    # Far enough apart that a machine that stalls does not pass both at once: the
+    # request under both would then be answered by the app's deadline.
+    app = module.create_app(Deadline(0.02), Deadline(0.25), db)
 
     async def both() -> list[httpx.Response]:
         transport = httpx.ASGITransport(app=app)
@@ -357,7 +359,7 @@ def test_deadline_stops_the_work_and_answers_504_on_a_route_and_on_the_whole_app
     report, export = asyncio.run(both())
     late = "The request took longer than its deadline of {} seconds."
     assert (report.status_code, report.json()) == (504, {"detail": late.format("0.02")})
-    assert (export.status_code, export.json()) == (504, {"detail": late.format("0.05")})
+    assert (export.status_code, export.json()) == (504, {"detail": late.format("0.25")})
     assert db.log == ["stopped 2026-11", "stopped 2026-11"]  # neither was left running
 
 
