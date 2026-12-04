@@ -2,6 +2,7 @@
 
 import asyncio
 import dataclasses
+import functools
 import inspect
 import sys
 from typing import TYPE_CHECKING, Annotated, NamedTuple, cast
@@ -132,7 +133,7 @@ async def test_the_wrapper_is_the_function_to_anyone_who_looks() -> None:
 
     wrapped = users.cached("profile", entity="user_id")(load_profile)
     assert inspect.signature(wrapped) == inspect.signature(load_profile)
-    assert wrapped.__name__ == "load_profile"
+    assert getattr(wrapped, "__name__", None) == "load_profile"
     assert wrapped.__doc__ == "Load one user's profile."
     assert inspect.iscoroutinefunction(wrapped)
 
@@ -506,7 +507,26 @@ async def test_only_an_async_function_can_be_cached() -> None:
         return user_id
 
     with pytest.raises(TypeError, match=r"cached\(\) is for async functions, and load is not one"):
-        users.cached("thing")(load)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        users.cached("thing")(load)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+
+
+async def test_a_partial_or_callable_without_a_qualname_cannot_be_cached() -> None:
+    users = Cache(ttl=60).namespace("user")
+
+    async def load(prefix: str, user_id: int) -> str:
+        return f"{prefix}:{user_id}"
+
+    bound = functools.partial(load, "a")
+    with pytest.raises(TypeError, match=r"cached\(\) needs an async function.*partial"):
+        users.cached("thing")(bound)
+
+    class Loader:
+        async def __call__(self, user_id: int) -> int:
+            return user_id
+
+    marked = inspect.markcoroutinefunction(Loader())
+    with pytest.raises(TypeError, match=r"cached\(\) needs an async function.*Loader"):
+        users.cached("thing")(marked)
 
 
 async def test_a_function_that_raises_keeps_nothing_and_is_called_again() -> None:

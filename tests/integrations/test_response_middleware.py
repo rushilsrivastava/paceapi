@@ -89,7 +89,7 @@ def site(kept: Kept, **options: object) -> Starlette:
         ResponseCacheMiddleware,
         namespace=kept.pages,
         resource="public",
-        **options,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - passed through as given
+        **options,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - passed through as given
     )
     return Starlette(routes=routes, middleware=[kept_by])
 
@@ -316,7 +316,7 @@ def test_with_a_key_what_is_kept_is_invalidated_for_one_caller_or_for_all() -> N
     kept, app = Kept(), FastAPI()
     by_key = RequestHeader("X-API-Key")
     options = {"namespace": kept.pages, "resource": "public", "entity": by_key}
-    app.add_middleware(ResponseCacheMiddleware, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    app.add_middleware(ResponseCacheMiddleware, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
     @app.get("/count")
     async def count() -> int:
@@ -383,7 +383,7 @@ def test_options_that_make_no_sense_are_refused_when_the_app_is_built(
     async def app(scope: object, receive: object, send: object) -> None: ...
 
     with pytest.raises((TypeError, ValueError), match=message):
-        ResponseCacheMiddleware(app, **given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        ResponseCacheMiddleware(app, **given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def raw(*messages: Message) -> ASGIApp:
@@ -405,7 +405,7 @@ START: Message = {
 
 
 def through(app: ASGIApp, kept: Kept, **options: object) -> ResponseCacheMiddleware:
-    return ResponseCacheMiddleware(app, namespace=kept.pages, resource="raw", **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    return ResponseCacheMiddleware(app, namespace=kept.pages, resource="raw", **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def test_something_this_does_not_know_how_to_keep_is_passed_on_as_it_comes() -> None:
@@ -820,7 +820,7 @@ def test_with_a_store_that_cannot_be_read_a_response_is_not_held() -> None:
     # Nothing can be kept without the store, so there is nothing to hold a response for:
     # held, every client would wait for the last byte of every response while it is down.
     watching = Watching()
-    pages = Cache(Down(), ttl=60, observers=[watching]).namespace("page")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - a double
+    pages = Cache(Down(), ttl=60, observers=[watching]).namespace("page")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - a double
     sent, send, receive = record()
     seen: list[int] = []
     first: Message = {"type": "http.response.body", "body": b"some ", "more_body": True}

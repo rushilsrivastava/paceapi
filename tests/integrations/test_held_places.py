@@ -477,7 +477,7 @@ def test_what_cannot_hold_a_place_is_refused_when_it_is_decorated(
     endpoint: Callable[..., Awaitable[object]], options: dict[str, object], message: str
 ) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
-        ConcurrencyLimit(1).held(**options)(endpoint)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        ConcurrencyLimit(1).held(**options)(endpoint)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 async def test_a_kept_response_takes_no_place_where_the_cache_is_written_above_the_limit() -> None:

@@ -184,7 +184,7 @@ async def test_a_charge_that_fails_with_nobody_waiting_is_logged(
         await let_through(slow)
     (record,) = caplog.records
     assert "whoever asked had gone" in record.getMessage()
-    assert record.exc_info is not None
+    assert isinstance(record.exc_info, tuple)
     assert isinstance(record.exc_info[1], ConnectionError)
 
 

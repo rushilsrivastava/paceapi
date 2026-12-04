@@ -1,4 +1,4 @@
-"""Static expectations about the public API, enforced by pyright and mypy.
+"""Static expectations about the public API, enforced by pyright, mypy, and ty.
 
 Each `assert_type` fails type-checking if the API's types drift. The functions
 also run under pytest, so every example here is real, working code.
@@ -280,7 +280,7 @@ def test_cache_events_have_the_documented_types() -> None:
     assert source == "store"
     # Every event says what failed: there is no default to take for the store.
     with pytest.raises(TypeError):
-        CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+        CacheErrorEvent(None, None, None, "purge", ConnectionError("down"))  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[invalid-argument-type, missing-argument]
     assert_type(failed.error, Exception)
     watcher = _as_cache_observer(_CacheWatcher())
     assert_type(Cache(observers=[watcher]), Cache)
@@ -610,44 +610,44 @@ def test_a_limited_endpoint_is_async_and_keeps_its_parameters() -> None:
 if TYPE_CHECKING:
     # Calls the type checkers must reject. Each ignore is itself checked, so if
     # one of these calls ever becomes valid, type-checking fails here.
-    Rate("5", MINUTE)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    RedisStore("redis://localhost:6379")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    MongoStore("mongodb://localhost:27017")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Rate("5", MINUTE)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    RedisStore("redis://localhost:6379")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    MongoStore("mongodb://localhost:27017")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     _mongo_client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient("mongodb://localhost:1")
-    MongoStore(_mongo_client)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    MongoStore(_mongo_client)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     MongoStore(
         _mongo_client["app"],
-        create_indexes="yes",  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        create_indexes="yes",  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     )
-    MemcachedStore("memcached://localhost:11211")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    MemcachedStore("memcached://localhost:11211")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
     def reject_memcached_sweep(mc_store: MemcachedStore) -> SweepingStore:
-        return mc_store  # type: ignore[return-value]  # pyright: ignore[reportReturnType]
+        return mc_store  # type: ignore[return-value]  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-explicit-return]
 
-    _line: QueueingStore = MemoryStore()  # type: ignore[assignment]  # pyright: ignore[reportAssignmentType]
-    Limiter(on_store_error="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter(header_style="none")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter(fallback="memory")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter(store_timeout="1")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter(on_store_error="fallback")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter().limit(5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter().limit("1/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter().limit("1/minute", on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter().limit("1/minute", name="shared")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
-    ClientIP(["10.0.0.0/8"])  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
-    Limiter().meter("1/day", cost=2)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
-    Limiter().limit("1/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter().limit("1/minute", count="failures", failures=401)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    paceapi.Meter(Limiter(), "user:1", 100)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    RateLimitMiddleware(_an_app, limit="5/minute")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
-    RateLimitMiddleware(_an_app, limiter=Limiter(), rates=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    RateLimitMiddleware(_an_app, limiter=Limiter(), cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    RateLimitMiddleware(_an_app, limiter=Limiter(), on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    RateLimitMiddleware(_an_app, limiter=Limiter(), count="failures", failures=401)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter().limited("5/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter().limited(5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter().limited("5/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Limiter().limited("5/minute")(_returns_no_response)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    _line: QueueingStore = MemoryStore()  # type: ignore[assignment]  # pyright: ignore[reportAssignmentType]  # ty: ignore[invalid-assignment]
+    Limiter(on_store_error="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter(header_style="none")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter(fallback="memory")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter(store_timeout="1")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter(on_store_error="fallback")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter().limit(5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter().limit("1/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter().limit("1/minute", on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter().limit("1/minute", name="shared")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[unknown-argument]
+    ClientIP(["10.0.0.0/8"])  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[too-many-positional-arguments]
+    Limiter().meter("1/day", cost=2)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[unknown-argument]
+    Limiter().limit("1/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter().limit("1/minute", count="failures", failures=401)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    paceapi.Meter(Limiter(), "user:1", 100)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    RateLimitMiddleware(_an_app, limit="5/minute")  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[missing-argument, unknown-argument]
+    RateLimitMiddleware(_an_app, limiter=Limiter(), rates=5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    RateLimitMiddleware(_an_app, limiter=Limiter(), cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    RateLimitMiddleware(_an_app, limiter=Limiter(), on_missing_key="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    RateLimitMiddleware(_an_app, limiter=Limiter(), count="failures", failures=401)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter().limited("5/minute", count="errors")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter().limited(5)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter().limited("5/minute", cost="2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+    Limiter().limited("5/minute")(_returns_no_response)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 class _Reversing:
@@ -692,8 +692,9 @@ async def test_typed_cache_values_have_the_documented_types() -> None:
     ada = _Profile("Ada")
     assert_type(await users.set("profile", ada, type=_Profile), None)
     assert_type(await users.get("profile", type=_Profile), _Profile | None)
-    assert_type(await users.get("profile", 0, type=_Profile), _Profile | int)
-    assert_type(await users.get("profile", default=0, type=_Profile), _Profile | int)
+    missing = len(ada.name)
+    assert_type(await users.get("profile", missing, type=_Profile), _Profile | int)
+    assert_type(await users.get("profile", default=missing, type=_Profile), _Profile | int)
     assert_type(await users.get("profiles", type=list[_Profile]), list[_Profile] | None)
     assert_type(await users.get("profile"), object)
 
@@ -709,7 +710,7 @@ async def test_typed_cache_values_have_the_documented_types() -> None:
     async def make_text() -> str:
         return "Ada"
 
-    # A type that `make` does not return: mypy refuses it, pyright takes the two together,
+    # A type that `make` does not return: mypy refuses it, pyright and ty take the two together,
     # and either way it is refused when it runs.
     with pytest.raises(TypeError, match="cannot be kept as the str it was declared as"):
         await users.get_or_set("profile", make, type=str)  # type: ignore[arg-type]
@@ -743,7 +744,7 @@ async def test_cached_functions_keep_their_signatures() -> None:
     assert_type(await load_profile(1), _Profile)
     assert_type(await load_profile(user_id=1, fresh=True), _Profile)
     with pytest.raises(TypeError):
-        await load_profile()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+        await load_profile()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[missing-argument]
 
     def whose(user_id: int) -> int:
         return user_id
@@ -762,7 +763,7 @@ async def test_cached_functions_keep_their_signatures() -> None:
 
     assert_type(await rename(1, "Countess"), bool)
     with pytest.raises(TypeError):
-        await rename(1)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+        await rename(1)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[missing-argument]
 
     @users.entity(1).invalidates()
     async def close() -> None: ...
@@ -805,13 +806,13 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
     with pytest.raises(TypeError, match="profile was called without a request"):
         assert_type(await profile(1, fresh=True), _Profile)
     with pytest.raises(TypeError):
-        await profile()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+        await profile()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[missing-argument]
     # Who a response is for is not an option: it is the caller's own, or `shared`.
     with pytest.raises(TypeError):
-        users.response("profile", private=True)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+        users.response("profile", private=True)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[unknown-argument]
     # Nor is a type: what is cached is the response that is sent, not a value of one.
     with pytest.raises(TypeError):
-        users.response("profile", type=_Profile)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+        users.response("profile", type=_Profile)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[unknown-argument]
     assert callable(users.response("catalog", shared=True))
     assert_type(Cache(ttl=60, credentials=["Authorization", "X-API-Key"]), Cache)
     # Naming none leaves signed-in requests uncached: that is the default.
@@ -867,10 +868,10 @@ def test_a_tiered_store_is_a_cache_store_over_another() -> None:
     assert_type(cache.namespace("page"), Namespace)
     # A limiter's store counts, and this one does not.
     with pytest.raises(TypeError):
-        Limiter(store)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Limiter(store)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     # It hands on a lock by name at run time, and a name it has not got is still an error.
     with pytest.raises(AttributeError):
-        _ = store.local_ttl  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType, reportUnknownMemberType]
+        _ = store.local_ttl  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType, reportUnknownMemberType]  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.anyio
@@ -901,7 +902,7 @@ async def test_a_concurrency_limit_gives_places_and_keeps_an_endpoints_type() ->
         assert_type(nothing, None)
     # A limit is a whole number of places.
     with pytest.raises(TypeError, match="limit must be a whole number"):
-        paceapi.ConcurrencyLimit("2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        paceapi.ConcurrencyLimit("2")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.anyio
@@ -926,7 +927,7 @@ async def test_a_deadline_keeps_an_endpoints_type() -> None:
     # Work in a thread cannot be stopped, so an endpoint that is not async is refused:
     # by the type checkers, and when it is decorated.
     with pytest.raises(TypeError, match="is not async"):
-        deadline.enforced()(plain)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        deadline.enforced()(plain)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def test_a_load_shedder_admits_or_turns_away() -> None:
@@ -968,15 +969,15 @@ def test_load_shedding_middleware_takes_a_shedder_and_a_key() -> None:
     assert_type(paceapi.Overloaded(shedder, headers={"X-Why": "busy"}).status_code, int)
     # Both are needed, the shedder is a shedder, and a share is a number.
     with pytest.raises(TypeError):
-        LoadSheddingMiddleware(_an_app, shedder=shedder)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
+        LoadSheddingMiddleware(_an_app, shedder=shedder)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[missing-argument]
     with pytest.raises(TypeError):
-        LoadSheddingMiddleware(_an_app, shedder=100, priority=_plan)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        LoadSheddingMiddleware(_an_app, shedder=100, priority=_plan)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError):
-        LoadSheddingMiddleware(_an_app, shedder=shedder, priority="plan")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        LoadSheddingMiddleware(_an_app, shedder=shedder, priority="plan")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError):
-        paceapi.LoadShedder({"anonymous": "half"}, max_in_flight=100)  # type: ignore[dict-item]  # pyright: ignore[reportArgumentType]
+        paceapi.LoadShedder({"anonymous": "half"}, max_in_flight=100)  # type: ignore[dict-item]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError):
-        shedder.admit(7)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        shedder.admit(7)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def test_the_coalescing_middleware_takes_header_names_and_a_size() -> None:
@@ -991,7 +992,7 @@ def test_the_coalescing_middleware_takes_header_names_and_a_size() -> None:
     listed = Middleware(CoalescingMiddleware, vary=["Accept-Language"])
     assert listed.kwargs == {"vary": ["Accept-Language"]}
     with pytest.raises(TypeError, match="max_body must be a whole number of bytes"):
-        CoalescingMiddleware(_an_app, max_body="1MB")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        CoalescingMiddleware(_an_app, max_body="1MB")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.anyio
@@ -999,16 +1000,16 @@ async def test_what_changed_before_the_first_release_is_typed_as_it_is_checked()
     limiter = Limiter()
     # A rate limit is always counted against someone: an address by default, and never `None`.
     with pytest.raises(TypeError):
-        limiter.limit("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.limit("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError):
-        limiter.meter("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.meter("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError):
-        limiter.limited("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        limiter.limited("5/minute", key=None)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError):
         RateLimitMiddleware(
             _an_app,
             limiter=limiter,
-            key=None,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+            key=None,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
         )
     # No scope is `None`, for a count and for a meter.
     assert_type(await limiter.hit("user:1", "5/minute", scope=None), paceapi.Decision)

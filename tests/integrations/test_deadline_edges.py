@@ -39,7 +39,7 @@ pytestmark = pytest.mark.anyio
 
 def under_the_middleware(endpoint: object, seconds: float) -> Starlette:
     return Starlette(
-        routes=[Route("/", endpoint)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        routes=[Route("/", endpoint)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
         middleware=[Middleware(DeadlineMiddleware, deadline=Deadline(seconds))],
     )
 
@@ -219,7 +219,7 @@ async def a_websocket_of_my_own(websocket: Mine) -> None: ...
 )
 def test_what_else_cannot_be_given_a_deadline_is_refused(endpoint: object, message: str) -> None:
     with pytest.raises(TypeError, match=message):
-        Deadline(1).enforced()(endpoint)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        Deadline(1).enforced()(endpoint)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def fail() -> None:

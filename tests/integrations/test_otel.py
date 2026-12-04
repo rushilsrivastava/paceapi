@@ -343,4 +343,4 @@ async def test_the_rate_can_be_left_off_what_is_recorded() -> None:
 @pytest.mark.parametrize("rate", [None, 1, "no"])
 def test_whether_the_rate_is_recorded_is_true_or_false(rate: object) -> None:
     with pytest.raises(TypeError, match=r"rate must be True or False; got "):
-        OTelObserver(rate=rate)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - what a typo gives
+        OTelObserver(rate=rate)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - what a typo gives

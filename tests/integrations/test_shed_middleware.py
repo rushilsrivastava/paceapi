@@ -41,7 +41,7 @@ def a_site(door: Door, **options: object) -> Starlette:
 
     return Starlette(
         routes=[Route("/", page), WebSocketRoute("/ws", echo)],
-        middleware=[Middleware(LoadSheddingMiddleware, **options)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - passed through as given
+        middleware=[Middleware(LoadSheddingMiddleware, **options)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - passed through as given
     )
 
 
@@ -166,4 +166,4 @@ def test_options_that_make_no_sense_are_refused(options: dict[str, object], mess
     async def app(scope: object, receive: object, send: object) -> None: ...
 
     with pytest.raises(TypeError, match=message):
-        LoadSheddingMiddleware(app, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        LoadSheddingMiddleware(app, **options)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]

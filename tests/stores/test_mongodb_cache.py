@@ -82,7 +82,7 @@ async def test_sweep_completes_even_when_concurrent_deletes_shorten_a_full_batch
         if not shortened:
             shortened = True
             await collection.delete_one({"_id": "c:race:0000"})
-        return await real_delete_many(filter_doc, **kwargs)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - forwards pymongo kwargs
+        return await real_delete_many(filter_doc, **kwargs)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - forwards pymongo kwargs
 
     # Wrap only the cache collection inside a fresh store's backend via a thin proxy.
     backend = vars(store)["_backend"]

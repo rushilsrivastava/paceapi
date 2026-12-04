@@ -2,6 +2,7 @@
 
 import importlib
 import sys
+from decimal import Decimal
 
 import pytest
 
@@ -29,7 +30,7 @@ async def test_a_function_annotated_so_can_be_cached() -> None:
     priced = importlib.import_module("tests.annotated_lazily").priced
     users = Cache(ttl=60).namespace("user")
     kept = users.cached("price", entity="user_id")(priced)
-    assert await kept(3, user_id=1) == "1:3"
+    assert await kept(Decimal(3), user_id=1) == "1:3"
 
 
 def test_a_key_annotated_so_says_nothing_either_way_about_what_it_takes() -> None:

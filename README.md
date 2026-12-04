@@ -7,7 +7,7 @@
 [![Typed: strict](https://img.shields.io/badge/typed-strict-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/rushilsrivastava/paceapi/blob/main/LICENSE)
 
-Async-native, strictly typed (pyright and mypy), zero global state, and one required dependency: **Starlette**. It is [opinionated](https://rushilsrivastava.github.io/paceapi/concepts/defaults/): safe defaults, and configuration mistakes raised at startup.
+Async-native, strictly typed (pyright, mypy, and ty), zero global state, and one required dependency: **Starlette**. It is [opinionated](https://rushilsrivastava.github.io/paceapi/concepts/defaults/): safe defaults, and configuration mistakes raised at startup.
 
 > **Status: alpha.** Rate limiting, caching, and traffic management are ready to try. Public APIs may change until `1.0`.
 

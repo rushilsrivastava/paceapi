@@ -33,7 +33,7 @@ def a_site(door: Door, **options: object) -> Starlette:
             Route("/other", page),
             WebSocketRoute("/ws", echo),
         ],
-        middleware=[Middleware(CoalescingMiddleware, **options)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - passed through as given
+        middleware=[Middleware(CoalescingMiddleware, **options)],  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - passed through as given
     )
 
 

@@ -50,7 +50,7 @@ def check_limit(
                 f"returns the rates; got {rate!r}. Pass several rates as separate arguments."
             )
             raise TypeError(msg)
-    sources = [rate for rate in rates if callable(rate)]
+    sources = [rate for rate in rates if not isinstance(rate, (Rate, str))]
     if sources and len(rates) > 1:
         msg = (
             "A rate dependency must be passed on its own, not mixed with other "

@@ -383,7 +383,7 @@ async def test_the_first_caller_is_sent_its_response_as_it_comes_though_others_w
 @pytest.mark.parametrize("option", ["credentials", "vary"])
 def test_a_header_name_that_could_never_be_one_is_refused(option: str, names: list[str]) -> None:
     with pytest.raises(ValueError, match=f"{option} must be a list of header names"):
-        CoalescingMiddleware(Slow(), **{option: names})  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        CoalescingMiddleware(Slow(), **{option: names})  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 class InPieces:

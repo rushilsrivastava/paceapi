@@ -55,7 +55,7 @@ def test_a_class_is_text_when_shedding_is_switched_off_as_well() -> None:
     # S11: a mistake that only shows once shedding is switched on is found too late.
     shedder = LoadShedder(CLASSES, max_in_flight=1, enabled=False)
     with pytest.raises(TypeError, match="A class must be text or None"):
-        shedder.admit(7)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        shedder.admit(7)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def test_retry_after_is_whole_seconds_and_never_too_few() -> None:
@@ -81,7 +81,7 @@ def test_a_retry_after_of_the_callers_own_is_not_sent_beside_the_shedders() -> N
 @pytest.mark.parametrize("given", ["10", 10.0, True])
 def test_an_in_flight_of_the_wrong_kind_is_a_type_error(given: object) -> None:
     with pytest.raises(TypeError, match="in_flight must be a whole number"):
-        LoadShedder(CLASSES, max_in_flight=given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        LoadShedder(CLASSES, max_in_flight=given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
 
 def test_an_in_flight_of_nothing_is_a_value_error() -> None:

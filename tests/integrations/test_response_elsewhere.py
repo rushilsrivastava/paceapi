@@ -126,7 +126,7 @@ class Greeter:
 
 
 class SyncGreeter(Greeter):
-    def __call__(self, request: Request) -> Response:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride] - the sync form
+    def __call__(self, request: Request) -> Response:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride]  # ty: ignore[incompatible-method-override] - the sync form
         return PlainTextResponse(f"hello {self.kept.called()}")
 
 

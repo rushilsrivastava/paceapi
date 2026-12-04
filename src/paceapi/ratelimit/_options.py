@@ -43,11 +43,14 @@ def check_options(
         msg = f"on_store_error must be 'allow', 'deny' or 'raise', not {on_store_error!r}."
         raise ValueError(msg)
     for observer in observers:
-        for method in (observer.on_decision, observer.on_store_error):
+        for name, method in (
+            ("on_decision", observer.on_decision),
+            ("on_store_error", observer.on_store_error),
+        ):
             if inspect.iscoroutinefunction(method):
                 owner = type(observer).__name__
                 msg = (
-                    f"{owner}.{method.__name__} is async, but observers are called "
+                    f"{owner}.{name} is async, but observers are called "
                     "synchronously and would never run. Make it a plain method."
                 )
                 raise TypeError(msg)

@@ -200,7 +200,12 @@ class CoalescingMiddleware:
         self._known = frozenset(name.lower() for name in self._credentials)
         # `Origin` always: an app that answers by it need not say so on a response to a
         # request that sent none, and a browser must not be handed that response.
-        self._told_by = (*names_of_headers("vary", vary), *self._credentials, "origin", *_TERMS)
+        self._told_by: tuple[str, ...] = (
+            *names_of_headers("vary", vary),
+            *self._credentials,
+            "origin",
+            *_TERMS,
+        )
         self._most = whole_bytes(max_body)
         self._asking: dict[tuple[object, ...], Asking] = {}
 

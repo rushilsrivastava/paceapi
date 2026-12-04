@@ -35,7 +35,7 @@ class Tenants:
 def a_socket_limited_by(key: object) -> FastAPI:
     app = FastAPI()
 
-    @app.websocket("/ws", dependencies=[Depends(Limiter().limit("5/minute", key=key))])  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - any key a test has
+    @app.websocket("/ws", dependencies=[Depends(Limiter().limit("5/minute", key=key))])  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - any key a test has
     async def ws(websocket: WebSocket) -> None:
         await websocket.accept()
         await websocket.send_text("hello")
