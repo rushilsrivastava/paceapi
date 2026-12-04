@@ -56,6 +56,7 @@ All Python shown in these pages is included from `examples/` and `tests/` in the
 - [Migrating to paceapi](https://rushilsrivastava.github.io/paceapi/migrating/): Migration hub and the differences shared by every guide.
 - [From slowapi](https://rushilsrivastava.github.io/paceapi/migrating/slowapi/): API mapping and behavioral differences for slowapi rate limits.
 - [From fastapi-limiter](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-limiter/): API mapping and behavioral differences for fastapi-limiter rate limits.
+- [From limits](https://rushilsrivastava.github.io/paceapi/migrating/limits/): API mapping and behavioral differences for direct limits and limits.aio usage.
 - [From fastapi-cache2](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-cache2/): API mapping and behavioral differences for fastapi-cache2 caching.
 - [From cashews](https://rushilsrivastava.github.io/paceapi/migrating/cashews/): API mapping and behavioral differences for cashews caching.
 - [From aiocache](https://rushilsrivastava.github.io/paceapi/migrating/aiocache/): API mapping and behavioral differences for aiocache caching.
