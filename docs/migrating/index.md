@@ -10,6 +10,7 @@ Guides for moving from common Python / FastAPI rate-limiting and caching librari
 |---|---|---|
 | **`slowapi`** | Decorators + `request: Request` + `app.state` → FastAPI `Depends(limiter.limit(...))` | [From `slowapi`](slowapi.md) |
 | **`fastapi-limiter`** | Global `FastAPILimiter.init()` / `pyrate_limiter` wrapper → explicit `Limiter` instance with built-in stores & failover | [From `fastapi-limiter`](fastapi-limiter.md) |
+| **`limits`** | Hand-rolled `limits` / `limits.aio` storage & `hit()` + `get_window_stats()` → single-round-trip `Limiter` with FastAPI/Starlette integration | [From `limits`](limits.md) |
 
 ### Caching
 

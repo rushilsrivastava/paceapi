@@ -94,6 +94,7 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "from_cashews",
         "from_fastapi_cache",
         "from_fastapi_limiter",
+        "from_limits",
         "from_slowapi",
         "header_style",
         "load_shedding",

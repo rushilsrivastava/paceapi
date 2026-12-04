@@ -1,4 +1,4 @@
-"""Integration tests for the fastapi-limiter, cashews, and aiocache migration examples."""
+"""Integration tests for the fastapi-limiter, limits, cashews, and aiocache migration examples."""
 
 from fastapi.testclient import TestClient
 
@@ -22,6 +22,42 @@ def test_from_fastapi_limiter_enforces_subminute_rate_user_key_and_custom_handle
         assert client.get("/me").status_code == 401
         assert codes(client, "/me", 4, ada) == [200, 200, 200, 429]
         assert client.get("/me", headers=bob).json() == {"user": "bob"}
+
+
+def test_from_limits_enforces_multi_rate_direct_hit_and_quota_peek() -> None:
+    app, clock = build("from_limits")
+    with TestClient(app) as client:
+        # Atomic multi-rate route limit: 2/second and 4/minute.
+        assert codes(client, "/search", 3) == [200, 200, 429]
+        clock.advance(1)
+        # The denied 3rd call above did not burn the 4/minute bucket.
+        assert codes(client, "/search", 2) == [200, 200]
+        clock.advance(1)
+        over_minute = client.get("/search")
+        assert over_minute.status_code == 429
+        assert over_minute.headers["retry-after"] == "58"
+
+        # Direct hit() with variable cost and cost=0 peek without consuming quota.
+        assert client.post("/exports/ada", params={"items": -1}).status_code == 422
+        assert client.get("/exports/ada/quota").json() == {"remaining": 10, "reset_after": 0}
+        assert client.get("/exports/ada/quota").json() == {"remaining": 10, "reset_after": 0}
+        assert client.post("/exports/ada", params={"items": 4}).json() == {
+            "exported": 4,
+            "remaining": 6,
+        }
+        assert client.get("/exports/ada/quota").json() == {"remaining": 6, "reset_after": 58}
+        assert client.post("/exports/ada", params={"items": 4}).json() == {
+            "exported": 4,
+            "remaining": 2,
+        }
+        assert client.post("/exports/ada", params={"items": 3}).status_code == 429
+        # Denied call did not consume the remaining 2 units.
+        assert client.post("/exports/ada", params={"items": 2}).json() == {
+            "exported": 2,
+            "remaining": 0,
+        }
+        assert client.get("/exports/ada/quota").json() == {"remaining": 0, "reset_after": 58}
+        assert client.get("/exports/bob/quota").json() == {"remaining": 10, "reset_after": 0}
 
 
 def test_from_cashews_caches_invalidates_scope_and_refreshes_early() -> None:

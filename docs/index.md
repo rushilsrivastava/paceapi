@@ -26,7 +26,7 @@ Continue to the [Rate limiting quickstart](learn/rate-limiting/first-steps.md).
 | **Caching** | Namespaced O(1) invalidation, `@ns.cached` functions, `@ns.response` & `ResponseCacheMiddleware`, Pydantic schema fingerprinting, release isolation, tiered L1/L2, stale-while-revalidate | [Caching quickstart](learn/caching/first-steps.md) |
 | **Traffic management** | Concurrency limits with bounded queueing, route & app deadlines (`504`), priority load shedding (`503`), and `GET` request coalescing | [Concurrency limits](learn/traffic/concurrency.md) · [Middleware order](learn/traffic/together.md) |
 | **Recipes** | Complete, integration-tested FastAPI applications ready to adapt | [Production API stack](recipes/production-api.md) · [Multi-tenant SaaS caching](recipes/multi-tenant-cache.md) |
-| **Migrating** | Side-by-side API mappings and behavioral differences for `slowapi`, `fastapi-limiter`, `fastapi-cache2`, `cashews`, and `aiocache` | [Migration guides](migrating/index.md) |
+| **Migrating** | Side-by-side API mappings and behavioral differences for `slowapi`, `fastapi-limiter`, `limits`, `fastapi-cache2`, `cashews`, and `aiocache` | [Migration guides](migrating/index.md) |
 | **Concepts & API** | Algorithm trade-offs, consistency guarantees, opinionated defaults, microbenchmarks, and full API reference | [Algorithms](concepts/algorithms.md) · [Defaults](concepts/defaults.md) · [API reference](reference.md) |
 
 ## Practical recipes

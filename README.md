@@ -208,7 +208,7 @@ async def report(month: str) -> dict[str, str]:
 
 ## Migrating
 
-Switching from an existing rate-limiting or caching library? See the [Migration guides](https://rushilsrivastava.github.io/paceapi/migrating/) for API mappings, behavioral differences, and runnable examples covering [`slowapi`](https://rushilsrivastava.github.io/paceapi/migrating/slowapi/), [`fastapi-limiter`](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-limiter/), [`fastapi-cache2`](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-cache2/), [`cashews`](https://rushilsrivastava.github.io/paceapi/migrating/cashews/), and [`aiocache`](https://rushilsrivastava.github.io/paceapi/migrating/aiocache/).
+Switching from an existing rate-limiting or caching library? See the [Migration guides](https://rushilsrivastava.github.io/paceapi/migrating/) for API mappings, behavioral differences, and runnable examples covering [`slowapi`](https://rushilsrivastava.github.io/paceapi/migrating/slowapi/), [`fastapi-limiter`](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-limiter/), [`limits`](https://rushilsrivastava.github.io/paceapi/migrating/limits/), [`fastapi-cache2`](https://rushilsrivastava.github.io/paceapi/migrating/fastapi-cache2/), [`cashews`](https://rushilsrivastava.github.io/paceapi/migrating/cashews/), and [`aiocache`](https://rushilsrivastava.github.io/paceapi/migrating/aiocache/).
 
 ## Requirements
 

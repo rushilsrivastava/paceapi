@@ -103,6 +103,7 @@ nav:
       - migrating/index.md
       - From slowapi: migrating/slowapi.md
       - From fastapi-limiter: migrating/fastapi-limiter.md
+      - From limits: migrating/limits.md
       - From fastapi-cache2: migrating/fastapi-cache2.md
       - From cashews: migrating/cashews.md
       - From aiocache: migrating/aiocache.md
