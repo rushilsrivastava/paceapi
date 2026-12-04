@@ -84,7 +84,7 @@ Full example: [`examples/from_fastapi_cache.py`](https://github.com/rushilsrivas
 
 ## Not supported
 
-- Memcached and DynamoDB backends (built-in stores are memory and Redis/Valkey; implement [`CacheStore`][paceapi.stores.caching.CacheStore] for custom backends).
+- DynamoDB backend (built-in stores are memory, Redis/Valkey, MongoDB, and Memcached; implement [`CacheStore`][paceapi.stores.caching.CacheStore] for custom backends).
 - Custom cache-status header names (always RFC 9211 `Cache-Status`).
 - Key builders taking `(request, response)` (pass endpoint/dependency parameters to `key=`).
 

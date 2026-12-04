@@ -232,6 +232,7 @@ class Namespace(Decorating):
             The number of values removed.
 
         Raises:
+            TypeError: If the store cannot sweep values by prefix.
             Exception: The store's error, if the purge failed.
         """
         return await self._handle.purge()

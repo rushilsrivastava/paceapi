@@ -9,13 +9,13 @@ from paceapi.rates import Rate
 from paceapi.stores.caching import CacheStore
 from paceapi.stores.limiting import Bucket
 from paceapi.stores.memory import MemoryStore
-from tests.stores.cache_conformance import CacheStoreContract
+from tests.stores.cache_conformance import CacheStoreContract, SweepingStoreContract
 from tests.stores.lock_conformance import LockingStoreContract
 
 pytestmark = pytest.mark.anyio
 
 
-class TestMemoryStore(CacheStoreContract):
+class TestMemoryStore(CacheStoreContract, SweepingStoreContract):
     @pytest.fixture
     def store(self) -> MemoryStore:
         return MemoryStore(max_cached=50)  # with room for 164 tokens that values are under

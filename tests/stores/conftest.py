@@ -8,11 +8,15 @@ import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 
+import emcache
 import pytest
+from pymongo import AsyncMongoClient
+from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import PyMongoError
 from redis.asyncio import Redis, RedisCluster
 from redis.exceptions import RedisClusterException, RedisError
 
-from tests.stores.servers import CLUSTER, SERVERS, address, connect
+from tests.stores.servers import CLUSTER, MEMCACHED, MONGO_SERVERS, SERVERS, address, connect
 
 
 @pytest.fixture
@@ -44,6 +48,50 @@ async def cluster_client(anyio_backend: str) -> AsyncIterator[RedisCluster]:
         pytest.skip("the cluster is not running; start it with `just services`")
     yield client
     await client.aclose()
+
+
+@pytest.fixture(params=sorted(MONGO_SERVERS))
+async def mongo_db(
+    request: pytest.FixtureRequest, prefix: str, anyio_backend: str
+) -> AsyncIterator[AsyncDatabase[dict[str, object]]]:
+    name = str(request.param)
+    url = address(name, MONGO_SERVERS[name])
+    client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient(
+        url, serverSelectionTimeoutMS=2000, directConnection=True
+    )
+    db = client[f"pace_{prefix.replace('-', '_')}"]
+    try:
+        await db.command("ping")
+    except (PyMongoError, OSError):
+        await client.close()
+        pytest.skip(f"{name} is not running; start it with `just services`")
+    try:
+        yield db
+    finally:
+        try:
+            await client.drop_database(db.name)
+        finally:
+            await client.close()
+
+
+@pytest.fixture
+async def memcached_client(anyio_backend: str) -> AsyncIterator[emcache.Client]:
+    host_port = address("memcached", f"{MEMCACHED[0]}:{MEMCACHED[1]}")
+    host, _, port_text = host_port.rpartition(":")
+    client = await emcache.create_client(
+        [emcache.MemcachedHostAddress(host, int(port_text))],
+        max_connections=8,
+        connection_timeout=2.0,
+    )
+    try:
+        await client.get(b"paceapi:is-anyone-there")
+    except (emcache.ClusterNoAvailableNodes, emcache.CommandError, OSError, TimeoutError):
+        await client.close()
+        pytest.skip("memcached is not running; start it with `just services`")
+    try:
+        yield client
+    finally:
+        await client.close()
 
 
 @asynccontextmanager

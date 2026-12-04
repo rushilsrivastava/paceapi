@@ -8,10 +8,10 @@ from typing import cast
 import pytest
 
 from paceapi import Cache, Limiter, MemoryStore
-from paceapi.stores.caching import CacheStore, Entry, LockingStore
+from paceapi.stores.caching import CacheStore, Entry, LockingStore, SweepingStore
 from paceapi.stores.tiered import TieredStore
 from paceapi.testing import FrozenClock
-from tests.stores.cache_conformance import CacheStoreContract
+from tests.stores.cache_conformance import CacheStoreContract, SweepingStoreContract
 from tests.stores.lock_conformance import LockingStoreContract
 
 pytestmark = pytest.mark.anyio
@@ -68,7 +68,7 @@ async def kept(store: CacheStore, key: str = "c:a", value: bytes = b"one") -> tu
     return seen
 
 
-class TestTieredStore(CacheStoreContract):
+class TestTieredStore(CacheStoreContract, SweepingStoreContract):
     @pytest.fixture
     def store(self) -> TieredStore:
         self.behind = MemoryStore(max_cached=50)
@@ -202,7 +202,7 @@ async def test_whoever_changes_something_sees_the_change_at_once() -> None:
     # Swept.
     await kept(store, "c:a")
     await kept(store, "c:b")
-    assert await store.sweep("c:") == 2
+    assert await cast("SweepingStore", store).sweep("c:") == 2
     assert (await store.read("c:a", T, now=1000.0))[0] is None
     assert (await store.read("c:b", T, now=1000.0))[0] is None
 
@@ -263,7 +263,9 @@ async def test_a_read_that_was_on_its_way_when_everything_was_swept_is_not_remem
     behind.hold = asyncio.Event()
     reading = asyncio.create_task(store.read("c:a", T, now=1000.0))
     await asyncio.sleep(0)
-    assert await store.sweep("c:") == 1  # while the read has the value in hand
+    assert (
+        await cast("SweepingStore", store).sweep("c:") == 1
+    )  # while the read has the value in hand
     behind.hold.set()
     behind.hold = None
     assert (await reading)[0] is not None
@@ -347,6 +349,50 @@ async def test_a_lock_is_the_store_behinds_and_a_store_with_none_gives_none() ->
     report = Cache(TieredStore(Behind()), ttl=60).namespace("report")
     with pytest.raises(TypeError, match="TieredStore cannot hold a lock"):
         report.cached("monthly", lock=True)
+
+
+class BehindWithoutSweep:
+    """A cache store with no prefix sweep."""
+
+    def __init__(self) -> None:
+        self.inner = MemoryStore()
+
+    async def read(
+        self, key: str, tokens: Sequence[str], *, now: float | None
+    ) -> tuple[Entry | None, tuple[str, ...]]:
+        return await self.inner.read(key, tokens, now=now)
+
+    async def write(  # noqa: PLR0913 - the protocol's own arguments
+        self,
+        key: str,
+        value: bytes,
+        *,
+        tokens: Sequence[str],
+        seen: Sequence[str] | None,
+        ttl: float,
+        now: float | None,
+        renew: str | None = None,
+    ) -> bool:
+        return await self.inner.write(
+            key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
+        )
+
+    async def remove(self, key: str, *, renew: str | None = None) -> None:
+        await self.inner.remove(key, renew=renew)
+
+    async def replace(self, token: str) -> None:
+        await self.inner.replace(token)
+
+
+async def test_sweep_is_the_store_behinds_and_a_store_with_none_gives_none() -> None:
+    store = TieredStore(BehindWithoutSweep())
+    assert not hasattr(store, "sweep")
+    assert not hasattr(TieredStore.__new__(TieredStore), "sweep")
+    cache = Cache(store, ttl=60)
+    await cache.namespace("user").set("name", "Ada")
+    assert await cache.namespace("user").get("name") == "Ada"
+    with pytest.raises(TypeError, match="TieredStore cannot sweep"):
+        await cache.purge()
 
 
 def test_it_is_a_cache_store_and_not_a_limiters() -> None:

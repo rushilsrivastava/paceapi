@@ -125,6 +125,17 @@ class CacheStore(Protocol):
         """Rotate a token to a value it has never had, creating it if it does not exist."""
         ...
 
+
+class SweepingStore(Protocol):
+    """A cache store that can remove every value whose key starts with a prefix.
+
+    [`Cache.purge`][paceapi.cache.cache.Cache.purge] and
+    [`Namespace.purge`][paceapi.cache.namespace.Namespace.purge] need this.
+    A store that cannot enumerate keys by prefix, such as
+    [`MemcachedStore`][paceapi.stores.memcached.MemcachedStore], omits it:
+    O(1) `invalidate()` still works, and `purge()` raises `TypeError`.
+    """
+
     async def sweep(self, prefix: str) -> int:
         """Remove every value whose key starts with a prefix.
 

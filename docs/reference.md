@@ -68,6 +68,10 @@ Core symbols are re-exported directly from `paceapi`: `Limiter`, `Meter`, `Cache
 
 ::: paceapi.stores.redis
 
+::: paceapi.stores.mongodb
+
+::: paceapi.stores.memcached
+
 ::: paceapi.stores.tiered
 
 ## Observability

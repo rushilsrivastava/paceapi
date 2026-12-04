@@ -100,9 +100,9 @@ jobs:
       # from their floors (lowest-direct) to whatever is newest today (highest).
       - name: Install
         run: uv sync --no-default-groups --group test --resolution "$RESOLUTION" --upgrade
-      # The Redis store is tested against real servers, the same ones
+      # The external stores are tested against real servers, the same ones
       # `just services` starts on a contributor's machine.
-      - name: Start Redis and Valkey
+      - name: Start store servers
         run: docker compose up -d --wait
       - name: Test
         run: uv run --no-sync coverage run -m pytest
@@ -134,7 +134,7 @@ jobs:
           python-version: "3.13"
       - name: Install
         run: uv sync --locked --no-default-groups --group test
-      - name: Start Redis and Valkey
+      - name: Start store servers
         run: docker compose up -d --wait
       - name: Test
         run: uv run --no-sync pytest
@@ -252,7 +252,7 @@ jobs:
         # A test keeps this list the same as the project's.
         run: |
           wheel=$(echo dist/*.whl)
-          uv pip install "paceapi[otel,pydantic,redis] @ file://$GITHUB_WORKSPACE/$wheel"
+          uv pip install "paceapi[memcached,mongodb,otel,pydantic,redis] @ file://$GITHUB_WORKSPACE/$wheel"
           venv="$GITHUB_WORKSPACE/.venv"
           mkdir "$RUNNER_TEMP/typed"
           cd "$RUNNER_TEMP/typed"

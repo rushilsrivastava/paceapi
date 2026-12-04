@@ -22,7 +22,7 @@ See [Migrating to `paceapi`](index.md#general-differences-across-all-migrations)
 | Callable limit string | Rate dependency (can depend on authenticated user) |
 | `per_method=True` | Default behavior (scopes include HTTP method) |
 | `headers_enabled=True` + `response: Response` | Enabled by default; disable with `Limiter(header_style=None)` |
-| `storage_uri="redis://..."` | `Limiter(RedisStore(client))` with your own async Redis client ([Stores](../learn/rate-limiting/stores.md)) |
+| `storage_uri="redis://..."` / `mongodb://` / `memcached://` | `Limiter(RedisStore(client))`, `MongoStore(db)`, or `MemcachedStore(client)` with your own async client ([Stores](../learn/rate-limiting/stores.md)) |
 | `strategy=` | `algorithm=` ([Algorithms](../concepts/algorithms.md)) |
 | `swallow_errors=True` | `on_store_error="allow"` (default; see [Failure modes](../learn/rate-limiting/failure-modes.md)) |
 | `in_memory_fallback_enabled=True` | `fallback=MemoryStore()` |
@@ -80,7 +80,6 @@ Before you switch, compare the `429` body, `Retry-After`, and what happens when 
 - `@limiter.exempt` and `methods=[...]` (attach limits directly to matching routes/routers).
 - `.env` / environment-variable auto-configuration (configure `Limiter` in Python).
 - `retry_after="http-date"`.
-- Memcached backend (built-in stores are memory and Redis/Valkey; implement [`LimiterStore`][paceapi.stores.limiting.LimiterStore] for custom backends).
 
 ## New capabilities unlocked
 

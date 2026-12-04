@@ -2,11 +2,12 @@
 
 import asyncio
 from collections.abc import Coroutine, Sequence
+from typing import cast
 
 import pytest
 
 from paceapi import MemoryStore
-from paceapi.stores.caching import Entry
+from paceapi.stores.caching import Entry, SweepingStore
 from paceapi.stores.tiered import TieredStore
 from tests.stores.test_tiered import Behind, T, kept
 
@@ -146,7 +147,7 @@ async def test_a_change_whose_answer_never_came_is_a_change_all_the_same(
         elif change == "replace":
             await store.replace("t:user")
         else:
-            await store.sweep("c:")
+            await cast("SweepingStore", store).sweep("c:")
 
     with pytest.raises((LostError, TimeoutError)):
         async with asyncio.timeout(0.05):
@@ -188,7 +189,7 @@ async def test_a_read_on_its_way_through_a_sweep_stays_unbelieved_after_the_next
     reading = asyncio.create_task(store.read("c:a", T, now=1000.0))
     await asyncio.sleep(0)  # has the value in hand
     del behind.hold["read"]
-    assert await store.sweep("c:") == 1
+    assert await cast("SweepingStore", store).sweep("c:") == 1
     held.set()
     await reading
     await store.replace("t:other:3")  # pushes an older change out of memory
@@ -289,7 +290,7 @@ async def test_a_copy_is_gone_by_no_more_from_the_moment_a_change_is_asked_for(c
     elif change == "replace":
         asked = store.replace("t:user")
     else:
-        asked = store.sweep("c:")
+        asked = cast("SweepingStore", store).sweep("c:")
     changing = asyncio.ensure_future(asked)
     await asyncio.sleep(0)  # made by the store behind, and its answer on the way
     del behind.hold[change]
@@ -339,7 +340,7 @@ async def test_what_is_read_while_a_change_is_on_its_way_is_not_remembered(chang
     elif change == "replace":
         asked = store.replace("t:user")
     else:
-        asked = store.sweep("c:")
+        asked = cast("SweepingStore", store).sweep("c:")
     changing = asyncio.ensure_future(asked)
     await asyncio.sleep(0)
     await same_as_behind(store, behind)  # still the old value, from the store behind
@@ -395,7 +396,7 @@ async def test_a_read_begun_while_a_change_was_on_its_way_and_answered_after_is_
     elif change == "replace":
         asked = store.replace("t:user")
     else:
-        asked = store.sweep("c:")
+        asked = cast("SweepingStore", store).sweep("c:")
     changing = asyncio.ensure_future(asked)
     await asyncio.sleep(0)
     held = behind.hold["read"] = asyncio.Event()
@@ -426,7 +427,7 @@ async def test_what_is_written_while_another_change_is_on_its_way_is_not_remembe
     elif change == "replace":
         asked = store.replace("t:user")
     else:
-        asked = store.sweep("c:")
+        asked = cast("SweepingStore", store).sweep("c:")
     changing = asyncio.ensure_future(asked)
     await asyncio.sleep(0)
     await kept(store)  # written by this process, and kept by the store behind

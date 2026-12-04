@@ -311,8 +311,10 @@ class Cache:
             The number of values removed.
 
         Raises:
+            TypeError: If the store cannot sweep values by prefix.
             Exception: The store's error, if the purge failed.
         """
+        self._backend.must_sweep()
         if not await self._backend.replace(cache_token(self._backend.prefix), _ALL, "purge"):
             self._backend.tell(_ALL, "skip")
             return 0

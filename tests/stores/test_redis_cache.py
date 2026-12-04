@@ -11,7 +11,7 @@ from redis.asyncio import Redis, RedisCluster
 from paceapi.stores._redis_cache import RedisCache, reads_as
 from paceapi.stores.caching import CacheStore, LockingStore
 from paceapi.stores.redis import RedisStore
-from tests.stores.cache_conformance import CacheStoreContract
+from tests.stores.cache_conformance import CacheStoreContract, SweepingStoreContract
 from tests.stores.conftest import decoding
 from tests.stores.lock_conformance import LockingStoreContract
 from tests.stores.servers import (
@@ -25,7 +25,7 @@ from tests.stores.servers import (
 pytestmark = pytest.mark.anyio
 
 
-class TestRedisStore(CacheStoreContract):
+class TestRedisStore(CacheStoreContract, SweepingStoreContract):
     @pytest.fixture
     def store(self, redis_client: Redis, prefix: str) -> CacheStore:
         return PrefixedCache(RedisStore(redis_client), prefix, redis_client)
@@ -34,7 +34,7 @@ class TestRedisStore(CacheStoreContract):
         await cast("PrefixedCache", store).forget(token)
 
 
-class TestRedisStoreOnACluster(CacheStoreContract):
+class TestRedisStoreOnACluster(CacheStoreContract, SweepingStoreContract):
     @pytest.fixture
     def store(self, cluster_client: RedisCluster, prefix: str) -> CacheStore:
         return PrefixedCache(RedisStore(cluster_client), prefix, cluster_client)

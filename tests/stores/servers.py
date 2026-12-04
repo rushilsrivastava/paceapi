@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from redis.asyncio import Redis, RedisCluster
 
 from paceapi.rates import Rate
-from paceapi.stores.caching import CacheStore, Entry, LockingStore
+from paceapi.stores.caching import CacheStore, Entry, LockingStore, SweepingStore
 from paceapi.stores.limiting import Algorithm, Bucket, BucketState, Decision, LimiterStore
 
 SERVERS = {
@@ -23,6 +23,11 @@ SERVERS = {
     "valkey8": "redis://127.0.0.1:6392",
 }
 CLUSTER = "redis://127.0.0.1:6393"
+MONGO_SERVERS = {
+    "mongo7": "mongodb://127.0.0.1:27018",
+    "mongo8": "mongodb://127.0.0.1:27019",
+}
+MEMCACHED = ("127.0.0.1", 11212)
 
 
 def address(name: str, default: str) -> str:
@@ -171,7 +176,7 @@ class PrefixedCache:
         await self._inner.replace(self.key(token))
 
     async def sweep(self, prefix: str) -> int:
-        return await self._inner.sweep(self.key(prefix))
+        return await cast("SweepingStore", self._inner).sweep(self.key(prefix))
 
 
 class PrefixedLocks:

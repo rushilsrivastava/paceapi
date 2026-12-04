@@ -291,6 +291,7 @@ class Handle:
 
     async def purge(self) -> int:
         """Invalidate everything this handle covers, and remove it from the store."""
+        self.backend.must_sweep()
         about = (self.name, self.entity, None)
         if not await self.backend.replace(self._token(None), about, "purge"):
             self.backend.tell(about, "skip")

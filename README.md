@@ -14,7 +14,7 @@ Async-native, strictly typed (pyright and mypy), zero global state, and one requ
 ## Why paceapi?
 
 - **FastAPI-native dependencies & ASGI middleware:** attach limits to routes, routers, or whole apps without modifying endpoint signatures or relying on global singletons.
-- **Production-ready Redis & in-memory stores:** single-round-trip Lua scripts tested against Redis 7, Redis 8, Valkey 8, and Redis Cluster, with timeouts, circuit-breaker cooldowns, and in-memory fallback.
+- **Production-ready stores:** in-memory, Redis/Valkey (standalone and cluster, single-round-trip Lua scripts), MongoDB (`pymongo` `AsyncMongoClient`), and Memcached (`emcache`), with timeouts, circuit-breaker cooldowns, and in-memory fallback.
 - **One library for traffic protection:** rate limiting, structured caching with O(1) invalidation, concurrency limits, request deadlines, load shedding, and request coalescing—all composable in one stack.
 
 ## Installation
@@ -33,7 +33,9 @@ uv add paceapi
 
 | Extra | Installs | Purpose |
 |---|---|---|
-| `paceapi[redis]` | `redis>=8.0.0` | Shared `RedisStore` for multi-process rate limiting and caching |
+| `paceapi[redis]` | `redis>=8.0.0` | Shared `RedisStore` for standalone Redis/Valkey and Redis Cluster |
+| `paceapi[mongodb]` | `pymongo>=4.13.0` | Shared `MongoStore` for MongoDB (`AsyncMongoClient`) |
+| `paceapi[memcached]` | `emcache>=1.4.0` | Shared `MemcachedStore` for Memcached |
 | `paceapi[pydantic]` | `pydantic>=2.7.0` | Typed cache serialization and automatic schema fingerprinting |
 | `paceapi[otel]` | `opentelemetry-api>=1.20.0` | `OTelObserver` metrics and span attributes for rate limits |
 
@@ -148,7 +150,7 @@ async def update_profile(user_id: int, profile: Profile) -> Profile:
 - **Response middleware:** `ResponseCacheMiddleware` caches public responses before requests reach the app.
 - **Typed values & safe deploys:** Pydantic round-trip serialization with schema fingerprinting and `release=` isolation so rolling deploys never serve incompatible cached data.
 - **Stampede protection:** in-process single-flight deduplication, best-effort distributed locks (`lock=True`, bounded by `lock_wait` and `lock_ttl`), `stale=` / `refresh_after=` background refresh, and TTL `jitter=`.
-- **Stores:** in-memory, `RedisStore`, and `TieredStore` (process-local L1 in front of Redis).
+- **Stores:** in-memory, `RedisStore`, `MongoStore`, `MemcachedStore`, and `TieredStore` (process-local L1 in front of a shared store).
 - **Full guide:** [Caching](https://rushilsrivastava.github.io/paceapi/learn/caching/first-steps/)
 
 ### 3. Traffic management
@@ -215,7 +217,9 @@ Switching from an existing rate-limiting or caching library? See the [Migration 
 - **Python:** 3.12+
 - **Starlette:** 0.44+ (installed automatically)
 - **FastAPI:** 0.115.7+ (optional, uses your app's installation)
-- **Redis / Valkey (optional):** `redis>=8.0.0` with Redis 7+ or Valkey 8+
+- **Redis / Valkey (optional):** `redis>=8.0.0` with Redis 7+, Valkey 8+, or Redis Cluster
+- **MongoDB (optional):** `pymongo>=4.13.0` with MongoDB 7+
+- **Memcached (optional):** `emcache>=1.4.0` with Memcached 1.6+
 
 CI tests both the minimum supported versions and the latest releases on every commit.
 

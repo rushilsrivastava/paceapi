@@ -6,9 +6,9 @@ from collections import OrderedDict
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Final, NamedTuple, cast, final
 
-from paceapi.stores.caching import CacheStore, Entry
+from paceapi.stores.caching import CacheStore, Entry, SweepingStore
 
-_METHODS: Final = ("read", "write", "remove", "replace", "sweep")
+_METHODS: Final = ("read", "write", "remove", "replace")
 """What a cache's store has to have."""
 
 
@@ -59,7 +59,8 @@ class TieredStore:
       expired copy stays in memory until it is read again or evicted to
       make room for another.
     - **Cache only:** It is a cache store only, and a limiter rejects it.
-    - **Locks:** Locks are the backing store's, where it supports them.
+    - **Locks and sweeps:** Locks and prefix sweeps are the backing store's,
+      where it supports them.
 
     Two more things follow from a copy being local to the process:
 
@@ -109,9 +110,11 @@ class TieredStore:
     else:
 
         def __getattr__(self, name: str) -> object:
-            """Delegate `acquire` and `release` to the backing store, if it has them."""
+            """Delegate `acquire`, `release` and `sweep` to the backing store, if it has them."""
             if name in {"acquire", "release"}:
                 return cast("object", getattr(self._store, name))
+            if name == "sweep" and callable(getattr(self._store, "sweep", None)):
+                return self._sweep
             raise AttributeError(name)
 
     async def read(
@@ -183,12 +186,12 @@ class TieredStore:
         finally:
             self._answered(token)
 
-    async def sweep(self, prefix: str) -> int:
+    async def _sweep(self, prefix: str) -> int:
         """Remove every value under a prefix from the backing store, and every local copy."""
         self._swept()
         self._sweeping += 1
         try:
-            return await self._store.sweep(prefix)
+            return await cast("SweepingStore", self._store).sweep(prefix)
         finally:
             self._sweeping -= 1
             self._swept()

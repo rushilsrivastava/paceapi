@@ -48,4 +48,4 @@ Full example: [`examples/from_aiocache.py`](https://github.com/rushilsrivastava/
 - **Explicit key arguments:** Non-serializable parameters (e.g., DB sessions) raise loudly instead of relying on `str()` repr; declare `key=(...)` to select key parameters explicitly.
 - **O(1) invalidation:** `invalidate()` rotates a single generation token instead of scanning/clearing namespace keys.
 - **HTTP response caching included:** For FastAPI/Starlette routes, [`@ns.response`](../learn/caching/responses.md) handles auth ordering, `ETag`/`304`, `Cache-Control`, `Vary`, and `Cache-Status` automatically.
-- **No Memcached backend or `multi_cached`:** Built-in stores are memory, Redis/Valkey, and `TieredStore`.
+- **No `multi_cached`:** Built-in stores are memory, Redis/Valkey (standalone and cluster), MongoDB, Memcached (`MemcachedStore`), and `TieredStore`.

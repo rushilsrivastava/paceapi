@@ -37,6 +37,12 @@ Source = "https://github.com/rushilsrivastava/paceapi"
 # The floor here and in the test group below are kept the same by a test, and
 # CI proves the suite passes with it.
 redis = ["redis>=8.0.0"]
+# PyMongo 4.13 is the first release where the native AsyncMongoClient API is
+# stable. CI proves this floor in its lowest-direct jobs.
+mongodb = ["pymongo>=4.13.0"]
+# emcache 1.4.0 ships wheels and typing across Python 3.12 through 3.15.
+# CI proves this floor in its lowest-direct jobs.
+memcached = ["emcache>=1.4.0"]
 # The API alone: an app brings the SDK it exports with. Recent FastAPI installs
 # this itself. CI proves this floor in its lowest-direct jobs. Older versions
 # may work, and are not tested.
@@ -73,6 +79,7 @@ server = [
 ]
 test = [
     "coverage>=7.18.0",
+    "emcache>=1.4.0",
     # The floors of FastAPI and Starlette are the oldest pair the whole suite
     # passes with. CI proves them in its lowest-direct jobs.
     "fastapi>=0.115.7",
@@ -90,6 +97,7 @@ test = [
     "pydantic>=2.9.0; python_version == '3.13'",
     "pydantic>=2.12.0; python_version == '3.14'",
     "pydantic>=2.14.0; python_version >= '3.15'",
+    "pymongo>=4.13.0",
     "pytest>=9.2.0",
     "redis>=8.0.0",
     # For the job that runs the suite on it: its timers are rounded to the

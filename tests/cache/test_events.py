@@ -324,8 +324,8 @@ def test_something_that_cannot_keep_values_is_refused_when_the_cache_is_made() -
     with pytest.raises(TypeError) as refused:
         Cache(cast("MemoryStore", OnlyCounts()))
     assert str(refused.value) == (
-        "OnlyCounts cannot keep a cache's values: it has no write, remove, replace or sweep. "
-        "A cache's store has read, write, remove, replace and sweep, as MemoryStore has."
+        "OnlyCounts cannot keep a cache's values: it has no write, remove or replace. "
+        "A cache's store has read, write, remove and replace, as MemoryStore has."
     )
     with pytest.raises(TypeError, match=r"str cannot keep a cache's values: it has no read, "):
         Cache(cast("MemoryStore", "redis://localhost"))

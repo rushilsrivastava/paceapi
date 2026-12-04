@@ -1,6 +1,6 @@
 # The real servers the tests run against. `just services` starts them, and CI
-# does the same. The ports are not Redis's own, so nothing here can touch a
-# Redis you already run.
+# does the same. The ports are not the servers' own defaults, so nothing here
+# can touch an instance you already run.
 services:
   redis7:
     image: redis:7
@@ -61,6 +61,39 @@ services:
         - CMD-SHELL
         - redis-cli -p 6393 cluster info | grep -q cluster_state:ok || { redis-cli -p 6393 cluster addslotsrange 0 16383; exit 1; }
       start_period: 30s
+      start_interval: 1s
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  mongo7:
+    image: mongo:7
+    ports: ["127.0.0.1:27018:27017"]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok' | grep -q 1"]
+      start_period: 30s
+      start_interval: 1s
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  mongo8:
+    image: mongo:8
+    ports: ["127.0.0.1:27019:27017"]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok' | grep -q 1"]
+      start_period: 30s
+      start_interval: 1s
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  memcached:
+    image: memcached:1.6
+    ports: ["127.0.0.1:11212:11211"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/11211 && printf \"version\\r\\n\" >&3 && grep -q VERSION <&3'"]
+      start_period: 15s
       start_interval: 1s
       interval: 30s
       timeout: 3s

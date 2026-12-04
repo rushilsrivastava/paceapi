@@ -1,6 +1,6 @@
 # Stores
 
-Rate limit counters live in a store. `paceapi` ships with an in-memory store for single-process setups and a Redis/Valkey store for multi-worker deployments.
+Rate limit counters live in a store. `paceapi` ships with an in-memory store for single-process setups, plus shared stores for Redis/Valkey (standalone and cluster), MongoDB, and Memcached.
 
 ## In-memory store (default)
 
@@ -59,6 +59,50 @@ Counters expire automatically, so active memory tracks distinct callers per wind
 ### Custom algorithms with `RedisStore`
 
 Built-in algorithms run inside Redis Lua scripts (1 round trip). Custom `Algorithm` implementations run their step in Python between a Lua read script and a compare-and-swap write script (2 round trips per check), and need the same `EVAL` and `EVALSHA` permissions. Under high cross-process contention on the same key, exhausted retries fail closed (deny) and log a rate-limited warning; forced charges keep retrying while the caller waits.
+
+## MongoDB
+
+Install the `mongodb` extra (`pymongo>=4.13.0`, using PyMongo's native `AsyncMongoClient`):
+
+```bash
+pip install "paceapi[mongodb]"
+```
+
+Pass a [`MongoStore`][paceapi.stores.mongodb.MongoStore] wrapping an `AsyncDatabase`:
+
+```python
+--8<-- "examples/mongodb_store.py:store"
+```
+
+Full example: [`examples/mongodb_store.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/mongodb_store.py).
+
+- **Caller-owned client:** Pass `client["mydb"]`; `MongoStore` never closes your client and can be shared across limiters and caches. Requires an acknowledged write concern (`w != 0`) and `ReadPreference.PRIMARY` (secondary reads lag behind rate-limit updates and cache invalidations), rejecting other settings at construction time. On replica sets, explicitly set `w="majority"` if writes must survive an un-replicated primary failover (MongoDB may default to `w=1` on replica sets with arbiters); `w=1` trades failover rollback durability for lower latency.
+- **Standalone or replica set:** Rates for one limit share a `{hash_tag}` and are stored in one document updated via single-document compare-and-swap, so multi-rate limits are atomic on standalone MongoDB, replica sets, and Atlas alike.
+- **Server clock, collation & TTL indexes:** Uses MongoDB's server clock (`$$NOW`) and creates `expireAfterSeconds=0` TTL indexes on `paceapi_limits`, `paceapi_cache`, `paceapi_tokens`, and `paceapi_locks` lazily on first use—or call `await store.ensure_indexes()` during app startup. All four collections must use MongoDB's default simple collation so `_id` lookups and prefix sweeps stay exact and index-backed; `ensure_indexes()` rejects pre-created collections with non-simple default collations. If indexes are provisioned out of band and the runtime role has data-only permissions, pass `create_indexes=False`. Reads check exact logical expiry directly without waiting for MongoDB's 60-second TTL monitor.
+- **Pool backpressure:** Caps in-flight calls at half of `maxPoolSize` (at most 64) and implements `QueueingStore`.
+- **Tested servers:** Tested in CI against MongoDB 7 and MongoDB 8.
+
+## Memcached
+
+Install the `memcached` extra (`emcache>=1.4.0`):
+
+```bash
+pip install "paceapi[memcached]"
+```
+
+Pass a [`MemcachedStore`][paceapi.stores.memcached.MemcachedStore] wrapping an `emcache.Client`:
+
+```python
+--8<-- "examples/memcached_store.py:store"
+```
+
+Full example: [`examples/memcached_store.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/memcached_store.py).
+
+- **Caller-owned client:** Create your `emcache.Client` at app startup and close it on shutdown; share one `MemcachedStore` across limiters and caches.
+- **Atomic multi-rate limits:** Rates for one limit share a `{hash_tag}` and live in one Memcached item updated via single-key `gets`/`cas`, so every built-in and custom algorithm is atomic across workers.
+- **Host clock & key limits:** Memcached has no microsecond server clock, so workers use `time.time()` (keep hosts NTP-synced). Keys longer than 248 bytes or containing spaces/non-ASCII characters are hashed safely within Memcached's 250-byte cap.
+- **Pool backpressure:** Caps in-flight calls at half of `max_connections` (at most 64) and implements `QueueingStore`.
+- **Tested server:** Tested in CI against Memcached 1.6.
 
 ## Custom stores
 
