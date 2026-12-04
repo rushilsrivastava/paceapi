@@ -17,7 +17,7 @@ from paceapi import Limiter
 from paceapi.integrations.starlette import DeadlineMiddleware
 from paceapi.traffic.deadline import Deadline
 from tests.integrations.test_deadlines import Work
-from tests.integrations.test_held_places import asking
+from tests.integrations.test_held_places import asking, until
 from tests.ratelimit.failing import HungStore, Seen
 
 pytestmark = pytest.mark.anyio
@@ -93,7 +93,8 @@ async def test_a_limit_whose_store_hangs_is_stopped_and_its_store_put_in_doubt()
     # whole request is over it. Its store's own timeout is the longer of the two.
     store, seen, app = HungStore(), Seen(), FastAPI()
     limiter = Limiter(store, store_timeout=30, store_cooldown=30, observers=[seen])
-    app.add_middleware(DeadlineMiddleware, deadline=Deadline(0.02))
+    # Long enough that a slow machine still answers a request that is let through in time.
+    app.add_middleware(DeadlineMiddleware, deadline=Deadline(0.1))
 
     @app.get("/limited", dependencies=[Depends(limiter.limit("5/minute"))])
     async def limited() -> str:
@@ -105,7 +106,7 @@ async def test_a_limit_whose_store_hangs_is_stopped_and_its_store_put_in_doubt()
     assert [type(event.error) for event in seen.errors] == [TimeoutError] * 3
     # In doubt: the next request finds out, and those after it are let through uncounted.
     finding_out = asyncio.create_task(asking(app, "/limited"))
-    await asyncio.sleep(0.005)
+    await until(lambda: store.calls == 4)  # it has asked the store, and is waiting on it
     (answer,) = await asking(app, "/limited")
     assert (answer.status_code, answer.json()) == (200, "made")
     assert store.calls == 4
