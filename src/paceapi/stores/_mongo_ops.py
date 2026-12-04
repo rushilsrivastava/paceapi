@@ -36,8 +36,8 @@ _SWEEP_BATCH: Final = 500
 class MongoBackend(Protocol):
     """The MongoDB operations needed by `MongoLimiter` and `MongoCache`."""
 
-    async def ensure_indexes(self) -> None:
-        """Create TTL indexes if they have not been ensured yet."""
+    async def prepare(self) -> None:
+        """Ensure TTL indexes if automatic index creation is enabled."""
         ...
 
     async def server_time(self) -> float:
@@ -51,16 +51,16 @@ class MongoBackend(Protocol):
         ...
 
     async def insert_limit(
-        self, group: str, buckets: dict[str, list[float]], expire_at: datetime
+        self, group: str, ver: str, buckets: dict[str, list[float]], expire_at: datetime
     ) -> bool:
-        """Insert a new bucket-group document; return `False` on duplicate key."""
+        """Insert a new bucket-group document with unique `ver`; return `False` on duplicate key."""
         ...
 
     async def replace_limit(
         self,
         group: str,
         expected_ver: object,
-        next_ver: int,
+        next_ver: str,
         buckets: dict[str, list[float]],
         expire_at: datetime,
     ) -> bool:
@@ -114,8 +114,10 @@ class MongoBackend(Protocol):
         """Delete a cache entry document if present."""
         ...
 
-    async def sweep_batch(self, lower: str, upper: str | None, limit: int) -> int:
-        """Delete up to `limit` cache entries with `_id` in `[lower, upper)`."""
+    async def sweep_batch(
+        self, lower: str, upper: str | None, *, after: str | None, limit: int
+    ) -> tuple[int, str | None]:
+        """Delete up to `limit` cache entries after `after` in `[lower, upper)`."""
         ...
 
     async def acquire_lock(
@@ -151,7 +153,7 @@ class MongoLimiter:
         if not buckets:
             return []
         group, subkeys = group_of(buckets)
-        await self._backend.ensure_indexes()
+        await self._backend.prepare()
         decisions: list[Decision] = []
         lost = 0
         while force or lost < ATTEMPTS:
@@ -198,10 +200,10 @@ class MongoLimiter:
         grace = 0.0 if server_clock else OWN_CLOCK_GRACE_SECONDS
         expire_at = utc_after(base, max_keep + grace)
         if doc is None:
-            return await self._backend.insert_limit(group, next_buckets, expire_at)
-        raw_ver = doc.get("ver")
-        next_ver = raw_ver + 1 if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) else 1
-        return await self._backend.replace_limit(group, raw_ver, next_ver, next_buckets, expire_at)
+            return await self._backend.insert_limit(group, uuid4().hex, next_buckets, expire_at)
+        return await self._backend.replace_limit(
+            group, doc.get("ver"), uuid4().hex, next_buckets, expire_at
+        )
 
 
 @final
@@ -215,7 +217,7 @@ class MongoCache:
     async def read(
         self, key: str, tokens: Sequence[str], now: float | None
     ) -> tuple[Entry | None, tuple[str, ...]]:
-        await self._backend.ensure_indexes()
+        await self._backend.prepare()
         current = await self._tokens(tokens)
         doc, server_now = await self._backend.read_entry(key, need_clock=now is None)
         moment = server_now if now is None else now
@@ -235,7 +237,7 @@ class MongoCache:
     ) -> bool:
         if renew is not None and seen is not None:
             raise ValueError(RENEW_WITH_SEEN)
-        await self._backend.ensure_indexes()
+        await self._backend.prepare()
         if renew is not None:
             await self.replace(renew)
         current = await self._tokens(tokens)
@@ -255,28 +257,31 @@ class MongoCache:
         return True
 
     async def remove(self, key: str, renew: str | None) -> None:
-        await self._backend.ensure_indexes()
+        await self._backend.prepare()
         if renew is not None:
             await self.replace(renew)
         await self._backend.delete_entry(key)
 
     async def replace(self, token: str) -> None:
-        await self._backend.ensure_indexes()
+        await self._backend.prepare()
         expire_at = utc_after(time.time(), self._token_ttl)
         await self._backend.replace_token(token, uuid4().hex, expire_at)
 
     async def sweep(self, prefix: str) -> int:
-        await self._backend.ensure_indexes()
+        await self._backend.prepare()
         upper = prefix_upper(prefix)
         removed = 0
+        after: str | None = None
         while True:
-            batch = await self._backend.sweep_batch(prefix, upper, _SWEEP_BATCH)
-            removed += batch
-            if batch < _SWEEP_BATCH:
+            deleted, after = await self._backend.sweep_batch(
+                prefix, upper, after=after, limit=_SWEEP_BATCH
+            )
+            removed += deleted
+            if after is None:
                 return removed
 
     async def acquire(self, name: str, ttl: float) -> str | None:
-        await self._backend.ensure_indexes()
+        await self._backend.prepare()
         moment = await self._backend.server_time()
         proof = uuid4().hex
         expire_at = utc_after(moment, ttl + SPARE_TOKEN_SECONDS)
@@ -284,7 +289,7 @@ class MongoCache:
         return proof if taken else None
 
     async def release(self, name: str, held: str) -> None:
-        await self._backend.ensure_indexes()
+        await self._backend.prepare()
         await self._backend.release_lock(name, held)
 
     async def _tokens(self, names: Sequence[str]) -> tuple[str, ...]:

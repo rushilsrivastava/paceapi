@@ -40,12 +40,14 @@ class DummyClient:
 @pytest.mark.parametrize("given", _INVALID)
 def test_what_is_not_an_emcache_client_is_refused_when_the_store_is_made(given: object) -> None:
     with pytest.raises(TypeError, match=r"MemcachedStore takes an emcache\.Client"):
-        MemcachedStore(given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        MemcachedStore(given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - invalid type under test
 
 
 def test_a_url_that_is_refused_is_not_repeated_with_its_password() -> None:
     with pytest.raises(TypeError) as refused:
-        MemcachedStore("memcached://user:hunter2@cache.internal:11211")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        MemcachedStore(
+            "memcached://user:hunter2@cache.internal:11211"  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - URL string under test
+        )
     assert "hunter2" not in str(refused.value)
     assert "got a URL" in str(refused.value)
 
@@ -66,5 +68,5 @@ def test_a_tokens_life_is_a_number(token_ttl: object) -> None:
     with pytest.raises(TypeError, match="token_ttl must be a number of seconds"):
         MemcachedStore(
             cast("emcache.Client", DummyClient()),
-            token_ttl=token_ttl,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+            token_ttl=token_ttl,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - invalid type under test
         )

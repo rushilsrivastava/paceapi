@@ -50,6 +50,18 @@ def test_the_mongo_store_says_how_to_install_what_it_needs(
         without(monkeypatch, "pymongo")
 
 
+class _NoAsyncSubmodule(importlib.abc.MetaPathFinder):
+    """Simulates PyMongo < 4.9 where `pymongo.asynchronous` does not exist."""
+
+    def find_spec(
+        self, fullname: str, path: Sequence[str] | None, target: ModuleType | None = None
+    ) -> ModuleSpec | None:
+        if fullname == "pymongo.asynchronous" or fullname.startswith("pymongo.asynchronous."):
+            msg = "No module named 'pymongo.asynchronous'"
+            raise ModuleNotFoundError(msg, name="pymongo.asynchronous")
+        return None
+
+
 def test_a_pymongo_older_than_4_13_is_refused_and_told_how_to_upgrade(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -59,6 +71,21 @@ def test_a_pymongo_older_than_4_13_is_refused_and_told_how_to_upgrade(
     monkeypatch.setattr(pymongo, "version_tuple", (4, 12, 0))
     monkeypatch.setattr(pymongo, "__version__", "4.12.0")
     with pytest.raises(ImportError, match=r"pymongo 4\.13 or newer.*4\.12\.0.*pip install -U"):
+        importlib.import_module("paceapi.stores.mongodb")
+
+
+def test_a_pymongo_without_async_submodules_still_gets_the_upgrade_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pymongo  # noqa: PLC0415 - only this test needs it
+
+    for name in list(sys.modules):
+        if name == "paceapi.stores.mongodb" or name.startswith("pymongo.asynchronous"):
+            monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setattr(pymongo, "version_tuple", (4, 8, 0))
+    monkeypatch.setattr(pymongo, "__version__", "4.8.0")
+    monkeypatch.setattr(sys, "meta_path", [_NoAsyncSubmodule(), *sys.meta_path])
+    with pytest.raises(ImportError, match=r"pymongo 4\.13 or newer.*4\.8\.0.*pip install -U"):
         importlib.import_module("paceapi.stores.mongodb")
 
 

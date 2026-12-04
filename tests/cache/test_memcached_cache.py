@@ -5,6 +5,7 @@ import dataclasses
 import importlib.util
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 
 import emcache
 import httpx
@@ -131,12 +132,13 @@ async def test_pickles_locks_tiered_and_limiter_share_one_memcached_store(
 
 
 async def test_the_memcached_example_app_works_end_to_end(
-    memcached_client: emcache.Client, prefix: str
+    memcached_client: emcache.Client, prefix: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     module = _load_example("memcached_store")
     host_port = address("memcached", f"{MEMCACHED[0]}:{MEMCACHED[1]}")
     host, _, port_text = host_port.rpartition(":")
-    client, store = await module.make_store(host, int(port_text))
+    port = int(port_text)
+    client, store = await module.make_store(host, port)
     try:
         app = module.create_app(
             Limiter(store, prefix=f"{prefix}-lim"), Cache(store, prefix=f"{prefix}-cache", ttl=60)
@@ -144,7 +146,28 @@ async def test_the_memcached_example_app_works_end_to_end(
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://app"
         ) as http:
-            codes = [(await http.get("/search", params={"q": "tea"})).status_code for _ in range(6)]
-        assert codes == [200, 200, 200, 200, 200, 429]
+            empty = await http.get("/search")
+            all_query = await http.get("/search", params={"q": "all"})
+            tea = [await http.get("/search", params={"q": "tea"}) for _ in range(4)]
+        assert (empty.status_code, empty.json()) == (200, {"query": ""})
+        assert (all_query.status_code, all_query.json()) == (200, {"query": "all"})
+        assert [r.status_code for r in tea] == [200, 200, 200, 429]
+        assert tea[0].json() == {"query": "tea"}
     finally:
         await client.close()
+
+    # The exported module.app wires /search via its lifespan as well.
+    orig_make_store = module.make_store
+
+    async def test_make_store() -> tuple[emcache.Client, MemcachedStore]:
+        return cast("tuple[emcache.Client, MemcachedStore]", await orig_make_store(host, port))
+
+    monkeypatch.setattr(module, "make_store", test_make_store)
+    async with (
+        module.lifespan(module.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=module.app), base_url="http://app"
+        ) as http,
+    ):
+        reply = await http.get("/search", params={"q": prefix})
+        assert (reply.status_code, reply.json()) == (200, {"query": prefix})

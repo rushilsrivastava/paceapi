@@ -145,6 +145,64 @@ async def test_ttls_past_thirty_days_and_past_a_century_work(store: Prefixed) ->
     assert not after.allowed
 
 
+class _RecordingExptimeMemcached:
+    """Delegates to real Memcached while recording exptimes passed to add/cas."""
+
+    def __init__(self, real: "MemcachedBackend") -> None:
+        self._real = real
+        self.exptimes: list[int] = []
+
+    async def get(self, key: bytes) -> bytes | None:
+        return await self._real.get(key)
+
+    async def gets(self, key: bytes) -> tuple[bytes, int] | None:
+        return await self._real.gets(key)
+
+    async def gets_many(self, keys: Sequence[bytes]) -> dict[bytes, tuple[bytes, int]]:
+        return await self._real.gets_many(keys)
+
+    async def set(self, key: bytes, value: bytes, exptime: int) -> None:
+        await self._real.set(key, value, exptime)
+
+    async def add(self, key: bytes, value: bytes, exptime: int) -> bool:
+        self.exptimes.append(exptime)
+        return await self._real.add(key, value, exptime)
+
+    async def cas(self, key: bytes, value: bytes, cas_token: int, exptime: int) -> bool:
+        self.exptimes.append(exptime)
+        return await self._real.cas(key, value, cas_token, exptime)
+
+    async def delete(self, key: bytes) -> None:
+        await self._real.delete(key)
+
+
+async def test_host_clock_limiter_adds_a_one_second_margin_to_exptime(
+    memcached_client: emcache.Client, prefix: str
+) -> None:
+    real_store = MemcachedStore(memcached_client)
+    real_backend = cast("MemcachedBackend", vars(real_store)["_backend"])
+    recording = _RecordingExptimeMemcached(real_backend)
+    limiter = MemcachedLimiter(recording)
+
+    # Host-clock mode (`now=None`) adds 1 second so Memcached's 1s clock tick cannot expire early.
+    await limiter.apply(
+        [Bucket(f"{{{prefix}:host}}:k", Probe(keep=5.0), Rate(2, 60.0))],
+        cost=1,
+        force=False,
+        now=None,
+    )
+    assert recording.exptimes[-1] == 6
+
+    # Explicit-clock mode (`now=...`) keeps the 60s grace unchanged.
+    await limiter.apply(
+        [Bucket(f"{{{prefix}:own}}:k", Probe(keep=5.0), Rate(2, 60.0))],
+        cost=1,
+        force=False,
+        now=0.0,
+    )
+    assert recording.exptimes[-1] == 65
+
+
 class _AlwaysRacingMemcached:
     """Delegates to the real Memcached backend while failing the first N writes."""
 

@@ -16,7 +16,7 @@ def create_app(limiter: Limiter, cache: Cache) -> FastAPI:
         async def load() -> dict[str, str]:
             return {"query": q}
 
-        return await items.get_or_set(q or "all", load, type=dict[str, str])
+        return await items.get_or_set(f"query:{q}", load, type=dict[str, str])
 
     return app
 

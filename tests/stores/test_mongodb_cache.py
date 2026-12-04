@@ -49,6 +49,57 @@ async def test_a_sweep_removes_thousands_and_handles_regex_metacharacters(
     assert await store.sweep("\U0010ffff") == 0
 
 
+async def test_sweep_completes_even_when_concurrent_deletes_shorten_a_full_batch(
+    mongo_db: AsyncDatabase[dict[str, object]],
+) -> None:
+    store = MongoStore(mongo_db)
+    await store.ensure_indexes()
+    docs: list[dict[str, object]] = [
+        {
+            "_id": f"c:race:{number:04d}",
+            "value": b"v",
+            "tokens": ["t"],
+            "expires_at": 9_999_999_999.0,
+            "expire_at": datetime.now(UTC) + timedelta(minutes=5),
+        }
+        for number in range(520)
+    ]
+    await mongo_db["paceapi_cache"].insert_many(docs)
+
+    # Delete one entry from the first batch of 500 right as delete_many runs, so
+    # deleted_count is 499 (< 500) even though 20 more entries remain after the batch.
+    collection = mongo_db["paceapi_cache"]
+    real_delete_many = collection.delete_many
+    shortened = False
+
+    async def delete_one_before_first_batch(filter_doc: dict[str, object]) -> object:
+        nonlocal shortened
+        if not shortened:
+            shortened = True
+            await collection.delete_one({"_id": "c:race:0000"})
+        return await real_delete_many(filter_doc)
+
+    # Wrap only the cache collection inside a fresh store's backend via a thin proxy.
+    backend = vars(store)["_backend"]
+    original_cache = backend._cache  # noqa: SLF001 - test interleaving on real collection
+
+    class _ShortFirstDelete:
+        def find(self, *args: object, **kwargs: object) -> object:
+            return original_cache.find(*args, **kwargs)
+
+        async def delete_many(self, filter_doc: dict[str, object]) -> object:
+            return await delete_one_before_first_batch(filter_doc)
+
+    backend._cache = _ShortFirstDelete()  # noqa: SLF001 - inject concurrent deletion race
+    try:
+        removed = await store.sweep("c:race:")
+    finally:
+        backend._cache = original_cache  # noqa: SLF001
+
+    assert removed == 519
+    assert await collection.count_documents({"_id": {"$gte": "c:race:", "$lt": "c:race;"}}) == 0
+
+
 async def test_binary_values_and_corrupt_docs_are_handled_cleanly(
     mongo_db: AsyncDatabase[dict[str, object]],
 ) -> None:

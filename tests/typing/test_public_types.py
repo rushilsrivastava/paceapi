@@ -342,7 +342,7 @@ def test_the_mongo_store_has_the_documented_types() -> None:
     client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient(
         "mongodb://localhost:1", connect=False
     )
-    store = MongoStore(client["app"], token_ttl=600)
+    store = MongoStore(client["app"], token_ttl=600, create_indexes=False)
     assert_type(store, MongoStore)
     assert _as_store(store) is store
     assert _as_cache_store(store) is store
@@ -615,6 +615,10 @@ if TYPE_CHECKING:
     MongoStore("mongodb://localhost:27017")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     _mongo_client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient("mongodb://localhost:1")
     MongoStore(_mongo_client)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    MongoStore(
+        _mongo_client["app"],
+        create_indexes="yes",  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    )
     MemcachedStore("memcached://localhost:11211")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
     def reject_memcached_sweep(mc_store: MemcachedStore) -> SweepingStore:

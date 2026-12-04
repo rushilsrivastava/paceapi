@@ -23,7 +23,7 @@ _INVALID: list[object] = [
 @pytest.mark.parametrize("given", _INVALID)
 def test_what_is_not_an_async_database_is_refused_when_the_store_is_made(given: object) -> None:
     with pytest.raises(TypeError, match=r"MongoStore takes a pymongo AsyncDatabase"):
-        MongoStore(given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        MongoStore(given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - invalid type under test
 
 
 def test_an_async_database_is_accepted() -> None:
@@ -33,7 +33,9 @@ def test_an_async_database_is_accepted() -> None:
 
 def test_a_url_that_is_refused_is_not_repeated_with_its_password() -> None:
     with pytest.raises(TypeError) as refused:
-        MongoStore("mongodb://admin:hunter2@db.internal:27017/app")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        MongoStore(
+            "mongodb://admin:hunter2@db.internal:27017/app"  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - URL string under test
+        )
     assert "hunter2" not in str(refused.value)
     assert "got a URL" in str(refused.value)
 
@@ -49,4 +51,17 @@ def test_a_tokens_life_is_more_than_nothing_and_not_for_ever(token_ttl: float) -
 def test_a_tokens_life_is_a_number(token_ttl: object) -> None:
     client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient(NOWHERE, connect=False)
     with pytest.raises(TypeError, match="token_ttl must be a number of seconds"):
-        MongoStore(client["app"], token_ttl=token_ttl)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        MongoStore(
+            client["app"],
+            token_ttl=token_ttl,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - invalid type under test
+        )
+
+
+@pytest.mark.parametrize("create_indexes", ["yes", 1, None])
+def test_create_indexes_must_be_a_bool(create_indexes: object) -> None:
+    client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient(NOWHERE, connect=False)
+    with pytest.raises(TypeError, match="create_indexes must be a bool"):
+        MongoStore(
+            client["app"],
+            create_indexes=create_indexes,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType] - invalid type under test
+        )

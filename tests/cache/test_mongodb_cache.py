@@ -137,5 +137,10 @@ async def test_the_mongodb_example_app_works_end_to_end(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://app"
     ) as client:
-        codes = [(await client.get("/search", params={"q": "tea"})).status_code for _ in range(6)]
-    assert codes == [200, 200, 200, 200, 200, 429]
+        empty = await client.get("/search")
+        all_query = await client.get("/search", params={"q": "all"})
+        tea = [await client.get("/search", params={"q": "tea"}) for _ in range(4)]
+    assert (empty.status_code, empty.json()) == (200, {"query": ""})
+    assert (all_query.status_code, all_query.json()) == (200, {"query": "all"})
+    assert [r.status_code for r in tea] == [200, 200, 200, 429]
+    assert tea[0].json() == {"query": "tea"}

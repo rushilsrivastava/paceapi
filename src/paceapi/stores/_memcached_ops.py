@@ -41,6 +41,9 @@ _RELATIVE_EXPTIME_LIMIT: Final = 30 * 86400
 _MAX_EXPTIME: Final = 0x7FFFFFFF
 """Largest signed 32-bit Unix timestamp accepted by Memcached."""
 
+_HOST_CLOCK_MARGIN_SECONDS: Final = 1.0
+"""Margin on host-clock limiter TTLs so Memcached's 1s clock tick never drops buckets early."""
+
 _ENTRY_MARKER: Final = b"p1"
 """Header line marking a cache entry written by paceapi."""
 
@@ -162,7 +165,7 @@ class MemcachedLimiter:
                 return True
             return await self._backend.cas(mc_key, b"", got[1], 1)
         max_keep = max(entry[0] - moment for entry in next_buckets.values())
-        grace = 0.0 if host_clock else OWN_CLOCK_GRACE_SECONDS
+        grace = _HOST_CLOCK_MARGIN_SECONDS if host_clock else OWN_CLOCK_GRACE_SECONDS
         payload = json.dumps({"v": 1, "b": next_buckets}, separators=(",", ":")).encode()
         exp = exptime_for(max_keep + grace)
         if got is None:
@@ -200,13 +203,13 @@ class MemcachedCache:
     ) -> bool:
         if renew is not None and seen is not None:
             raise ValueError(RENEW_WITH_SEEN)
+        mc_key = encode_key("c", key)
+        if seen is not None:
+            return await self._write_seen(mc_key, value, tokens=tokens, seen=seen, ttl=ttl, now=now)
         if renew is not None:
             await self.replace(renew)
         resolved = await self._tokens(tokens)
         current = tuple(resolved[name].value for name in tokens)
-        if seen is not None and current != tuple(seen):
-            return False
-        mc_key = encode_key("c", key)
         if ttl <= 0:
             await self._backend.delete(mc_key)
             return True
@@ -215,12 +218,53 @@ class MemcachedCache:
         grace = 0.0 if now is None else OWN_CLOCK_GRACE_SECONDS
         payload = _encode_entry(moment + ttl, current, value)
         await self._backend.set(mc_key, payload, exptime_for(ttl + grace))
-        keep_for = ttl + grace + SPARE_TOKEN_SECONDS
+        await self._extend_tokens(resolved, real_now, ttl + grace)
+        return True
+
+    async def _write_seen(  # noqa: PLR0913 - mirrors write's CAS inputs
+        self,
+        mc_key: bytes,
+        value: bytes,
+        *,
+        tokens: Sequence[str],
+        seen: Sequence[str],
+        ttl: float,
+        now: float | None,
+    ) -> bool:
+        expected = tuple(seen)
+        for _ in range(ATTEMPTS):
+            existing = await self._backend.gets(mc_key)
+            resolved = await self._tokens(tokens)
+            current = tuple(resolved[name].value for name in tokens)
+            if current != expected:
+                return False
+            if ttl <= 0:
+                if existing is None or await self._backend.cas(mc_key, b"", existing[1], 1):
+                    return True
+                continue
+            real_now = time.time()
+            moment = real_now if now is None else now
+            grace = 0.0 if now is None else OWN_CLOCK_GRACE_SECONDS
+            payload = _encode_entry(moment + ttl, current, value)
+            exp = exptime_for(ttl + grace)
+            wrote = (
+                await self._backend.add(mc_key, payload, exp)
+                if existing is None
+                else await self._backend.cas(mc_key, payload, existing[1], exp)
+            )
+            if wrote:
+                await self._extend_tokens(resolved, real_now, ttl + grace)
+                return True
+        return False
+
+    async def _extend_tokens(
+        self, resolved: dict[str, _Token], real_now: float, keep: float
+    ) -> None:
+        keep_for = keep + SPARE_TOKEN_SECONDS
         needed_exp = real_now + keep_for
         for name, token in resolved.items():
             if token.expires_at < needed_exp:
                 await self._extend_token(name, token, needed_exp, exptime_for(keep_for))
-        return True
 
     async def remove(self, key: str, renew: str | None) -> None:
         if renew is not None:

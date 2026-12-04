@@ -68,8 +68,10 @@ async def mongo_db(
     try:
         yield db
     finally:
-        await client.drop_database(db.name)
-        await client.close()
+        try:
+            await client.drop_database(db.name)
+        finally:
+            await client.close()
 
 
 @pytest.fixture

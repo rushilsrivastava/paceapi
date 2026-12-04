@@ -300,7 +300,7 @@ paceapi.stores.redis
 
 paceapi.stores.mongodb
   class MongoStore
-    __init__(self, database, *, token_ttl=…)
+    __init__(self, database, *, token_ttl=…, create_indexes=…)
     acquire(self, name, *, ttl)
     apply(self, buckets, *, cost, force, now=…)
     ensure_indexes(self)

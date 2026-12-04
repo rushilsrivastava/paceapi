@@ -18,13 +18,6 @@ from paceapi.stores.limiting import Bucket, Decision, LimiterStore
 
 try:
     import pymongo
-    from pymongo import ReturnDocument
-    from pymongo.asynchronous.collection import AsyncCollection
-    from pymongo.asynchronous.database import AsyncDatabase
-    from pymongo.asynchronous.mongo_client import AsyncMongoClient
-    from pymongo.errors import DuplicateKeyError
-    from pymongo.synchronous.database import Database
-    from pymongo.synchronous.mongo_client import MongoClient
 except ModuleNotFoundError as _error:
     if _error.name != "pymongo":  # pymongo is installed, and something it needs is not
         raise
@@ -41,6 +34,14 @@ if pymongo.version_tuple[:2] < _OLDEST_PYMONGO:
     )
     raise ImportError(_too_old)
 
+from pymongo import ReturnDocument  # noqa: E402 - version checked before async submodule imports
+from pymongo.asynchronous.collection import AsyncCollection  # noqa: E402
+from pymongo.asynchronous.database import AsyncDatabase  # noqa: E402
+from pymongo.asynchronous.mongo_client import AsyncMongoClient  # noqa: E402
+from pymongo.errors import DuplicateKeyError  # noqa: E402
+from pymongo.synchronous.database import Database  # noqa: E402
+from pymongo.synchronous.mongo_client import MongoClient  # noqa: E402
+
 _LIMITS: Final = "paceapi_limits"
 _CACHE: Final = "paceapi_cache"
 _TOKENS: Final = "paceapi_tokens"
@@ -51,14 +52,21 @@ _LOCKS: Final = "paceapi_locks"
 class _MongoBackend:
     """Thin adapter from a PyMongo `AsyncDatabase` to the operations `MongoStore` runs."""
 
-    def __init__(self, database: AsyncDatabase[Mapping[str, object]]) -> None:
+    def __init__(
+        self, database: AsyncDatabase[Mapping[str, object]], *, create_indexes: bool = True
+    ) -> None:
         self._db = database
         self._limits: AsyncCollection[Mapping[str, object]] = database[_LIMITS]
         self._cache: AsyncCollection[Mapping[str, object]] = database[_CACHE]
         self._tokens: AsyncCollection[Mapping[str, object]] = database[_TOKENS]
         self._locks: AsyncCollection[Mapping[str, object]] = database[_LOCKS]
+        self._auto_index = create_indexes
         self._indexed = False
         self._index_lock = asyncio.Lock()
+
+    async def prepare(self) -> None:
+        if self._auto_index:
+            await self.ensure_indexes()
 
     async def ensure_indexes(self) -> None:
         if self._indexed:
@@ -83,11 +91,11 @@ class _MongoBackend:
         return await self._read_doc(_LIMITS, self._limits, group, need_clock=need_clock)
 
     async def insert_limit(
-        self, group: str, buckets: dict[str, list[float]], expire_at: datetime
+        self, group: str, ver: str, buckets: dict[str, list[float]], expire_at: datetime
     ) -> bool:
         try:
             await self._limits.insert_one(
-                {"_id": group, "ver": 1, "buckets": buckets, "expire_at": expire_at}
+                {"_id": group, "ver": ver, "buckets": buckets, "expire_at": expire_at}
             )
         except DuplicateKeyError:
             return False
@@ -97,7 +105,7 @@ class _MongoBackend:
         self,
         group: str,
         expected_ver: object,
-        next_ver: int,
+        next_ver: str,
         buckets: dict[str, list[float]],
         expire_at: datetime,
     ) -> bool:
@@ -191,19 +199,24 @@ class _MongoBackend:
     async def delete_entry(self, key: str) -> None:
         await self._cache.delete_one({"_id": key})
 
-    async def sweep_batch(self, lower: str, upper: str | None, limit: int) -> int:
-        query: dict[str, object] = {}
-        if lower and upper is not None:
-            query = {"_id": {"$gte": lower, "$lt": upper}}
+    async def sweep_batch(
+        self, lower: str, upper: str | None, *, after: str | None, limit: int
+    ) -> tuple[int, str | None]:
+        bounds: dict[str, object] = {}
+        if after is not None:
+            bounds["$gt"] = after
         elif lower:
-            query = {"_id": {"$gte": lower}}
-        ids = [
-            doc["_id"] async for doc in self._cache.find(query, projection={"_id": 1}).limit(limit)
-        ]
+            bounds["$gte"] = lower
+        if upper is not None:
+            bounds["$lt"] = upper
+        query: dict[str, object] = {"_id": bounds} if bounds else {}
+        cursor = self._cache.find(query, projection={"_id": 1}).sort("_id", 1).limit(limit)
+        ids = [cast("str", doc["_id"]) async for doc in cursor]
         if not ids:
-            return 0
+            return 0, None
         result = await self._cache.delete_many({"_id": {"$in": ids}})
-        return result.deleted_count
+        next_after = ids[-1] if len(ids) == limit else None
+        return result.deleted_count, next_after
 
     async def acquire_lock(
         self,
@@ -287,7 +300,8 @@ class MongoStore:
       reclaim expired documents automatically. Call
       [`ensure_indexes`][paceapi.stores.mongodb.MongoStore.ensure_indexes] at
       app startup to create them eagerly, or let the first store call create
-      them lazily.
+      them lazily. If your runtime database role has data-only privileges and
+      indexes are provisioned out of band, pass `create_indexes=False`.
     - **Bounded in-flight calls:** Caps concurrency at half of the client's
       `maxPoolSize` (at most 64) and implements
       [`QueueingStore`][paceapi.stores.limiting.QueueingStore].
@@ -297,18 +311,27 @@ class MongoStore:
             by your app. The store uses it as given and never closes its client.
         token_ttl: Seconds a cache invalidation token lives when no value is
             written under it. Stored values extend their tokens to outlive them.
+        create_indexes: Whether runtime store calls create the four TTL indexes
+            lazily if [`ensure_indexes`][paceapi.stores.mongodb.MongoStore.ensure_indexes]
+            has not run yet. Pass `False` when indexes are provisioned separately
+            and the runtime MongoDB user has data-only permissions.
 
     Raises:
-        TypeError: If `database` is a URL, a client, or a synchronous database.
+        TypeError: If `database` is a URL, a client, or a synchronous database,
+            or if `create_indexes` is not a `bool`.
         ValueError: If `token_ttl` is not positive and finite.
     """
 
     def __init__[Doc: Mapping[str, object]](
-        self, database: AsyncDatabase[Doc], *, token_ttl: float = 300.0
+        self,
+        database: AsyncDatabase[Doc],
+        *,
+        token_ttl: float = 300.0,
+        create_indexes: bool = True,
     ) -> None:
         _a_database(database)
         db = cast("AsyncDatabase[Mapping[str, object]]", database)
-        self._backend = _MongoBackend(db)
+        self._backend = _MongoBackend(db, create_indexes=_a_bool("create_indexes", create_indexes))
         self._limiter = MongoLimiter(self._backend)
         self._cache = MongoCache(self._backend, seconds_of("token_ttl", token_ttl))
         self._room = asyncio.Semaphore(_most_at_once(database))
@@ -411,6 +434,13 @@ def _a_database(database: object) -> None:
             f"got {given}."
         )
         raise TypeError(msg)
+
+
+def _a_bool(name: str, value: object) -> bool:
+    if not isinstance(value, bool):
+        msg = f"{name} must be a bool; got {value!r}."
+        raise TypeError(msg)
+    return value
 
 
 def _most_at_once(database: object) -> int:

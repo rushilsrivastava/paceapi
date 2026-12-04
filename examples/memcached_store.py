@@ -10,18 +10,21 @@ from paceapi import Cache, Limiter
 from paceapi.stores.memcached import MemcachedStore
 
 
-def create_app(limiter: Limiter, cache: Cache) -> FastAPI:
-    app = FastAPI()
+def _register_routes(application: FastAPI, limiter: Limiter, cache: Cache) -> None:
     items = cache.namespace("items", ttl=60)
 
-    @app.get("/search", dependencies=[Depends(limiter.limit("5/minute"))])
+    @application.get("/search", dependencies=[Depends(limiter.limit("5/minute"))])
     async def search(q: str = "") -> dict[str, str]:
         async def load() -> dict[str, str]:
             return {"query": q}
 
-        return await items.get_or_set(q or "all", load, type=dict[str, str])
+        return await items.get_or_set(f"query:{q}", load, type=dict[str, str])
 
-    return app
+
+def create_app(limiter: Limiter, cache: Cache) -> FastAPI:
+    application = FastAPI()
+    _register_routes(application, limiter, cache)
+    return application
 
 
 # --8<-- [start:store]
@@ -39,11 +42,14 @@ async def make_store(
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
     client, store = await make_store()
-    application.state.limiter = Limiter(store)
-    application.state.cache = Cache(store, ttl=300)
+    before = list(application.router.routes)
+    _register_routes(application, Limiter(store), Cache(store, ttl=300))
+    application.openapi_schema = None
     try:
         yield
     finally:
+        application.router.routes[:] = before
+        application.openapi_schema = None
         await client.close()
 
 

@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, cast
 
 import emcache
@@ -314,3 +314,133 @@ async def test_cache_and_lock_races_leave_tokens_and_locks_consistent(
     kept = await real.get(encode_key("t", tok_rot))
     assert kept is not None
     assert kept.startswith(b"other ")
+
+
+class _InterleaveBeforeStore(_InterleavingMemcached):
+    """Runs an async callback right before the first cache write (`add`, `cas`, or `set`)."""
+
+    def __init__(
+        self,
+        real: "MemcachedBackend",
+        *,
+        on_store: Callable[[], Awaitable[None]] | None,
+        always_fail: bool = False,
+    ) -> None:
+        super().__init__(real)
+        self._on_store = on_store
+        self._always_fail = always_fail
+
+    async def _trigger(self) -> None:
+        if not self._fired and self._on_store is not None:
+            self._fired = True
+            await self._on_store()
+
+    async def set(self, key: bytes, value: bytes, exptime: int) -> None:
+        await self._trigger()
+        await self._real.set(key, value, exptime)
+
+    async def add(self, key: bytes, value: bytes, exptime: int) -> bool:
+        await self._trigger()
+        if self._always_fail:
+            return False
+        return await self._real.add(key, value, exptime)
+
+    async def cas(self, key: bytes, value: bytes, cas_token: int, exptime: int) -> bool:
+        await self._trigger()
+        if self._always_fail:
+            return False
+        return await self._real.cas(key, value, cas_token, exptime)
+
+
+async def test_stale_writer_cannot_overwrite_a_newer_value_after_token_rotation(
+    memcached_client: emcache.Client, prefix: str
+) -> None:
+    store = MemcachedStore(memcached_client, token_ttl=30.0)
+    real = cast("MemcachedBackend", vars(store)["_backend"])
+
+    # 1. Key starts absent: writer 1 sees token A, then writer 2 rotates token and stores "fresh".
+    key1, tok1 = f"{prefix}:c:cas-absent", f"{prefix}:t:cas-absent"
+    _, seen1 = await store.read(key1, [tok1], now=None)
+
+    async def write_fresh_1() -> None:
+        await store.write(key1, b"fresh", tokens=[tok1], seen=None, ttl=60.0, now=None, renew=tok1)
+
+    raced1 = MemcachedCache(_InterleaveBeforeStore(real, on_store=write_fresh_1), 30.0)
+    assert not await raced1.write(
+        key1, b"stale", tokens=[tok1], seen=seen1, ttl=60.0, now=None, renew=None
+    )
+    entry1, current1 = await store.read(key1, [tok1], now=None)
+    assert entry1 is not None
+    assert entry1.value == b"fresh"
+    assert entry1.tokens == current1
+
+    # 2. Key already exists: writer 1 sees token A, then writer 2 rotates token and stores "fresh".
+    key2, tok2 = f"{prefix}:c:cas-present", f"{prefix}:t:cas-present"
+    await store.write(key2, b"old", tokens=[tok2], seen=None, ttl=60.0, now=None)
+    _, seen2 = await store.read(key2, [tok2], now=None)
+
+    async def write_fresh_2() -> None:
+        await store.write(key2, b"fresh", tokens=[tok2], seen=None, ttl=60.0, now=None, renew=tok2)
+
+    raced2 = MemcachedCache(_InterleaveBeforeStore(real, on_store=write_fresh_2), 30.0)
+    assert not await raced2.write(
+        key2, b"stale", tokens=[tok2], seen=seen2, ttl=60.0, now=None, renew=None
+    )
+    entry2, current2 = await store.read(key2, [tok2], now=None)
+    assert entry2 is not None
+    assert entry2.value == b"fresh"
+    assert entry2.tokens == current2
+
+    # 3. Uncontended ttl=0 under matching seen clears an existing key or succeeds if absent;
+    #    a raced ttl=0 after token rotation + fresh write does not delete the newer value.
+    key3, tok3 = f"{prefix}:c:cas-zero", f"{prefix}:t:cas-zero"
+    _, seen3 = await store.read(key3, [tok3], now=None)
+    assert await store.write(key3, b"unused", tokens=[tok3], seen=seen3, ttl=0.0, now=None)
+    await store.write(key3, b"old", tokens=[tok3], seen=None, ttl=60.0, now=None)
+    assert await store.write(key3, b"unused", tokens=[tok3], seen=seen3, ttl=0.0, now=None)
+    cleared3, _ = await store.read(key3, [tok3], now=None)
+    assert cleared3 is None
+
+    await store.write(key3, b"old", tokens=[tok3], seen=None, ttl=60.0, now=None)
+    _, seen3 = await store.read(key3, [tok3], now=None)
+
+    async def write_fresh_3() -> None:
+        await store.write(key3, b"fresh", tokens=[tok3], seen=None, ttl=60.0, now=None, renew=tok3)
+
+    raced3 = MemcachedCache(_InterleaveBeforeStore(real, on_store=write_fresh_3), 30.0)
+    assert not await raced3.write(
+        key3, b"unused", tokens=[tok3], seen=seen3, ttl=0.0, now=None, renew=None
+    )
+    entry3, current3 = await store.read(key3, [tok3], now=None)
+    assert entry3 is not None
+    assert entry3.value == b"fresh"
+    assert entry3.tokens == current3
+
+
+async def test_seen_write_retries_benign_cas_conflicts_and_gives_up_when_stuck(
+    memcached_client: emcache.Client, prefix: str
+) -> None:
+    store = MemcachedStore(memcached_client, token_ttl=30.0)
+    real = cast("MemcachedBackend", vars(store)["_backend"])
+
+    key4, tok4 = f"{prefix}:c:cas-retry", f"{prefix}:t:cas-retry"
+    _, seen4 = await store.read(key4, [tok4], now=None)
+
+    async def peer_same_token() -> None:
+        await store.write(key4, b"peer", tokens=[tok4], seen=seen4, ttl=60.0, now=None)
+
+    raced4 = MemcachedCache(_InterleaveBeforeStore(real, on_store=peer_same_token), 30.0)
+    assert await raced4.write(
+        key4, b"mine", tokens=[tok4], seen=seen4, ttl=60.0, now=None, renew=None
+    )
+    entry4, _ = await store.read(key4, [tok4], now=None)
+    assert entry4 is not None
+    assert entry4.value == b"mine"
+
+    # Exhausting CAS retries returns False without hanging.
+    key5, tok5 = f"{prefix}:c:cas-exhaust", f"{prefix}:t:cas-exhaust"
+    _, seen5 = await store.read(key5, [tok5], now=None)
+    stuck = MemcachedCache(_InterleaveBeforeStore(real, on_store=None, always_fail=True), 30.0)
+    assert not await stuck.write(
+        key5, b"never", tokens=[tok5], seen=seen5, ttl=60.0, now=None, renew=None
+    )

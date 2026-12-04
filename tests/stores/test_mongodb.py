@@ -52,14 +52,66 @@ async def test_ensure_indexes_creates_ttl_indexes_and_is_idempotent(
         assert len(ttls) == 1
 
 
+async def test_create_indexes_false_never_creates_indexes_until_asked(
+    mongo_db: AsyncDatabase[dict[str, object]], prefix: str
+) -> None:
+    store = MongoStore(mongo_db, create_indexes=False)
+    bucket = Bucket(f"{{{prefix}}}:a", FW, Rate(2, 60.0))
+    assert (await store.apply([bucket], cost=1, force=False, now=0.0))[0].allowed
+    assert await store.write(f"{prefix}:k", b"v", tokens=[f"{prefix}:t"], seen=None, ttl=60.0)
+    entry, _ = await store.read(f"{prefix}:k", [f"{prefix}:t"])
+    assert entry is not None
+    held = await store.acquire(f"{prefix}:l", ttl=30.0)
+    assert held is not None
+    await store.release(f"{prefix}:l", held)
+    assert await store.sweep(f"{prefix}:") == 1
+    for name in ("paceapi_limits", "paceapi_cache", "paceapi_tokens", "paceapi_locks"):
+        info = await mongo_db[name].index_information()
+        ttls = [spec for spec in info.values() if spec.get("expireAfterSeconds") == 0]
+        assert ttls == []
+    # Explicit ensure_indexes() still creates the TTL indexes when invoked by a migration.
+    await store.ensure_indexes()
+    for name in ("paceapi_limits", "paceapi_cache", "paceapi_tokens", "paceapi_locks"):
+        info = await mongo_db[name].index_information()
+        ttls = [spec for spec in info.values() if spec.get("expireAfterSeconds") == 0]
+        assert len(ttls) == 1
+
+
+async def test_recreated_limit_document_gets_a_fresh_version_preventing_aba(
+    store: Prefixed, mongo_db: AsyncDatabase[dict[str, object]], prefix: str
+) -> None:
+    group = f"{{{prefix}}}"
+    rate = Rate(2, 60.0)
+    await store.apply([Bucket("k", Probe(keep=5.0), rate)], cost=1, force=False, now=0.0)
+    first = await mongo_db["paceapi_limits"].find_one({"_id": group})
+    assert first is not None
+    first_ver = first["ver"]
+    # Delete the document by transitioning to zero keep, then recreate it.
+    await store.apply([Bucket("k", Probe(keep=0.0), rate)], cost=1, force=False, now=0.0)
+    assert await mongo_db["paceapi_limits"].find_one({"_id": group}) is None
+    await store.apply([Bucket("k", Probe(keep=5.0), rate)], cost=1, force=False, now=1.0)
+    recreated = await mongo_db["paceapi_limits"].find_one({"_id": group})
+    assert recreated is not None
+    assert recreated["ver"] != first_ver
+    # A stale caller holding the deleted document's version cannot overwrite or delete it.
+    raw_store = MongoStore(mongo_db)
+    backend = cast("MongoBackend", vars(raw_store)["_backend"])
+    exp = datetime.now(UTC) + timedelta(minutes=5)
+    assert await backend.replace_limit(group, first_ver, "stale-ver", {":k": [60.0]}, exp) is False
+    assert await backend.delete_limit(group, first_ver) is False
+    still = await mongo_db["paceapi_limits"].find_one({"_id": group})
+    assert still is not None
+    assert still["ver"] == recreated["ver"]
+
+
 async def test_duplicate_first_insert_reports_a_lost_race(
     mongo_db: AsyncDatabase[dict[str, object]], prefix: str
 ) -> None:
     store = MongoStore(mongo_db)
     backend = cast("MongoBackend", vars(store)["_backend"])
     exp = datetime.now(UTC) + timedelta(minutes=5)
-    assert await backend.insert_limit(f"{{{prefix}}}", {":a": [60.0]}, exp) is True
-    assert await backend.insert_limit(f"{{{prefix}}}", {":a": [60.0]}, exp) is False
+    assert await backend.insert_limit(f"{{{prefix}}}", "v1", {":a": [60.0]}, exp) is True
+    assert await backend.insert_limit(f"{{{prefix}}}", "v2", {":a": [60.0]}, exp) is False
 
 
 async def test_multi_bucket_apply_requires_a_shared_hash_tag(
@@ -217,8 +269,8 @@ class _AlwaysRacingMongo:
         self.fail_writes = fail_writes
         self.attempts = 0
 
-    async def ensure_indexes(self) -> None:
-        await self._real.ensure_indexes()
+    async def prepare(self) -> None:
+        await self._real.prepare()
 
     async def server_time(self) -> float:
         return await self._real.server_time()
@@ -229,19 +281,19 @@ class _AlwaysRacingMongo:
         return await self._real.read_limit(group, need_clock=need_clock)
 
     async def insert_limit(
-        self, group: str, buckets: dict[str, list[float]], expire_at: datetime
+        self, group: str, ver: str, buckets: dict[str, list[float]], expire_at: datetime
     ) -> bool:
         self.attempts += 1
         if self.fail_writes > 0:
             self.fail_writes -= 1
             return False
-        return await self._real.insert_limit(group, buckets, expire_at)
+        return await self._real.insert_limit(group, ver, buckets, expire_at)
 
     async def replace_limit(
         self,
         group: str,
         expected_ver: object,
-        next_ver: int,
+        next_ver: str,
         buckets: dict[str, list[float]],
         expire_at: datetime,
     ) -> bool:
