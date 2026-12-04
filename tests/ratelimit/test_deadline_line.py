@@ -46,8 +46,13 @@ class SlowToLetGo:
 
 async def under_a_deadline(limiter: Limiter, seconds: float) -> bool | None:
     """Count one request that has only so long, as `DeadlineMiddleware` gives each."""
+    return await stopped_at(limiter, asyncio.get_running_loop().time() + seconds)
+
+
+async def stopped_at(limiter: Limiter, when: float) -> bool | None:
+    """Count one request whose time is up at `when`, by the event loop's clock."""
     try:
-        async with asyncio.timeout(seconds) as running:
+        async with asyncio.timeout_at(when) as running:
             with under(running):
                 return (await limiter.hit("user:1", "5/minute")).allowed
     except TimeoutError:
@@ -86,9 +91,11 @@ async def test_a_store_that_hangs_behind_a_line_is_still_held_to_account() -> No
     limiter = Limiter(Queued(store, room=1), store_timeout=30, observers=[seen])
     # The three behind it run out of time first, while they are still in line. With the
     # same time as the first they would run out a moment after it, and the next in line
-    # could reach the store as the one in front of it was stopped.
-    behind = (under_a_deadline(limiter, 0.2) for _ in range(3))
-    answers = await asyncio.gather(under_a_deadline(limiter, 0.3), *behind)
+    # could reach the store as the one in front of it was stopped. All four times are
+    # counted from one moment, so no pause between their starts changes that order.
+    now = asyncio.get_running_loop().time()
+    behind = (stopped_at(limiter, now + 0.2) for _ in range(3))
+    answers = await asyncio.gather(stopped_at(limiter, now + 0.3), *behind)
     assert answers == [None] * 4
     assert store.calls == 1  # the three behind it never left the line
     assert [type(event.error) for event in seen.errors] == [TimeoutError]
