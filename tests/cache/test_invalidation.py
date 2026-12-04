@@ -287,3 +287,59 @@ async def test_a_resource_to_invalidate_has_to_be_a_name() -> None:
         await users.invalidate("")
     with pytest.raises(TypeError, match="resource must be text"):
         await users.invalidate(cast("str", 5))
+
+
+class WithoutSweep:
+    """A cache store that has no prefix sweep, as Memcached cannot enumerate keys."""
+
+    def __init__(self) -> None:
+        self.inner = MemoryStore()
+        self.replaced: list[str] = []
+
+    async def read(
+        self, key: str, tokens: Sequence[str], *, now: float | None
+    ) -> tuple[Entry | None, tuple[str, ...]]:
+        return await self.inner.read(key, tokens, now=now)
+
+    async def write(  # noqa: PLR0913 - the protocol's own arguments
+        self,
+        key: str,
+        value: bytes,
+        *,
+        tokens: Sequence[str],
+        seen: Sequence[str] | None,
+        ttl: float,
+        now: float | None,
+        renew: str | None = None,
+    ) -> bool:
+        return await self.inner.write(
+            key, value, tokens=tokens, seen=seen, ttl=ttl, now=now, renew=renew
+        )
+
+    async def remove(self, key: str, *, renew: str | None = None) -> None:
+        await self.inner.remove(key, renew=renew)
+
+    async def replace(self, token: str) -> None:
+        self.replaced.append(token)
+        await self.inner.replace(token)
+
+
+async def test_a_cache_store_without_sweep_still_caches_and_invalidates_and_refuses_purge() -> None:
+    store = WithoutSweep()
+    cache = Cache(store, clock=FrozenClock(), ttl=60)
+    users = cache.namespace("user")
+    ada = users.entity(1)
+    await ada.set("profile", "Ada")
+    assert await ada.get("profile") == "Ada"
+    # Purging fails before rotating any token, so existing cached entries stay untouched.
+    for target in (cache, users, ada):
+        with pytest.raises(TypeError, match="WithoutSweep cannot sweep"):
+            await target.purge()
+    assert store.replaced == []
+    assert await ada.get("profile") == "Ada"
+    # Even while disabled, purging an unsupported store is still refused.
+    with cache.disabled(), pytest.raises(TypeError, match="WithoutSweep cannot sweep"):
+        await cache.purge()
+    # O(1) invalidation still works cleanly.
+    await ada.invalidate("profile")
+    assert await ada.get("profile") is None

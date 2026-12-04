@@ -33,7 +33,7 @@ types:
     uv run pyright --pythonversion 3.15
     uv run mypy --python-version 3.15
 
-# Start the Redis and Valkey servers the tests use. Needs Docker.
+# Start the Redis, Valkey, MongoDB, and Memcached servers the tests use. Needs Docker.
 services:
     docker compose up -d --wait
 

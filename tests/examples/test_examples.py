@@ -100,6 +100,8 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         "logging_observer",
         "login_attempts",
         "login_own_errors",
+        "memcached_store",
+        "mongodb_store",
         "multi_tenant_cache",
         "openapi_429",
         "otel_metrics",
@@ -145,6 +147,8 @@ def test_every_example_also_builds_an_app_of_its_own() -> None:
         elif name == "coalescing":
             added = [cast("object", each.cls) for each in module.app.user_middleware]
             assert added == [CoalescingMiddleware]
+        elif name == "memcached_store":
+            assert callable(module.make_store)
         else:
             assert isinstance(module.limiter, Limiter)
 

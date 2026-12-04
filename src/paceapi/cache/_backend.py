@@ -3,7 +3,7 @@
 import asyncio
 import time
 from collections.abc import Coroutine, Sequence
-from typing import TYPE_CHECKING, Final, final
+from typing import TYPE_CHECKING, Final, cast, final
 
 from paceapi._flight import Flight
 from paceapi.cache._locks import About, Locks
@@ -12,7 +12,7 @@ from paceapi.cache._switch import Switch
 from paceapi.cache._told import Told
 from paceapi.clock import Clock
 from paceapi.observe import CacheErrorSource, CacheObserver, CacheOperation, CacheOutcome
-from paceapi.stores.caching import CacheStore
+from paceapi.stores.caching import CacheStore, SweepingStore
 
 if TYPE_CHECKING:
     from paceapi.cache._values import Unwritten
@@ -228,6 +228,20 @@ class Backend:
             self.switch.dropped()
         return on
 
+    def must_sweep(self) -> None:
+        """Refuse a purge on a store that cannot remove values by prefix.
+
+        Raises:
+            TypeError: If the store has no `sweep` method.
+        """
+        if not callable(getattr(self._store, "sweep", None)):
+            msg = (
+                f"{type(self._store).__name__} cannot sweep values by prefix, so purge() "
+                "is not supported: use invalidate() instead, or a store that has sweep, "
+                "as MemoryStore, RedisStore and MongoStore have."
+            )
+            raise TypeError(msg)
+
     async def sweep(self, prefix: str, about: About) -> int:
         """Remove every value whose key starts with a prefix.
 
@@ -235,7 +249,7 @@ class Backend:
             How many were removed.
         """
         try:
-            return await self._store.sweep(prefix)
+            return await cast("SweepingStore", self._store).sweep(prefix)
         except Exception as error:
             self.failed(about, "purge", error)
             raise

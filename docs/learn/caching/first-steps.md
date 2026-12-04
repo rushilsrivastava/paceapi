@@ -94,6 +94,26 @@ See [Rate limiting → Stores](../rate-limiting/stores.md#redis-and-valkey) for 
 - **Sharing a store:** One `RedisStore` instance can be shared across both `Limiter` and `Cache`. Give distinct caches different `prefix=` values if sharing a Redis database.
 - **`decode_responses=True`:** Clients created with `decode_responses=True` support JSON serialization but cannot store binary serializers like `PickleSerializer`.
 
+### MongoDB
+
+Use [`MongoStore`][paceapi.stores.mongodb.MongoStore] (`pip install "paceapi[mongodb]"`) to share cached values, O(1) invalidations, locks, and prefix `purge()` across processes using an existing MongoDB database:
+
+```python
+--8<-- "examples/mongodb_store.py:store"
+```
+
+Binary serializers (`PickleSerializer`, compressed payloads) work natively via BSON, `purge()` removes entries in batches using an indexed `_id` range scan, and TTL indexes clean up expired documents automatically.
+
+### Memcached
+
+Use [`MemcachedStore`][paceapi.stores.memcached.MemcachedStore] (`pip install "paceapi[memcached]"`) to share cached values, O(1) invalidations, and cross-process locks across processes:
+
+```python
+--8<-- "examples/memcached_store.py:store"
+```
+
+Because `paceapi` invalidates via O(1) generation tokens, `invalidate()` works at every level (cache, namespace, entity, and resource). Memcached cannot enumerate keys by prefix, so `purge()` raises `TypeError`—rely on `invalidate()` and TTL expiry instead.
+
 ### Tiered store (L1 memory + L2 Redis)
 
 Wrap a shared store in [`TieredStore`][paceapi.stores.tiered.TieredStore] to cache hot reads in process memory for `local_ttl` seconds:

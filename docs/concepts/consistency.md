@@ -9,6 +9,8 @@ What `paceapi` guarantees exactly and what is approximate, for each store and fe
 | [`MemoryStore`](../learn/rate-limiting/stores.md#in-memory-store-default) | Exact within one process. Each worker keeps separate counts (N workers allow up to N times the limit), and counts are lost on restart. At most `max_entries` buckets (default 100,000) are kept; beyond that the least recently written is evicted. |
 | [`RedisStore`](../learn/rate-limiting/stores.md#redis-and-valkey) | Exact across all processes. Each check-and-count is one atomic server-side script using the server's clock, so two concurrent requests can never both take the last unit. On Redis Cluster, the keys of one limit share a slot. |
 | [Custom algorithm on `RedisStore`](../learn/rate-limiting/stores.md#custom-algorithms-with-redisstore) | Exact, but slower: optimistic read-modify-write in your process. A write that keeps losing the race is denied, never admitted uncounted. |
+| [`MongoStore`](../learn/rate-limiting/stores.md#mongodb) | Exact across all processes on standalone MongoDB, replica sets, or Atlas. Rates for one limit live in one document updated via single-document compare-and-swap using MongoDB's server clock. Contention exhaustion fails closed. |
+| [`MemcachedStore`](../learn/rate-limiting/stores.md#memcached) | Exact across all processes. Rates for one limit live in one Memcached item updated via single-key `gets`/`cas`. Uses the host clock (requires NTP across workers), and evicted counters reset early under memory pressure. Contention exhaustion fails closed. |
 
 Exact counting is separate from what an algorithm counts. `FixedWindow` and `TokenBucket` enforce exactly what they define; `SlidingWindow` is an approximation by design (see [Algorithms](algorithms.md)).
 

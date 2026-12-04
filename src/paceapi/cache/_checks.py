@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 from paceapi.observe import CacheObserver
 
-_STORE_METHODS = ("read", "write", "remove", "replace", "sweep")
+_STORE_METHODS = ("read", "write", "remove", "replace")
 _SERIALIZER_PARTS = ("name", "fingerprint", "dumps", "loads")
 
 
@@ -39,7 +39,7 @@ def a_cache_store(store: object) -> None:
     if missing:
         msg = (
             f"{type(store).__name__} cannot keep a cache's values: it has no {missing}. "
-            "A cache's store has read, write, remove, replace and sweep, as MemoryStore has."
+            "A cache's store has read, write, remove and replace, as MemoryStore has."
         )
         raise TypeError(msg)
 

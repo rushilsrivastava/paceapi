@@ -4,9 +4,11 @@ Subclass :class:`CacheStoreContract` in a test module and provide a ``store``
 fixture. The Redis store will reuse this unchanged.
 """
 
+from typing import cast
+
 import pytest
 
-from paceapi.stores.caching import CacheStore, Entry
+from paceapi.stores.caching import CacheStore, Entry, SweepingStore
 
 TOKENS = ["t", "t:user", "t:user:42"]
 
@@ -224,9 +226,22 @@ class CacheStoreContract:
         entry, _ = await store.read("c:a", TOKENS, now=1000.0)
         assert entry is None
 
+    async def test_the_store_has_a_clock_of_its_own(self, store: CacheStore) -> None:
+        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=None)
+        entry, _ = await store.read("c:a", TOKENS, now=None)
+        assert entry is not None
+        assert 59.0 < entry.expires_in <= 60.0
+
+
+class SweepingStoreContract:
+    """What a cache store that can sweep values by prefix must do."""
+
+    pytestmark = pytest.mark.anyio
+
     async def test_a_sweep_removes_every_entry_under_a_prefix_and_no_other(
         self, store: CacheStore
     ) -> None:
+        sweeping = cast("SweepingStore", store)
         names = (
             "c:user:1:a",
             "c:user:1:b",
@@ -237,15 +252,9 @@ class CacheStoreContract:
         )
         for name in names:
             await store.write(name, b"value", tokens=["t"], seen=None, ttl=60.0, now=1000.0)
-        assert await store.sweep("c:user:") == 3
-        assert await store.sweep("c:user:") == 0
+        assert await sweeping.sweep("c:user:") == 3
+        assert await sweeping.sweep("c:user:") == 0
         left = [
             name for name in names if (await store.read(name, ["t"], now=1000.0))[0] is not None
         ]
         assert left == ["c:users:1:a", "c:team:1:a", "x:c:user:1:a"]
-
-    async def test_the_store_has_a_clock_of_its_own(self, store: CacheStore) -> None:
-        await store.write("c:a", b"value", tokens=TOKENS, seen=None, ttl=60.0, now=None)
-        entry, _ = await store.read("c:a", TOKENS, now=None)
-        assert entry is not None
-        assert 59.0 < entry.expires_in <= 60.0

@@ -98,6 +98,22 @@ def test_the_redis_extra_and_the_tests_agree_on_the_oldest_redis_py() -> None:
     assert len(extra) == 1
 
 
+def test_the_mongodb_extra_and_the_tests_agree_on_the_oldest_pymongo() -> None:
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    extra = project["project"]["optional-dependencies"]["mongodb"]
+    tested = [line for line in project["dependency-groups"]["test"] if line.startswith("pymongo")]
+    assert extra == tested
+    assert len(extra) == 1
+
+
+def test_the_memcached_extra_and_the_tests_agree_on_the_oldest_emcache() -> None:
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    extra = project["project"]["optional-dependencies"]["memcached"]
+    tested = [line for line in project["dependency-groups"]["test"] if line.startswith("emcache")]
+    assert extra == tested
+    assert len(extra) == 1
+
+
 def test_the_otel_extra_and_the_tests_agree_on_the_oldest_opentelemetry() -> None:
     project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
     extra = project["project"]["optional-dependencies"]["otel"]

@@ -10,10 +10,12 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, assert_type
 
+import emcache
 import pytest
 import redis.asyncio
 from fastapi import APIRouter, FastAPI
 from opentelemetry.sdk.metrics import MeterProvider
+from pymongo import AsyncMongoClient
 from starlette.applications import Starlette
 from starlette.endpoints import HTTPEndpoint
 from starlette.middleware import Middleware
@@ -68,7 +70,7 @@ from paceapi.ratelimit.headers import (
 )
 from paceapi.ratelimit.limiter import MeterDependency, RateLimitDependency
 from paceapi.rates import as_rate
-from paceapi.stores.caching import CacheStore, Entry, LockingStore
+from paceapi.stores.caching import CacheStore, Entry, LockingStore, SweepingStore
 from paceapi.stores.limiting import (
     Algorithm,
     Bucket,
@@ -77,6 +79,8 @@ from paceapi.stores.limiting import (
     QueueingStore,
     evaluate,
 )
+from paceapi.stores.memcached import MemcachedStore
+from paceapi.stores.mongodb import MongoStore
 from paceapi.stores.redis import RedisStore
 from paceapi.testing import FrozenClock
 
@@ -334,6 +338,50 @@ def test_a_store_with_a_line_says_so_and_one_without_does_not() -> None:
     assert not isinstance(MemoryStore(), QueueingStore)
 
 
+def test_the_mongo_store_has_the_documented_types() -> None:
+    client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient(
+        "mongodb://localhost:1", connect=False
+    )
+    store = MongoStore(client["app"], token_ttl=600)
+    assert_type(store, MongoStore)
+    assert _as_store(store) is store
+    assert _as_cache_store(store) is store
+    sweeping: SweepingStore = store
+    locking: LockingStore = store
+    queueing: QueueingStore = store
+    assert isinstance(queueing, QueueingStore)
+    assert sweeping is store
+    assert locking is store
+    assert_type(Limiter(store).enabled, bool)
+    assert_type(Cache(store, ttl=60).enabled, bool)
+
+
+async def a_mongo_store_call_returns_documented_types(store: MongoStore) -> None:
+    bucket = Bucket("k", SlidingWindow(), Rate(5, MINUTE))
+    assert_type(await store.ensure_indexes(), None)
+    assert_type(await store.apply([bucket], cost=1, force=False), list[Decision])
+    assert_type(await store.sweep("c:"), int)
+    async with store.turn([bucket]) as ready:
+        assert_type(ready, LimiterStore)
+
+
+async def a_memcached_store_call_returns_documented_types(client: emcache.Client) -> None:
+    store = MemcachedStore(client, token_ttl=600)
+    assert_type(store, MemcachedStore)
+    assert _as_store(store) is store
+    assert _as_cache_store(store) is store
+    locking: LockingStore = store
+    queueing: QueueingStore = store
+    assert isinstance(queueing, QueueingStore)
+    assert locking is store
+    assert_type(Limiter(store).enabled, bool)
+    assert_type(Cache(store, ttl=60).enabled, bool)
+    bucket = Bucket("k", SlidingWindow(), Rate(5, MINUTE))
+    assert_type(await store.apply([bucket], cost=1, force=False), list[Decision])
+    async with store.turn([bucket]) as ready:
+        assert_type(ready, LimiterStore)
+
+
 async def limiter_and_store_calls_return_decisions(limiter: Limiter, store: MemoryStore) -> None:
     assert_type(await limiter.hit("k", "1/second", Rate(5, MINUTE)), Decision)
     bucket = Bucket("k", SlidingWindow(), Rate(5, MINUTE))
@@ -564,6 +612,14 @@ if TYPE_CHECKING:
     # one of these calls ever becomes valid, type-checking fails here.
     Rate("5", MINUTE)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     RedisStore("redis://localhost:6379")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    MongoStore("mongodb://localhost:27017")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    _mongo_client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient("mongodb://localhost:1")
+    MongoStore(_mongo_client)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    MemcachedStore("memcached://localhost:11211")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+    def reject_memcached_sweep(mc_store: MemcachedStore) -> SweepingStore:
+        return mc_store  # type: ignore[return-value]  # pyright: ignore[reportReturnType]
+
     _line: QueueingStore = MemoryStore()  # type: ignore[assignment]  # pyright: ignore[reportAssignmentType]
     Limiter(on_store_error="ignore")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Limiter(header_style="none")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

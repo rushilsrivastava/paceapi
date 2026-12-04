@@ -260,7 +260,6 @@ paceapi.stores.caching
     read(self, key, tokens, *, now)
     remove(self, key, *, renew=…)
     replace(self, token)
-    sweep(self, prefix)
     write(self, key, value, *, tokens, seen, ttl, now, renew=…)
   class Entry
     __init__(self, value, tokens, expires_in)
@@ -271,6 +270,8 @@ paceapi.stores.caching
     acquire(self, name, *, ttl)
     release(self, name, held)
   RENEW_WITH_SEEN: str
+  class SweepingStore
+    sweep(self, prefix)
 
 paceapi.stores.memory
   class MemoryStore
@@ -297,13 +298,38 @@ paceapi.stores.redis
     turn(self, buckets)
     write(self, key, value, *, tokens, seen=…, ttl, now=…, renew=…)
 
+paceapi.stores.mongodb
+  class MongoStore
+    __init__(self, database, *, token_ttl=…)
+    acquire(self, name, *, ttl)
+    apply(self, buckets, *, cost, force, now=…)
+    ensure_indexes(self)
+    read(self, key, tokens, *, now=…)
+    release(self, name, held)
+    remove(self, key, *, renew=…)
+    replace(self, token)
+    sweep(self, prefix)
+    turn(self, buckets)
+    write(self, key, value, *, tokens, seen=…, ttl, now=…, renew=…)
+
+paceapi.stores.memcached
+  class MemcachedStore
+    __init__(self, client, *, token_ttl=…)
+    acquire(self, name, *, ttl)
+    apply(self, buckets, *, cost, force, now=…)
+    read(self, key, tokens, *, now=…)
+    release(self, name, held)
+    remove(self, key, *, renew=…)
+    replace(self, token)
+    turn(self, buckets)
+    write(self, key, value, *, tokens, seen=…, ttl, now=…, renew=…)
+
 paceapi.stores.tiered
   class TieredStore
     __init__(self, store, *, local_ttl=…, max_entries=…)
     read(self, key, tokens, *, now)
     remove(self, key, *, renew=…)
     replace(self, token)
-    sweep(self, prefix)
     write(self, key, value, *, tokens, seen, ttl, now, renew=…)
 
 paceapi.observe
