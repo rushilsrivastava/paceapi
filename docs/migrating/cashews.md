@@ -54,4 +54,4 @@ Full example: [`examples/from_cashews.py`](https://github.com/rushilsrivastava/p
 - **Explicit TTL units:** Pass numeric seconds (`ttl=600`) rather than duration strings (`"10m"`).
 - **Typed Pydantic round-trips & deploy isolation:** Return type annotations preserve models and automatically fingerprint schemas; `release=` prevents rolling-deploy conflicts ([Deploys and schema changes](../learn/caching/deploys.md)).
 - **Graceful shutdown for background refreshes:** Call `await cache.drain()` in your app lifespan shutdown hook ([Stampedes and stale values](../learn/caching/stampedes.md#stale-while-revalidate-and-proactive-refresh)).
-- **No disk backend or hit-rate decorator (`@cache.hit`):** Built-in stores are memory, Redis/Valkey, and `TieredStore`.
+- **No disk backend or hit-rate decorator (`@cache.hit`):** Built-in stores are memory, Redis/Valkey, MongoDB, Memcached, and `TieredStore`.

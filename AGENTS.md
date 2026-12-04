@@ -21,8 +21,8 @@ paceapi is opinionated, and its public API is the product.
   a server smoke test, docs and the package build.
 - `just fmt` formats and applies safe lint fixes.
 - `just test -k name` runs a subset of the tests.
-- `just services` starts the Redis and Valkey servers that the Redis store's
-  tests need, with Docker. `just check` starts them for you.
+- `just services` starts the Redis, Valkey, MongoDB and Memcached servers that
+  the stores' tests need, with Docker. `just check` starts them for you.
 
 ## Rules
 
@@ -36,8 +36,10 @@ paceapi is opinionated, and its public API is the product.
 - Public names need Google-style docstrings.
 - Do not add a required runtime dependency. Starlette is the only one.
   Anything else is an optional extra, imported only by the one module that
-  needs it: `redis` by `paceapi/stores/redis.py`.
-- Test the Redis store against the real servers, never a fake.
+  needs it: `redis` by `paceapi/stores/redis.py`, `pymongo` by
+  `paceapi/stores/mongodb.py` and `emcache` by `paceapi/stores/memcached.py`.
+- Test the Redis, MongoDB and Memcached stores against the real servers, never
+  a fake.
 - Use asyncio for timeouts, locks and tasks. Do not import anyio in the
   library. Where no such primitive is needed, plain `async` and `await` keep
   the code independent of the event loop.

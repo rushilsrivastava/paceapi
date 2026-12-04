@@ -2,7 +2,7 @@
 
 Guide for migrating Starlette/FastAPI rate limits from direct [limits](https://github.com/alisaifee/limits) (`v5.x`, sync `limits` or async `limits.aio`) usage to `paceapi`.
 
-If you used `limits` through `slowapi`, start with [From `slowapi`](slowapi.md). If you use `limits` outside Starlette/FastAPI (sync code, Flask/Django, or non-Redis backends such as Memcached or MongoDB), stay on `limits`.
+If you used `limits` through `slowapi`, start with [From `slowapi`](slowapi.md). If you use `limits` outside Starlette/FastAPI (sync code, Flask/Django) or with a backend `paceapi` has no store for, such as Etcd, stay on `limits`.
 
 See [Migrating to `paceapi`](index.md#general-differences-across-all-migrations) for shared defaults (no globals, Redis cutover, fail-open behavior).
 
@@ -69,7 +69,7 @@ Full example: [`examples/from_limits.py`](https://github.com/rushilsrivastava/pa
 - `MovingWindowRateLimiter` (exact per-request timestamp log; `paceapi`'s built-in algorithms are all O(1) memory per key).
 - Synchronous API (`paceapi` is `asyncio`-only).
 - `clear()` for resetting individual buckets mid-window, and `storage.check()` health pings.
-- Built-in Memcached, MongoDB, and Etcd backends (built-in stores are memory and Redis/Valkey; implement [`LimiterStore`][paceapi.stores.limiting.LimiterStore] for custom backends).
+- Etcd backend (built-in stores are memory, Redis/Valkey, MongoDB, and Memcached; implement [`LimiterStore`][paceapi.stores.limiting.LimiterStore] for custom backends).
 
 ## New capabilities unlocked
 
