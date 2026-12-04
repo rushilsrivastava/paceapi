@@ -1,7 +1,7 @@
 """Which responses are kept, as what, and how a kept one is built again."""
 
 from collections.abc import Buffer, Sequence
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, replace
 from typing import Final, cast, final
 
 from starlette.requests import HTTPConnection
@@ -9,7 +9,7 @@ from starlette.responses import Response
 
 from paceapi.cache._http import directives, etag, is_private, members, vary
 from paceapi.cache._kept import Kept
-from paceapi.integrations._callers import NOBODY, Caller, caller
+from paceapi.integrations._callers import NOBODY, Caller, caller, scheme_headers
 from paceapi.integrations._unkept import Refused
 
 type Headers = Sequence[tuple[str, str]]
@@ -38,6 +38,11 @@ class Said:
             kept responses apart.
         decided: Whether who a request is from was seen to before the
             route, as the middleware does. No request is signed then.
+        unnamed: The request headers that a FastAPI security scheme of
+            the route a request matched reads, and that are not among
+            `credentials`. A request that carries one is signed, and
+            nothing tells it from another caller's. Known for one
+            request at a time: see `to`.
     """
 
     cache_control: str | None
@@ -49,17 +54,33 @@ class Said:
     named: bool
     shared: bool
     decided: bool = False
+    unnamed: tuple[str, ...] = ()
 
     @property
     def told_apart_by(self) -> tuple[str, ...]:
         """The request headers that tell one kept response of the route from another."""
-        return self.varying if self.shared else (*self.varying, *self.credentials)
+        if self.shared:
+            return self.varying
+        return (*self.varying, *self.credentials, *self.unnamed)
+
+    def to(self, request: HTTPConnection) -> "Said":
+        """What the route says of its responses to one request, by the route it matched.
+
+        One endpoint can answer for several routes, and a security scheme
+        can be a router's or the app's: which headers the schemes read is
+        known only for the route a request matched.
+        """
+        if self.decided:
+            return self
+        told = {name.lower() for name in self.credentials}
+        unnamed = tuple(name for name in scheme_headers(request) if name not in told)
+        return replace(self, unnamed=unnamed) if unnamed else self
 
     def caller(self, request: HTTPConnection) -> Caller:
         """Who a request is from, unless that was seen to before the route."""
         if self.decided:
             return NOBODY
-        return caller(request, self.credentials, named=self.named)
+        return caller(request, self.credentials, named=self.named, unnamed=self.unnamed)
 
 
 _NOT_KEPT: Final = frozenset(
@@ -294,7 +315,7 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
         response.headers["cache-control"] = control
     # Sent to a signed request, a response depends on who asked as far as anything
     # that keeps it further on can tell, whether or not the route shares it.
-    by = (*said.varying, *said.credentials) if signed else said.told_apart_by
+    by = (*said.varying, *said.credentials, *said.unnamed) if signed else said.told_apart_by
     varied = vary(", ".join(all_of(have, "vary")) or None, by)
     if varied is not None:
         response.headers["vary"] = varied

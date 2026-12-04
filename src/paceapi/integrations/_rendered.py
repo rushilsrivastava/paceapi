@@ -13,8 +13,7 @@ FastAPI's returns a value to a decorated endpoint.
 """
 
 import inspect
-from collections.abc import Awaitable, Callable, Mapping
-from typing import Final, cast
+from typing import TYPE_CHECKING, Final, cast
 
 from fastapi.datastructures import DefaultPlaceholder
 from fastapi.routing import APIRoute, serialize_response
@@ -22,7 +21,10 @@ from fastapi.utils import is_body_allowed_for_status_code
 from starlette.requests import Request
 from starlette.responses import Response
 
-from paceapi.integrations._routes import route_scope
+from paceapi.integrations._routes import matched, route_scope
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 _TAKEN: Final = frozenset(inspect.signature(serialize_response).parameters)
 """What this FastAPI's `serialize_response` can be told. Newer ones take more."""
@@ -34,19 +36,10 @@ _serialize: Final = cast("Callable[..., Awaitable[object]]", serialize_response)
 def _settings(request: Request) -> APIRoute | None:
     """What says how a response is made of what the matched route's endpoint returned.
 
-    That is the route. From FastAPI 0.137, a route that came with a router
-    which was included in another is left as it was declared, and what it
-    amounts to where it was included is recorded beside it: the response
-    class can be the including router's. That record has the attributes
-    read here, under the names the route has them.
+    That is the route, as it stands where it was included: the response
+    class can be the including router's.
     """
-    scope = request.scope
-    route: object = scope.get("route")
-    extras: object = scope.get("fastapi")
-    if isinstance(extras, Mapping):
-        included = cast("Mapping[str, object]", extras).get("effective_route_context")
-        if included is not None and getattr(included, "original_route", None) is route:
-            route = included
+    route = matched(request.scope)
     return cast("APIRoute", route) if hasattr(route, "response_field") else None
 
 

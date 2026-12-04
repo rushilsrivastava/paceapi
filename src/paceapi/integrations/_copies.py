@@ -99,7 +99,7 @@ class Copy:
         return kept
 
 
-def copy_of(start: Message, *, for_one: bool, most: int) -> Copy | None:
+def copy_of(start: Message, *, for_one: bool, most: int, also: Sequence[str] = ()) -> Copy | None:
     """Begin a copy of a response, if the message it starts with says it may be shared.
 
     That is a response the response cache would keep: one that succeeded,
@@ -113,6 +113,8 @@ def copy_of(start: Message, *, for_one: bool, most: int) -> Copy | None:
         start: The message the response starts with.
         for_one: Whether that request said who it is from.
         most: The longest body, in bytes, that is copied.
+        also: Request headers the response depends on besides those its
+            own `Vary` names.
     """
     raw: list[tuple[bytes, bytes]] = [(name, value) for name, value in start.get("headers", [])]
     read = [(name.decode("latin-1").lower(), value.decode("latin-1")) for name, value in raw]
@@ -122,6 +124,7 @@ def copy_of(start: Message, *, for_one: bool, most: int) -> Copy | None:
         for name in line.split(",")
         if name.strip()
     ]
+    depends_on.extend(also)
     lengths = all_of(read, "content-length")
     if (
         start.get("trailers")
@@ -148,8 +151,11 @@ class Passing:
         asked: The request's headers.
         for_one: Whether the request said who it is from.
         most: The longest body, in bytes, that is copied.
-        unchanged: Says, when the response starts, whether the request is
-            still from whoever it was from when it was matched.
+        also_by: Asked when the response starts. Gives the request
+            headers that say who a request is from and were not known
+            when this one was matched: the copy is for requests that
+            carry the same. `None` if the request is no longer from
+            whoever it was from when it was matched.
     """
 
     def __init__(  # noqa: PLR0913 - what one request's response needs, handed over once
@@ -161,7 +167,7 @@ class Passing:
         *,
         for_one: bool,
         most: int,
-        unchanged: Callable[[], bool],
+        also_by: Callable[[], Sequence[str] | None],
     ) -> None:
         self._send = send
         self._asking = asking
@@ -169,7 +175,7 @@ class Passing:
         self._asked = asked
         self._for_one = for_one
         self._most = most
-        self._unchanged = unchanged
+        self._also_by = also_by
         self._copy: Copy | None = None
 
     async def send(self, message: Message) -> None:
@@ -191,8 +197,9 @@ class Passing:
         elif message["type"] == "http.response.start":
             # Copied only if someone is waiting for it, and only if it was made for
             # whoever they were matched with.
-            if self._asking.waiting and self._unchanged():
-                self._copy = copy_of(message, for_one=self._for_one, most=self._most)
+            also = self._also_by() if self._asking.waiting else None
+            if also is not None:
+                self._copy = copy_of(message, for_one=self._for_one, most=self._most, also=also)
             if self._copy is None:
                 self._decide(None)
             await self._send(message)  # the start is never kept back

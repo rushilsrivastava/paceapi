@@ -128,7 +128,11 @@ class Cache:
             passes through to the app. With `None`, a request that
             carries `Authorization` or `Cookie` is not cached by such a
             route, unless Starlette's `AuthenticationMiddleware` has
-            authenticated it as a user with an `identity`.
+            authenticated it as a user with an `identity`. On a FastAPI
+            route, a header that one of the route's security schemes
+            reads, such as the one `APIKeyHeader` names, says who is
+            calling whether or not it is listed: a request that carries
+            it is not cached unless the list names that header.
 
     Raises:
         TypeError: If the store or the serializer is a class instead of

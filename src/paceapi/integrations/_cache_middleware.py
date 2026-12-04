@@ -1,5 +1,7 @@
 """An app-wide response cache: `ResponseCacheMiddleware`."""
 
+import json
+import logging
 from collections.abc import Callable, Sequence
 from typing import cast, final
 
@@ -8,13 +10,15 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from paceapi._headers import names_of_headers
+from paceapi._logs import say
 from paceapi.cache._http import Come, cache_status, vary
 from paceapi.cache.namespace import Namespace
-from paceapi.integrations._callers import signed_in_user
+from paceapi.integrations._callers import scheme_headers, signed_in_user
 from paceapi.integrations._held import Held, saying
 from paceapi.integrations._kept_responses import all_of, refused
 from paceapi.integrations._response_options import whole_bytes
 from paceapi.integrations._responses import route_of
+from paceapi.integrations._routes import route_scope
 from paceapi.keys import Key, address_alone, resolve, takes_connection
 
 _EVENTS = "text/event-stream"
@@ -54,6 +58,15 @@ class ResponseCacheMiddleware:
       instead, with
       [`Namespace.response`][paceapi.cache.namespace.Namespace.response],
       which runs after the route's dependencies.
+    - **FastAPI security schemes:** A header that a security scheme of
+      a route reads, such as the one `APIKeyHeader` names, identifies a
+      caller whether or not `credentials` lists it. Without `entity`,
+      nothing is stored for a route whose scheme reads a header that is
+      not listed, and one warning names the route and the header. A
+      header that a dependency of your own reads is not detected. Nor is
+      a scheme behind a middleware between this one and the route that
+      copies the scope, or one on a frontend that `app.frontend()`
+      serves directly on the app.
     - **Routes that cache their own responses:** A route behind this
       middleware that caches its own responses with `Namespace.response`
       sends `Vary` with the cache's credential headers unless it is
@@ -181,6 +194,8 @@ class ResponseCacheMiddleware:
         )
         self._route = route_of(kept(_asked))
         self._credentials = self._route.credentials if named is None else named
+        self._known = frozenset(name.lower() for name in self._credentials)
+        self._told_why = False
         # What tells kept responses apart: with a key, the key and not those headers.
         self._varying = (*varying, *(() if entity is not None else self._credentials))
         # Whatever keeps a response further on, a browser two callers share for one, is
@@ -231,6 +246,30 @@ class ResponseCacheMiddleware:
         carried = any(name in request.headers for name in self._credentials)
         return carried or signed_in_user(request) is not None
 
+    def _unnamed(self, request: Request) -> bool:
+        """Whether a security scheme of the matched route reads a header this was not told of.
+
+        Nothing is kept for such a route, whether or not a request carries
+        the header. A request is looked for before it is matched to a
+        route: what was kept for a request without the header would be
+        sent to the next one with it.
+        """
+        unnamed = [name for name in scheme_headers(request) if name not in self._known]
+        if unnamed and not self._told_why:
+            self._told_why = True
+            say(
+                logging.WARNING,
+                "ResponseCacheMiddleware: responses of %s are not cached. A security scheme "
+                "of the route reads %s, and the middleware was not told that it identifies "
+                "a caller. Pass every request header your callers sign in with: "
+                "credentials=%s. A request that carries one is then passed to the app, and "
+                "the rest are cached. This is logged once.",
+                route_scope(request),
+                " and ".join(unnamed),
+                json.dumps([*self._credentials, *unnamed]),
+            )
+        return bool(unnamed)
+
     def _passed(self, come: Come) -> Callable[[Message], Message]:
         """Make what marks the start of a response that is passed on and not kept.
 
@@ -259,7 +298,7 @@ class ResponseCacheMiddleware:
         """Make what says, from how a response starts, whether it could be kept at all."""
 
         def could_be_kept(start: Message, headers: Sequence[tuple[str, str]]) -> bool:
-            if whose is None and signed_in_user(request) is not None:
+            if whose is None and (signed_in_user(request) is not None or self._unnamed(request)):
                 # Authenticated inside this middleware, after the request was looked
                 # for. Kept, what was made for that user would be sent to everyone.
                 return False

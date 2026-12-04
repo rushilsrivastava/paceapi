@@ -133,7 +133,8 @@ class KeptRoute:
         # Read once. Read again further on, it may have been turned on meanwhile, and a
         # caller taken as known while it was off would then be kept for.
         on = self._handle.backend.enabled
-        target = self._for(request, given, on=on)
+        said = self._said.to(request)
+        target = self._for(request, given, said, on=on)
         if target is not None and not on:
             # The cache is off: the endpoint answers, as for a request nothing is kept for.
             target.backend.tell((target.name, target.entity, self._resource), "skip")
@@ -141,7 +142,7 @@ class KeptRoute:
         wants = asked(request.headers.getlist("cache-control"), request.headers.getlist("pragma"))
         if target is None or wants.unkept:
             return None, Asking(None, None, None, "bypass")
-        who = NOBODY if self._said.shared else self._said.caller(request)
+        who = NOBODY if said.shared else said.caller(request)
         told = self._told_by(request, given, who)
         where = target.place(self._resource, route_scope(request), told)
         if wants.anew:
@@ -186,7 +187,7 @@ class KeptRoute:
         """
         if asking.target is None or asking.where is None:
             return self._passed_on(made, out, request, asking.come)
-        who, said = asking.who, self._said
+        who, said = asking.who, self._said.to(request)
         if not said.shared and said.caller(request) != who:
             # Signed in, or out, while the endpoint ran. Where the response would be kept
             # was settled before, for who the request was from then: it is not theirs.
@@ -231,7 +232,9 @@ class KeptRoute:
         mine = [pair for pair in mine if pair not in kept.headers]
         return self._sent(kept, request, mine, asking.come, stored=stored, made=sending)
 
-    def _for(self, request: Request, given: dict[str, object], *, on: bool) -> Handle | None:
+    def _for(
+        self, request: Request, given: dict[str, object], said: Said, *, on: bool
+    ) -> Handle | None:
         """The handle of whoever a request is about, or `None` for a request nothing is kept for.
 
         That is a signed request that nothing tells from another caller's,
@@ -239,9 +242,9 @@ class KeptRoute:
         and one that is about nobody, on a route with an entity.
         """
         about = (self._handle.name, None, self._resource)
-        if on and not self._said.shared and self._said.caller(request).apart is None:
+        if on and not said.shared and said.caller(request).apart is None:
             # Kept, it would be sent to the next caller who signed in the same way.
-            self._tell_why()
+            self._tell_why(said, request)
             self._handle.backend.tell(about, "skip")
             return None
         if self._entity_of is None:
@@ -253,9 +256,24 @@ class KeptRoute:
             return None
         return self._handle.narrowed(entity_text(entity))
 
-    def _tell_why(self) -> None:
-        if not self._told_why:
-            self._told_why = True
+    def _tell_why(self, said: Said, request: Request) -> None:
+        if self._told_why:
+            return
+        self._told_why = True
+        carried = [name for name in said.unnamed if name in request.headers]
+        if carried:
+            say(
+                logging.WARNING,
+                "%s(): a request that carries %s was not cached. A security scheme of the "
+                "route reads that header, and the cache was not told that it identifies a "
+                "caller. To cache a response for each caller, name every request header your "
+                "callers sign in with: Cache(credentials=%s). To cache one response for every "
+                "caller, pass shared=True to @response. This is logged once for each route.",
+                self._owner,
+                " and ".join(carried),
+                json.dumps([*said.credentials, *said.unnamed]),
+            )
+        else:
             say(
                 logging.WARNING,
                 "%s(): a signed-in request was not cached, because the cache does not know "
@@ -273,7 +291,8 @@ class KeptRoute:
         self, response: Response, request: Request, status: str, tag: str | None
     ) -> Response:
         """Put on a response what the route says of it, for the request it answers."""
-        who = self._said.caller(request)
+        said = self._said.to(request)
+        who = said.caller(request)
         signed = who.signed
         if signed and not self._told_public and says_public(response):
             self._told_public = True
@@ -286,8 +305,8 @@ class KeptRoute:
             )
         # Known by the app's own user alone, a request carries no header a browser's cache
         # could tell from the next user's: what it stored, it could show to them.
-        storable = self._said.shared or not signed or who.by_header
-        return dressed(response, self._said, status, tag, signed=signed, storable=storable)
+        storable = said.shared or not signed or who.by_header
+        return dressed(response, said, status, tag, signed=signed, storable=storable)
 
     def _told_by(self, request: Request, given: dict[str, object], who: Caller) -> str:
         """What tells one kept response of a route from another, in a few characters.
