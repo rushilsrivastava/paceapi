@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from typing import cast, final
 
-from paceapi.stores._common import group_of, pool_room, seconds_of
+from paceapi.stores._common import group_of, kind_of, pool_room, seconds_of
 from paceapi.stores._memcached_ops import MemcachedCache, MemcachedLimiter
 from paceapi.stores.caching import Entry
 from paceapi.stores.limiting import Bucket, Decision, LimiterStore
@@ -214,9 +214,9 @@ class MemcachedStore:
 def _a_client(client: object) -> None:
     """Refuse URLs, clients from other libraries, and whatever else is not an emcache client."""
     if not isinstance(client, emcache.Client):
-        given = "a URL" if isinstance(client, (str, bytes)) else repr(client)
         msg = (
-            f"MemcachedStore takes an emcache.Client from emcache.create_client(...); got {given}."
+            "MemcachedStore takes an emcache.Client from emcache.create_client(...); "
+            f"got {kind_of(client)}."
         )
         raise TypeError(msg)
 

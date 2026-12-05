@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from datetime import timedelta, timezone
 
 import pytest
-from bson.codec_options import CodecOptions, DatetimeConversion
+from bson.codec_options import CodecOptions, DatetimeConversion, TypeDecoder, TypeRegistry
 from bson.raw_bson import RawBSONDocument
 from pymongo import AsyncMongoClient
 from pymongo.asynchronous.database import AsyncDatabase
@@ -41,12 +41,29 @@ _IN_ANOTHER_ZONE: CodecOptions[dict[str, object]] = CodecOptions(
 _AS_RAW_BSON: CodecOptions[RawBSONDocument] = CodecOptions(document_class=RawBSONDocument)
 
 
+class _FloatsAsText(TypeDecoder):
+    """Decodes every BSON double as a string, as an app's own type registry may."""
+
+    @property
+    def bson_type(self) -> type[float]:
+        return float
+
+    def transform_bson(self, value: float) -> str:
+        return str(value)
+
+
+_WITH_OWN_TYPES: CodecOptions[dict[str, object]] = CodecOptions(
+    type_registry=TypeRegistry([_FloatsAsText()])
+)
+
+
 @pytest.mark.parametrize(
     "decoding",
     [
         pytest.param(_AS_DATETIME_MS, id="dates as DatetimeMS"),
         pytest.param(_IN_ANOTHER_ZONE, id="dates in another time zone"),
         pytest.param(_AS_RAW_BSON, id="documents as raw BSON"),
+        pytest.param(_WITH_OWN_TYPES, id="numbers decoded by a type registry"),
     ],
 )
 async def test_a_store_works_on_a_database_handle_with_codec_options_of_its_own(

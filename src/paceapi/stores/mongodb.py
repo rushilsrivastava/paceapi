@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Final, cast, final
 
-from paceapi.stores._common import group_of, pool_room, seconds_of, utc_seconds
+from paceapi.stores._common import group_of, kind_of, pool_room, seconds_of, utc_seconds
 from paceapi.stores._mongo_ops import MongoCache, MongoLimiter
 from paceapi.stores.caching import Entry
 from paceapi.stores.limiting import Bucket, Decision, LimiterStore
@@ -46,9 +46,9 @@ _CACHE: Final = "paceapi_cache"
 _TOKENS: Final = "paceapi_tokens"
 _LOCKS: Final = "paceapi_locks"
 _SIMPLE_COLLATION: Final = Collation(locale="simple")
+"""Code-point collation so exact keys and prefix bounds match on custom-collation collections."""
 _PLAIN_DECODING: Final[CodecOptions[dict[str, object]]] = CodecOptions()
 """PyMongo's default codec options: documents as `dict`, dates as naive UTC `datetime`."""
-"""Code-point collation so exact keys and prefix bounds match on custom-collation collections."""
 
 
 @final
@@ -398,11 +398,7 @@ class MongoStore:
         token_ttl: float = 300.0,
         create_indexes: bool = True,
     ) -> None:
-        _a_database(database)
-        db = cast(
-            "AsyncDatabase[Mapping[str, object]]",
-            database.with_options(codec_options=_PLAIN_DECODING),
-        )
+        db = _own_handle(database)
         self._backend = _MongoBackend(db, create_indexes=_a_bool("create_indexes", create_indexes))
         self._limiter = MongoLimiter(self._backend)
         self._cache = MongoCache(self._backend, seconds_of("token_ttl", token_ttl))
@@ -513,29 +509,39 @@ class MongoStore:
             await self._cache.release(name, held)
 
 
-def _a_database(database: object) -> None:
-    """Refuse what is not a PyMongo AsyncDatabase, unacknowledged writes, and secondary reads."""
+def _own_handle(database: object) -> AsyncDatabase[Mapping[str, object]]:
+    """The handle a store works through: the database it was given, decoded its own way.
+
+    Raises:
+        TypeError: If `database` is not a PyMongo `AsyncDatabase`.
+        ValueError: If its writes are unacknowledged, or its reads are not from the primary.
+    """
     if not isinstance(database, AsyncDatabase):
-        given = "a URL" if isinstance(database, (str, bytes)) else repr(database)
         msg = (
             "MongoStore takes a pymongo AsyncDatabase, such as AsyncMongoClient(...)['myapp']; "
-            f"got {given}."
+            f"got {kind_of(database)}."
         )
         raise TypeError(msg)
-    given_database = cast("AsyncDatabase[Mapping[str, object]]", database)
-    if not given_database.write_concern.acknowledged:
+    own = cast(
+        "AsyncDatabase[Mapping[str, object]]",
+        cast("AsyncDatabase[Mapping[str, object]]", database).with_options(
+            codec_options=_PLAIN_DECODING
+        ),
+    )
+    if not own.write_concern.acknowledged:
         msg = (
             "MongoStore requires an acknowledged write concern (w != 0) so rate-limit CAS "
             "and cache invalidations are confirmed."
         )
         raise ValueError(msg)
-    if given_database.read_preference != ReadPreference.PRIMARY:
+    if own.read_preference != ReadPreference.PRIMARY:
         msg = (
             "MongoStore requires ReadPreference.PRIMARY; secondary reads can lag behind "
             "rate-limit updates and cache invalidations. Pass "
             "client.get_database(..., read_preference=ReadPreference.PRIMARY)."
         )
         raise ValueError(msg)
+    return own
 
 
 async def _has_ttl_index(collection: AsyncCollection[Mapping[str, object]]) -> bool:

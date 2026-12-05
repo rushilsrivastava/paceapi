@@ -1,5 +1,7 @@
 """What a MongoDB store takes for a database, and what it refuses when it is made."""
 
+from urllib.parse import urlsplit
+
 import pymongo
 import pytest
 from pymongo import AsyncMongoClient, ReadPreference, WriteConcern
@@ -8,6 +10,8 @@ from paceapi.stores.mongodb import MongoStore
 
 NOWHERE = "mongodb://127.0.0.1:1"
 """An address nothing listens at. No client here ever connects."""
+
+PRIVATE_URL = "mongodb://admin:hunter2@db.internal:27017/app"
 
 
 class Lookalike:
@@ -47,10 +51,28 @@ def test_an_async_database_is_accepted() -> None:
 def test_a_url_that_is_refused_is_not_repeated_with_its_password() -> None:
     with pytest.raises(TypeError) as refused:
         MongoStore(
-            "mongodb://admin:hunter2@db.internal:27017/app"  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - URL string under test
+            PRIVATE_URL  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - URL string under test
         )
     assert "hunter2" not in str(refused.value)
     assert "got a URL" in str(refused.value)
+
+
+_NAMED: list[tuple[object, str]] = [
+    (urlsplit(PRIVATE_URL), "SplitResult"),
+    ([PRIVATE_URL], "list"),
+    ({"url": PRIVATE_URL}, "dict"),
+    (AsyncMongoClient(NOWHERE, connect=False, appname="hunter2"), "AsyncMongoClient"),
+    (None, "None"),
+]
+
+
+@pytest.mark.parametrize(("given", "named"), _NAMED)
+def test_what_is_refused_is_named_by_its_type_and_never_repeated(given: object, named: str) -> None:
+    # A parsed URL, a settings object or a client can each carry a password in its repr.
+    with pytest.raises(TypeError) as refused:
+        MongoStore(given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - invalid type under test
+    assert "hunter2" not in str(refused.value)
+    assert str(refused.value).endswith(f"got {named}.")
 
 
 @pytest.mark.parametrize("token_ttl", [0, -1, float("inf"), float("nan")])

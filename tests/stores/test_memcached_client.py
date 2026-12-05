@@ -1,6 +1,7 @@
 """What a Memcached store takes for a client, and what it refuses when it is made."""
 
 from typing import cast
+from urllib.parse import urlsplit
 
 import emcache
 import pytest
@@ -82,6 +83,23 @@ def test_a_url_that_is_refused_is_not_repeated_with_its_password() -> None:
         )
     assert "hunter2" not in str(refused.value)
     assert "got a URL" in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("given", "named"),
+    [
+        (urlsplit("memcached://user:hunter2@cache.internal:11211"), "SplitResult"),
+        (["memcached://user:hunter2@cache.internal:11211"], "list"),
+        (FromAnotherLibrary(), "FromAnotherLibrary"),
+        (None, "None"),
+    ],
+)
+def test_what_is_refused_is_named_by_its_type_and_never_repeated(given: object, named: str) -> None:
+    # A parsed URL or a settings object can carry a password in its repr.
+    with pytest.raises(TypeError) as refused:
+        MemcachedStore(given)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - invalid type under test
+    assert "hunter2" not in str(refused.value)
+    assert str(refused.value).endswith(f"got {named}.")
 
 
 def test_a_valid_client_is_accepted() -> None:
