@@ -96,10 +96,10 @@ for (const name of ["paceapi_limits", "paceapi_cache", "paceapi_tokens", "paceap
 Then pass `create_indexes=False`, and call `ensure_indexes()` at startup:
 
 ```python
---8<-- "tests/stores/test_mongodb.py:startup-check"
+--8<-- "tests/stores/test_mongodb_indexes.py:startup-check"
 ```
 
-- **Creates nothing:** With `create_indexes=False`, `ensure_indexes()` checks that each collection has a TTL index on `expire_at`, and raises `ValueError` naming those without one. The app then does not start.
+- **Creates nothing:** With `create_indexes=False`, `ensure_indexes()` checks that each collection has that index (on `expire_at` alone, `expireAfterSeconds` of 0, no partial filter), and raises `ValueError` naming those without one. The app then does not start.
 - **Only that call checks:** A missing index never fails a request. Limits are still counted and values are still cached; MongoDB keeps that collection's expired documents until the index exists.
 - **Permissions:** The check needs the `listCollections` and `listIndexes` actions, which MongoDB's `read` role includes.
 

@@ -349,8 +349,8 @@ class MongoStore:
       app startup to create them eagerly, or let the first store call create
       them lazily. All four collections must use MongoDB's default simple
       collation so `_id` lookups and prefix sweeps stay exact and
-      index-backed; a collection created with another default collation is
-      refused.
+      index-backed; `ensure_indexes` refuses a collection created with
+      another default collation.
     - **Indexes created separately:** If your database user may not create
       indexes, create the four TTL indexes in a deploy step and pass
       `create_indexes=False`. The store then creates nothing, and
@@ -372,8 +372,9 @@ class MongoStore:
             `False` when they are created separately and the app's MongoDB
             user may not create indexes. The store then creates nothing, and
             [`ensure_indexes`][paceapi.stores.mongodb.MongoStore.ensure_indexes]
-            checks that each collection has a TTL index on `expire_at`.
-            Nothing else checks, so call it at app startup. The check needs
+            checks that each collection has a TTL index on `expire_at` alone,
+            with `expireAfterSeconds` of 0 and no partial filter. Nothing
+            else checks, so call it at app startup. The check needs
             the `listCollections` and `listIndexes` actions, which MongoDB's
             `read` role includes.
 
@@ -533,12 +534,18 @@ def _a_database(database: object) -> None:
 
 
 async def _has_ttl_index(collection: AsyncCollection[Mapping[str, object]]) -> bool:
-    """Whether MongoDB deletes the collection's documents once their `expire_at` has passed."""
+    """Whether MongoDB deletes each of the collection's documents when its `expire_at` has passed.
+
+    That takes an ascending or descending index on `expire_at` alone, with
+    `expireAfterSeconds` of 0 and no partial filter. MongoDB accepts the option on
+    a hashed index and never expires by it, and a partial index expires only the
+    documents its filter matches, which none of the store's do.
+    """
     indexes = cast("Mapping[str, Mapping[str, object]]", await collection.index_information())
     return any(
-        "expireAfterSeconds" in index
-        and [field for field, _ in cast("Sequence[tuple[str, object]]", index["key"])]
-        == ["expire_at"]
+        index.get("key") in ([("expire_at", 1)], [("expire_at", -1)])
+        and index.get("expireAfterSeconds") == 0
+        and "partialFilterExpression" not in index
         for index in indexes.values()
     )
 
