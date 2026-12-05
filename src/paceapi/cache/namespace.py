@@ -228,11 +228,15 @@ class Namespace(Decorating):
         Removal only reclaims store memory: after `invalidate()` alone, no
         stale value can be read.
 
+        A store that cannot remove values by prefix, as `MemcachedStore`
+        cannot, only invalidates: the values expire by their TTL. The cache
+        logs a warning the first time.
+
         Returns:
-            The number of values removed.
+            The number of values removed: 0 on a store that cannot remove
+            values by prefix.
 
         Raises:
-            TypeError: If the store cannot sweep values by prefix.
             Exception: The store's error, if the purge failed.
         """
         return await self._handle.purge()

@@ -104,11 +104,11 @@ class MemcachedStore:
       `Limiter` adds automatically) are stored together in one Memcached item
       and updated with single-key `gets`/`cas`, so multi-rate limits are atomic
       across all workers and every algorithm works identically.
-    - **O(1) cache invalidation, no `purge()`:** `invalidate()` rotates a
-      single generation token and works natively at every level. Because
-      Memcached cannot enumerate keys by prefix, `MemcachedStore` does not
-      implement [`SweepingStore`][paceapi.stores.caching.SweepingStore], and
-      `purge()` raises `TypeError`.
+    - **O(1) cache invalidation, `purge()` removes nothing:** `invalidate()`
+      rotates a single generation token and works natively at every level.
+      Because Memcached cannot enumerate keys by prefix, `MemcachedStore` does
+      not implement [`SweepingStore`][paceapi.stores.caching.SweepingStore]:
+      `purge()` invalidates, returns 0, and the cache logs one warning.
     - **Atomic locks:** Implements
       [`LockingStore`][paceapi.stores.caching.LockingStore] using `add` and
       compare-and-swap release.

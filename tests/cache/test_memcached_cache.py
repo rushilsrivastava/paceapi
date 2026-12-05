@@ -3,6 +3,7 @@
 import asyncio
 import dataclasses
 import importlib.util
+import logging
 from pathlib import Path
 from types import ModuleType
 from typing import cast
@@ -46,8 +47,8 @@ class Point:
     y: int
 
 
-async def test_a_cache_in_memcached_invalidates_at_every_level_and_refuses_purge(
-    memcached_client: emcache.Client, prefix: str
+async def test_a_cache_in_memcached_invalidates_at_every_level_and_purges_without_removing(
+    memcached_client: emcache.Client, prefix: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     store = MemcachedStore(memcached_client)
     cache = Cache(store, prefix=prefix, ttl=60)
@@ -67,12 +68,6 @@ async def test_a_cache_in_memcached_invalidates_at_every_level_and_refuses_purge
     await ada.set("settings", {"theme": "dark"})
     await grace.set("profile", Profile(id=2, name="Grace"), type=Profile)
     await users.set("defaults", [1, 2, 3])
-
-    # purge() is rejected before rotating tokens, leaving cached entries intact.
-    for target in (cache, users, ada):
-        with pytest.raises(TypeError, match="MemcachedStore cannot sweep"):
-            await target.purge()
-    assert await ada.get("settings") == {"theme": "dark"}
 
     # All four levels of O(1) invalidation work natively.
     await ada.invalidate("profile")
@@ -95,6 +90,16 @@ async def test_a_cache_in_memcached_invalidates_at_every_level_and_refuses_purge
     await ada.delete("profile")
     assert await ada.get("profile", type=Profile) is None
 
+    # Memcached cannot list its keys, so a purge invalidates and removes nothing.
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        for target in (ada, users, cache):
+            await ada.set("profile", Profile(id=1), type=Profile)
+            assert await target.purge() == 0
+            assert await ada.get("profile", type=Profile) is None
+    said = [record.getMessage() for record in caplog.records]
+    assert len(said) == 1
+    assert said[0].startswith("This cache's store, MemcachedStore, cannot remove values by prefix.")
+
 
 async def test_pickles_locks_tiered_and_limiter_share_one_memcached_store(
     memcached_client: emcache.Client, prefix: str
@@ -111,8 +116,8 @@ async def test_pickles_locks_tiered_and_limiter_share_one_memcached_store(
 
     await tiered.namespace("page").set("home", "hello")
     assert await tiered.namespace("page").get("home") == "hello"
-    with pytest.raises(TypeError, match="TieredStore cannot sweep"):
-        await tiered.purge()
+    assert await tiered.purge() == 0
+    assert await tiered.namespace("page").get("home") is None
 
     loads: list[int] = []
 

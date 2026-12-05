@@ -1,11 +1,13 @@
 """What every handle of one cache shares: its store, its clock, its prefix and who is watching."""
 
 import asyncio
+import logging
 import time
 from collections.abc import Coroutine, Sequence
 from typing import TYPE_CHECKING, Final, cast, final
 
 from paceapi._flight import Flight
+from paceapi._logs import say
 from paceapi.cache._locks import About, Locks
 from paceapi.cache._names import Place, cache_token
 from paceapi.cache._switch import Switch
@@ -81,6 +83,8 @@ class Backend:
         self.refreshing: set[Flying] = set()
         # When loading a value again behind last failed, by the value's key, oldest first.
         self._not_refreshed: dict[str, float] = {}
+        # Whether a purge has logged that this store removes nothing.
+        self._said_nothing_is_removed = False
         # What is running behind the calls that began it, held so that it is not dropped.
         self._behind: set[asyncio.Future[None] | asyncio.Future[Exception | None]] = set()
         self.locks: Locks = Locks(
@@ -228,26 +232,26 @@ class Backend:
             self.switch.dropped()
         return on
 
-    def must_sweep(self) -> None:
-        """Refuse a purge on a store that cannot remove values by prefix.
-
-        Raises:
-            TypeError: If the store has no `sweep` method.
-        """
-        if not callable(getattr(self._store, "sweep", None)):
-            msg = (
-                f"{type(self._store).__name__} cannot sweep values by prefix, so purge() "
-                "is not supported: use invalidate() instead, or a store that has sweep, "
-                "as MemoryStore, RedisStore and MongoStore have."
-            )
-            raise TypeError(msg)
-
     async def sweep(self, prefix: str, about: About) -> int:
-        """Remove every value whose key starts with a prefix.
+        """Remove every value whose key starts with a prefix, if the store can.
+
+        A store without `sweep`, as `MemcachedStore` is, removes nothing: what
+        the purge invalidated can no longer be read, and expires on its own.
+        That is logged the first time, and not again for this cache.
 
         Returns:
             How many were removed.
         """
+        if not callable(getattr(self._store, "sweep", None)):
+            if not self._said_nothing_is_removed:
+                self._said_nothing_is_removed = True
+                say(
+                    logging.WARNING,
+                    "This cache's store, %s, cannot remove values by prefix. purge() invalidated "
+                    "everything it covers and removed nothing: call invalidate() instead.",
+                    type(self._store).__name__,
+                )
+            return 0
         try:
             return await cast("SweepingStore", self._store).sweep(prefix)
         except Exception as error:

@@ -112,7 +112,7 @@ Use [`MemcachedStore`][paceapi.stores.memcached.MemcachedStore] (`pip install "p
 --8<-- "examples/memcached_store.py:store"
 ```
 
-Because `paceapi` invalidates via O(1) generation tokens, `invalidate()` works at every level (cache, namespace, entity, and resource). Memcached cannot enumerate keys by prefix, so `purge()` raises `TypeError`—rely on `invalidate()` and TTL expiry instead.
+Because `paceapi` invalidates via O(1) generation tokens, `invalidate()` works at every level (cache, namespace, entity, and resource). Memcached cannot enumerate keys by prefix, so `purge()` invalidates, removes nothing, and returns 0: the values expire by their TTL. The cache logs one warning the first time; call `invalidate()` instead.
 
 ### Tiered store (L1 memory + L2 Redis)
 
