@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import random
+import time
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, cast
 
@@ -15,7 +17,7 @@ from paceapi.stores._mongo_ops import MongoLimiter
 from paceapi.stores.limiting import Algorithm, Bucket, LimiterStore
 from paceapi.stores.mongodb import MongoStore
 from tests.stores.conformance import FW, LimiterStoreContract, Probe
-from tests.stores.servers import Prefixed
+from tests.stores.servers import Prefixed, the_longest
 
 if TYPE_CHECKING:
     from paceapi.stores._mongo_ops import MongoBackend
@@ -268,6 +270,25 @@ class _AlwaysRacingMongo:
 
     async def delete_limit(self, group: str, expected_ver: object) -> bool:
         return await self._real.delete_limit(group, expected_ver)
+
+
+async def test_each_lost_race_is_waited_out_for_longer_than_the_last(
+    mongo_db: AsyncDatabase[dict[str, object]], prefix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The pause is random, up to a bound. With every pause as long as its bound, six
+    # lost races are 2 + 4 + 8 + 16 + 32 + 64 ms of waiting.
+    monkeypatch.setattr(random, "uniform", the_longest)
+    store = MongoStore(mongo_db)
+    await store.ensure_indexes()  # not part of what is timed
+    racing = _AlwaysRacingMongo(cast("MongoBackend", vars(store)["_backend"]), fail_writes=6)
+    probe = Bucket(f"{{{prefix}}}:slow", FW, Rate(1, 60.0))
+    began = time.monotonic()
+    (decision,) = await MongoLimiter(cast("MongoBackend", racing)).apply(
+        [probe], cost=1, force=False, now=0.0
+    )
+    assert decision.allowed
+    assert racing.attempts == 7
+    assert time.monotonic() - began >= 0.1
 
 
 async def test_cross_process_races_retry_and_exhaustion_fails_closed(

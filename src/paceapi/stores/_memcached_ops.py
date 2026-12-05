@@ -24,6 +24,7 @@ from paceapi.stores._common import (
     SPARE_TOKEN_SECONDS,
     decode_bucket_map,
     group_of,
+    longest_pause,
     too_busy,
 )
 from paceapi.stores.caching import RENEW_WITH_SEEN, Entry
@@ -138,7 +139,7 @@ class MemcachedLimiter:
             if await self._commit(mc_key, got, next_buckets, moment, host_clock=now is None):
                 return decisions
             lost += 1
-            await asyncio.sleep(random.uniform(0, 0.001 * min(lost, ATTEMPTS)))  # noqa: S311 - jitter
+            await asyncio.sleep(random.uniform(0, longest_pause(lost)))  # noqa: S311 - jitter
         if time.monotonic() - self._said_so >= SAY_SO_EVERY:
             self._said_so = time.monotonic()
             say(

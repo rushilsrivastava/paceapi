@@ -41,6 +41,11 @@ def connect(name: str) -> Redis:
     return Redis.from_url(address(name, SERVERS[name]))  # pyright: ignore[reportUnknownMemberType]
 
 
+def the_longest(low: float, high: float) -> float:
+    """In place of `random.uniform`, so that a random pause is as long as it may be."""
+    return high
+
+
 class Prefixed:
     """A store whose keys no other test uses, so tests can share a server.
 

@@ -19,6 +19,9 @@ MOST_AT_ONCE: Final = 64
 ATTEMPTS: Final = 32
 """How many CAS retries an unforced rate-limit step takes before failing closed."""
 
+LONGEST_PAUSE: Final = 0.064
+"""The most seconds a rate-limit step waits before it tries a lost CAS again."""
+
 SAY_SO_EVERY: Final = 60.0
 """Minimum seconds between warning logs when contention exhausts retries."""
 
@@ -27,6 +30,17 @@ SPARE_TOKEN_SECONDS: Final = 60.0
 
 _MAX_UNICODE: Final = 0x10FFFF
 """Highest Unicode scalar value, used when computing a lexicographic prefix upper bound."""
+
+
+def longest_pause(lost: int) -> float:
+    """The most seconds to wait after losing a CAS race `lost` times running.
+
+    The wait itself is random, from nothing up to this. The bound doubles with
+    each loss, from 2 ms to 64 ms: the more stores are after one key, the further
+    apart their next tries have to land for one of them to get through. Workers
+    that kept trying a few milliseconds apart would each lose every time.
+    """
+    return min(0.001 * 2.0 ** min(lost, 6), LONGEST_PAUSE)
 
 
 def tag_end(key: str) -> int | None:
