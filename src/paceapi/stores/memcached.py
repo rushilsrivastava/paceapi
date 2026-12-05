@@ -92,7 +92,9 @@ class MemcachedStore:
     from paceapi import Cache, Limiter
     from paceapi.stores.memcached import MemcachedStore
 
-    client = await emcache.create_client([emcache.MemcachedHostAddress("localhost", 11211)])
+    client = await emcache.create_client(
+        [emcache.MemcachedHostAddress("localhost", 11211)], max_connections=32
+    )
     store = MemcachedStore(client)
     limiter = Limiter(store)
     cache = Cache(store, ttl=300)
@@ -118,11 +120,14 @@ class MemcachedStore:
       accuracy, and TTLs over 30 days are encoded as Unix timestamps.
     - **Bounded in-flight calls:** Caps concurrency at half of the client's
       `max_connections` (at most 64) and implements
-      [`QueueingStore`][paceapi.stores.limiting.QueueingStore].
+      [`QueueingStore`][paceapi.stores.limiting.QueueingStore]. emcache's
+      default of 2 connections allows one call at a time, so pass
+      `max_connections` to `emcache.create_client`.
 
     Args:
-        client: An `emcache.Client` created by your app. The store uses it as
-            given and never closes it.
+        client: An `emcache.Client` created by your app, with
+            `max_connections` at twice the store calls you expect in flight.
+            The store uses it as given and never closes it.
         token_ttl: Seconds a cache invalidation token lives when no value is
             written under it. Stored values extend their tokens to outlive them.
 

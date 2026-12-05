@@ -32,7 +32,10 @@ async def make_store(
     host: str = "localhost", port: int = 11211
 ) -> tuple[emcache.Client, MemcachedStore]:
     # The client is yours: create it at app startup and close it on shutdown.
-    client = await emcache.create_client([emcache.MemcachedHostAddress(host, port)])
+    # The store runs half of max_connections at once: here 16 calls, 1 by emcache's default.
+    client = await emcache.create_client(
+        [emcache.MemcachedHostAddress(host, port)], max_connections=32
+    )
     return client, MemcachedStore(client)
 
 
