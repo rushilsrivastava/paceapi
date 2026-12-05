@@ -338,9 +338,6 @@ async def test_a_purge_on_a_store_without_sweep_invalidates_and_removes_nothing(
             assert await ada.get("profile") == "Ada"
             assert await target.purge() == 0
             assert await ada.get("profile") is None
-        # A cache that is off changes nothing, and has nothing to say.
-        with cache.disabled():
-            assert await cache.purge() == 0
     assert len(store.replaced) == 3
     # It is said once for the cache, however often and wherever it is purged.
     assert [record.levelname for record in caplog.records] == ["WARNING"]
@@ -352,3 +349,22 @@ async def test_a_purge_on_a_store_without_sweep_invalidates_and_removes_nothing(
     # O(1) invalidation still works cleanly.
     await ada.invalidate("profile")
     assert await ada.get("profile") is None
+
+
+async def test_a_purge_says_nothing_while_the_cache_is_off_and_each_cache_says_it_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        assert await Cache(WithoutSweep(), clock=FrozenClock(), ttl=60).purge() == 0
+        assert len(caplog.records) == 1
+        # Another cache has not said it yet. While it is off it changes nothing and is silent.
+        store = WithoutSweep()
+        cache = Cache(store, clock=FrozenClock(), ttl=60)
+        with cache.disabled():
+            assert await cache.purge() == 0
+            assert await cache.namespace("user").entity(1).purge() == 0
+        assert store.replaced == []
+        assert len(caplog.records) == 1
+        # On again, it says so itself: what one cache has said does not silence another.
+        assert await cache.purge() == 0
+        assert len(caplog.records) == 2

@@ -10,6 +10,7 @@ from paceapi import Cache, MemoryStore
 from paceapi.observe import CacheErrorEvent, CacheEvent, CacheObserver
 from paceapi.stores.caching import Entry
 from paceapi.testing import FrozenClock
+from tests.cache.test_invalidation import WithoutSweep
 
 pytestmark = pytest.mark.anyio
 
@@ -275,6 +276,13 @@ async def test_a_change_the_store_could_not_make_is_an_error_for_whoever_asked(
     assert failures(recorder) == [("user", "42", resource, operation, f"the store cannot {broken}")]
     assert [failed.source for failed in recorder.errors] == ["store"]
     assert recorder.told() == []
+
+
+async def test_a_purge_on_a_store_that_removes_nothing_is_still_told_as_a_purge() -> None:
+    cache, recorder = watched(WithoutSweep())
+    assert await cache.namespace("user").entity(42).purge() == 0
+    assert await cache.purge() == 0
+    assert recorder.told() == [("user", "42", None, "purge"), (None, None, None, "purge")]
 
 
 async def test_a_purge_whose_sweep_fails_has_still_invalidated() -> None:

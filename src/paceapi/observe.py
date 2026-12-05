@@ -115,7 +115,7 @@ type CacheOutcome = Literal[
 - **`invalidate`:** It invalidated everything at some level, without
   removing it from the store.
 - **`purge`:** It invalidated everything at some level and removed it from
-  the store.
+  the store, where the store can remove values by prefix.
 - **`skip`:** It bypassed a call: there was no entity to cache a value
   for, the cache was disabled, or the request was signed in and the cache
   did not know what identifies the caller.
