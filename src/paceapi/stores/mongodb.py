@@ -34,20 +34,20 @@ if (int(pymongo.version_tuple[0]), int(pymongo.version_tuple[1])) < _OLDEST_PYMO
     )
     raise ImportError(_too_old)
 
-from pymongo import ReadPreference, ReturnDocument  # noqa: E402 - version checked before async submodule imports
+from bson.codec_options import CodecOptions  # noqa: E402 - version checked before the imports below
+from pymongo import ReadPreference, ReturnDocument  # noqa: E402
 from pymongo.asynchronous.collection import AsyncCollection  # noqa: E402
 from pymongo.asynchronous.database import AsyncDatabase  # noqa: E402
-from pymongo.asynchronous.mongo_client import AsyncMongoClient  # noqa: E402
 from pymongo.collation import Collation  # noqa: E402
 from pymongo.errors import DuplicateKeyError  # noqa: E402
-from pymongo.synchronous.database import Database  # noqa: E402
-from pymongo.synchronous.mongo_client import MongoClient  # noqa: E402
 
 _LIMITS: Final = "paceapi_limits"
 _CACHE: Final = "paceapi_cache"
 _TOKENS: Final = "paceapi_tokens"
 _LOCKS: Final = "paceapi_locks"
 _SIMPLE_COLLATION: Final = Collation(locale="simple")
+_PLAIN_DECODING: Final[CodecOptions[dict[str, object]]] = CodecOptions()
+"""PyMongo's default codec options: documents as `dict`, dates as naive UTC `datetime`."""
 """Code-point collation so exact keys and prefix bounds match on custom-collation collections."""
 
 
@@ -365,7 +365,10 @@ class MongoStore:
 
     Args:
         database: A PyMongo `AsyncDatabase` (such as `client["myapp"]`) owned
-            by your app. The store uses it as given and never closes its client.
+            by your app. The store uses its client, write concern and read
+            preference as given, and never closes the client. It reads its
+            own documents with PyMongo's default codec options, whatever the
+            client's or the database's are.
         token_ttl: Seconds a cache invalidation token lives when no value is
             written under it. Stored values extend their tokens to outlive them.
         create_indexes: Whether the store creates its four TTL indexes. Pass
@@ -379,8 +382,10 @@ class MongoStore:
             `read` role includes.
 
     Raises:
-        TypeError: If `database` is a URL, a client, or a synchronous database,
-            or if `create_indexes` is not a `bool`.
+        TypeError: If `database` is not a PyMongo `AsyncDatabase` (it is a
+            URL, a client, a collection, a synchronous database, or a
+            database from another library), or if `create_indexes` is not
+            a `bool`.
         ValueError: If `token_ttl` is not positive and finite, if `database`
             uses an unacknowledged write concern (`w=0`), or if its
             `read_preference` is not `ReadPreference.PRIMARY`.
@@ -394,7 +399,10 @@ class MongoStore:
         create_indexes: bool = True,
     ) -> None:
         _a_database(database)
-        db = cast("AsyncDatabase[Mapping[str, object]]", database)
+        db = cast(
+            "AsyncDatabase[Mapping[str, object]]",
+            database.with_options(codec_options=_PLAIN_DECODING),
+        )
         self._backend = _MongoBackend(db, create_indexes=_a_bool("create_indexes", create_indexes))
         self._limiter = MongoLimiter(self._backend)
         self._cache = MongoCache(self._backend, seconds_of("token_ttl", token_ttl))
@@ -506,25 +514,22 @@ class MongoStore:
 
 
 def _a_database(database: object) -> None:
-    """Refuse URLs, sync databases, MongoClients, unacknowledged writes, and secondary reads."""
-    if database is None or isinstance(
-        database, (str, bytes, Database, MongoClient, AsyncMongoClient)
-    ):
-        given = "a URL" if isinstance(database, (str, bytes)) else repr(cast("object", database))
+    """Refuse what is not a PyMongo AsyncDatabase, unacknowledged writes, and secondary reads."""
+    if not isinstance(database, AsyncDatabase):
+        given = "a URL" if isinstance(database, (str, bytes)) else repr(database)
         msg = (
             "MongoStore takes a pymongo AsyncDatabase, such as AsyncMongoClient(...)['myapp']; "
             f"got {given}."
         )
         raise TypeError(msg)
-    write_concern: object = getattr(database, "write_concern", None)
-    if write_concern is not None and not getattr(write_concern, "acknowledged", True):
+    given_database = cast("AsyncDatabase[Mapping[str, object]]", database)
+    if not given_database.write_concern.acknowledged:
         msg = (
             "MongoStore requires an acknowledged write concern (w != 0) so rate-limit CAS "
             "and cache invalidations are confirmed."
         )
         raise ValueError(msg)
-    read_preference: object = getattr(database, "read_preference", None)
-    if read_preference is not None and read_preference != ReadPreference.PRIMARY:
+    if given_database.read_preference != ReadPreference.PRIMARY:
         msg = (
             "MongoStore requires ReadPreference.PRIMARY; secondary reads can lag behind "
             "rate-limit updates and cache invalidations. Pass "

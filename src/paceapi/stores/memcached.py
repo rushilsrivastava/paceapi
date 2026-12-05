@@ -8,7 +8,7 @@ import asyncio
 import weakref
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
-from typing import Final, cast, final
+from typing import cast, final
 
 from paceapi.stores._common import group_of, pool_room, seconds_of
 from paceapi.stores._memcached_ops import MemcachedCache, MemcachedLimiter
@@ -29,8 +29,6 @@ except ModuleNotFoundError as _error:
         "MemcachedStore needs emcache. Install it with: pip install 'paceapi[memcached]'"
     )
     raise ImportError(_needs_emcache) from None
-
-_CLIENT_METHODS: Final = ("get", "gets", "gets_many", "set", "add", "cas", "delete")
 
 
 @final
@@ -127,7 +125,8 @@ class MemcachedStore:
             written under it. Stored values extend their tokens to outlive them.
 
     Raises:
-        TypeError: If `client` is a URL or is not an `emcache.Client`.
+        TypeError: If `client` is not an `emcache.Client`: it is a URL, or a
+            client from another library.
         ValueError: If `token_ttl` is not positive and finite.
     """
 
@@ -213,17 +212,11 @@ class MemcachedStore:
 
 
 def _a_client(client: object) -> None:
-    """Refuse URLs and objects that do not implement the emcache client interface."""
-    if client is None or isinstance(client, (str, bytes)):
+    """Refuse URLs, clients from other libraries, and whatever else is not an emcache client."""
+    if not isinstance(client, emcache.Client):
         given = "a URL" if isinstance(client, (str, bytes)) else repr(client)
         msg = (
             f"MemcachedStore takes an emcache.Client from emcache.create_client(...); got {given}."
-        )
-        raise TypeError(msg)
-    if not all(callable(getattr(client, name, None)) for name in _CLIENT_METHODS):
-        msg = (
-            "MemcachedStore takes an emcache.Client from emcache.create_client(...); "
-            f"got {client!r}."
         )
         raise TypeError(msg)
 

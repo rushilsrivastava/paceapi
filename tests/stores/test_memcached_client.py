@@ -7,17 +7,49 @@ import pytest
 
 from paceapi.stores.memcached import MemcachedStore
 
+
+class FromAnotherLibrary:
+    """A client with the seven names a store calls, none of them async: pymemcache's shape."""
+
+    def get(self, key: bytes) -> object:
+        return None
+
+    def gets(self, key: bytes) -> object:
+        return None
+
+    def gets_many(self, keys: object) -> dict[bytes, object]:
+        return {}
+
+    def set(self, key: bytes, value: bytes, expire: int = 0) -> bool:
+        return True
+
+    def add(self, key: bytes, value: bytes, expire: int = 0) -> bool:
+        return True
+
+    def cas(self, key: bytes, value: bytes, cas: int, expire: int = 0) -> bool:
+        return True
+
+    def delete(self, key: bytes) -> bool:
+        return True
+
+
 _INVALID: list[object] = [
     "memcached://127.0.0.1:11211",
     b"127.0.0.1:11211",
     [emcache.MemcachedHostAddress("127.0.0.1", 11211)],
+    FromAnotherLibrary(),
     object(),
     None,
 ]
 
 
+@emcache.Client.register
 class DummyClient:
-    """Minimal shape of an emcache.Client for offline construction checks."""
+    """Minimal shape of an emcache.Client for offline construction checks.
+
+    Registered as one, which is how a client class that does not inherit from
+    `emcache.Client` says that it is one.
+    """
 
     async def get(self, key: bytes) -> object:
         return None

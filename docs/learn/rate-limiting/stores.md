@@ -77,6 +77,7 @@ Pass a [`MongoStore`][paceapi.stores.mongodb.MongoStore] wrapping an `AsyncDatab
 Full example: [`examples/mongodb_store.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/mongodb_store.py).
 
 - **Caller-owned client:** Pass `client["mydb"]`; `MongoStore` never closes your client and can be shared across limiters and caches. Requires an acknowledged write concern (`w != 0`) and `ReadPreference.PRIMARY` (secondary reads lag behind rate-limit updates and cache invalidations), rejecting other settings at construction time. On replica sets, explicitly set `w="majority"` if writes must survive an un-replicated primary failover (MongoDB may default to `w=1` on replica sets with arbiters); `w=1` trades failover rollback durability for lower latency.
+- **PyMongo's async API only:** Raises `TypeError` at construction for anything that is not a PyMongo `AsyncDatabase`: a URL, a client, a collection, a synchronous `Database`, or a Motor database. The store reads its own documents with PyMongo's default codec options, so a client's `tz_aware`, `datetime_conversion`, or `document_class` does not affect it.
 - **Standalone or replica set:** Rates for one limit share a `{hash_tag}` and are stored in one document updated via single-document compare-and-swap, so multi-rate limits are atomic on standalone MongoDB, replica sets, and Atlas alike.
 - **Server clock & collation:** Uses MongoDB's server clock (`$$NOW`). All four collections must use MongoDB's default simple collation so `_id` lookups and prefix sweeps stay exact and index-backed; `ensure_indexes()` rejects pre-created collections with non-simple default collations.
 - **TTL indexes:** Creates an `expireAfterSeconds=0` TTL index on `expire_at` in `paceapi_limits`, `paceapi_cache`, `paceapi_tokens`, and `paceapi_locks` lazily on first use, or when you call `await store.ensure_indexes()` during app startup. Reads check exact logical expiry directly without waiting for MongoDB's 60-second TTL monitor.
@@ -119,7 +120,7 @@ Pass a [`MemcachedStore`][paceapi.stores.memcached.MemcachedStore] wrapping an `
 
 Full example: [`examples/memcached_store.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/memcached_store.py).
 
-- **Caller-owned client:** Create your `emcache.Client` at app startup and close it on shutdown; share one `MemcachedStore` across limiters and caches.
+- **Caller-owned client:** Create your `emcache.Client` at app startup and close it on shutdown; share one `MemcachedStore` across limiters and caches. A client from another library, such as pymemcache, raises `TypeError` at construction.
 - **Atomic multi-rate limits:** Rates for one limit share a `{hash_tag}` and live in one Memcached item updated via single-key `gets`/`cas`, so every built-in and custom algorithm is atomic across workers.
 - **Host clock & key limits:** Memcached has no microsecond server clock, so workers use `time.time()` (keep hosts NTP-synced). Keys longer than 248 bytes or containing spaces/non-ASCII characters are hashed safely within Memcached's 250-byte cap.
 - **Pool backpressure:** Caps in-flight calls at half of `max_connections` (at most 64) and implements `QueueingStore`.

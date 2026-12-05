@@ -10,12 +10,25 @@ NOWHERE = "mongodb://127.0.0.1:1"
 """An address nothing listens at. No client here ever connects."""
 
 
+class Lookalike:
+    """What a database from another library looks like to a store: the same names."""
+
+    write_concern = WriteConcern(w=1)
+    read_preference = ReadPreference.PRIMARY
+
+    def __getitem__(self, name: str) -> object:
+        return object()
+
+
 _INVALID: list[object] = [
     NOWHERE,
     NOWHERE.encode(),
     pymongo.MongoClient(NOWHERE, connect=False),
     pymongo.MongoClient(NOWHERE, connect=False)["app"],
     AsyncMongoClient(NOWHERE, connect=False),
+    AsyncMongoClient(NOWHERE, connect=False)["app"]["things"],
+    Lookalike(),
+    object(),
     None,
 ]
 
