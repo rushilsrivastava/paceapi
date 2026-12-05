@@ -122,7 +122,7 @@ Full example: [`examples/memcached_store.py`](https://github.com/rushilsrivastav
 - **Caller-owned client:** Create your `emcache.Client` at app startup and close it on shutdown; share one `MemcachedStore` across limiters and caches.
 - **Atomic multi-rate limits:** Rates for one limit share a `{hash_tag}` and live in one Memcached item updated via single-key `gets`/`cas`, so every built-in and custom algorithm is atomic across workers.
 - **Host clock & key limits:** Memcached has no microsecond server clock, so workers use `time.time()` (keep hosts NTP-synced). Keys longer than 248 bytes or containing spaces/non-ASCII characters are hashed safely within Memcached's 250-byte cap.
-- **Pool backpressure:** Caps in-flight calls at half of `max_connections` (at most 64) and implements `QueueingStore`.
+- **Pool size:** Runs at most half of the client's `max_connections` at once, never more than 64, and queues the rest (implements `QueueingStore`). emcache's default of 2 connections allows one call at a time, so pass `max_connections` as above: 32 allows 16 at once. A cache read that waits in that queue for longer than `store_timeout` is a miss, and the value is computed again.
 - **Tested server:** Tested in CI against Memcached 1.6.
 
 ## Custom stores
