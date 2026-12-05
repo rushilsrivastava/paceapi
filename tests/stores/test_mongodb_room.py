@@ -1,7 +1,6 @@
 """How many calls a MongoDB store has in flight at once, for the pool its client has."""
 
 import asyncio
-from typing import TYPE_CHECKING, cast
 
 import pytest
 from pymongo import AsyncMongoClient
@@ -9,9 +8,6 @@ from pymongo import AsyncMongoClient
 from paceapi import FixedWindow, Rate
 from paceapi.stores.limiting import Bucket
 from paceapi.stores.mongodb import MongoStore
-
-if TYPE_CHECKING:
-    from pymongo.asynchronous.database import AsyncDatabase
 
 pytestmark = pytest.mark.anyio
 
@@ -54,18 +50,6 @@ async def test_a_store_has_half_its_clients_pool_in_use_at_most(pool: int, room:
         NOWHERE, connect=False, maxPoolSize=pool
     )
     assert await places(MongoStore(client["app"]), pool + 70) == room
-
-
-class Wrapped:
-    """A database wrapper that does not expose a client pool size."""
-
-    def __getitem__(self, name: str) -> object:
-        return object()
-
-
-async def test_a_database_without_a_pool_size_gets_the_most_there_is() -> None:
-    store = MongoStore(cast("AsyncDatabase[dict[str, object]]", Wrapped()))
-    assert await places(store, 80) == 64
 
 
 async def test_an_unbounded_pool_gets_the_most_there_is() -> None:

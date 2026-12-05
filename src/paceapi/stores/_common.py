@@ -51,6 +51,17 @@ def longest_pause(lost: int) -> float:
     return min(0.001 * 2.0**doublings, LONGEST_PAUSE)
 
 
+def kind_of(given: object) -> str:
+    """How an error names what a store was given in place of its client: by type.
+
+    Never by value. A URL, a parsed URL, a settings object and a client can each
+    carry a password in their `repr`, and the error ends up in logs.
+    """
+    if isinstance(given, (str, bytes)):
+        return "a URL"
+    return "None" if given is None else type(given).__name__
+
+
 def tag_end(key: str) -> int | None:
     """Index of the closing brace of a valid non-empty `{tag}` prefix, or `None`."""
     start = key.find("{")
