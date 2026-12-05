@@ -40,6 +40,10 @@ paceapi is opinionated, and its public API is the product.
   `paceapi/stores/mongodb.py` and `emcache` by `paceapi/stores/memcached.py`.
 - Test the Redis, MongoDB and Memcached stores against the real servers, never
   a fake.
+- A store may switch on the database's own expiry for collections it owns, as
+  `MongoStore` does with TTL indexes. It does not create tables, migrate data
+  or delete rows on a timer. A changed layout gets new collection names:
+  counters and cached values are disposable.
 - Use asyncio for timeouts, locks and tasks. Do not import anyio in the
   library. Where no such primitive is needed, plain `async` and `await` keep
   the code independent of the event loop.

@@ -40,43 +40,6 @@ async def test_nothing_to_count_against_is_nothing_to_do(store: Prefixed) -> Non
     assert await store.apply([], cost=1, force=False, now=None) == []
 
 
-async def test_ensure_indexes_creates_ttl_indexes_and_is_idempotent(
-    mongo_db: AsyncDatabase[dict[str, object]],
-) -> None:
-    store = MongoStore(mongo_db)
-    await asyncio.gather(store.ensure_indexes(), store.ensure_indexes())
-    await store.ensure_indexes()
-    for name in ("paceapi_limits", "paceapi_cache", "paceapi_tokens", "paceapi_locks"):
-        info = await mongo_db[name].index_information()
-        ttls = [spec for spec in info.values() if spec.get("expireAfterSeconds") == 0]
-        assert len(ttls) == 1
-
-
-async def test_create_indexes_false_never_creates_indexes_until_asked(
-    mongo_db: AsyncDatabase[dict[str, object]], prefix: str
-) -> None:
-    store = MongoStore(mongo_db, create_indexes=False)
-    bucket = Bucket(f"{{{prefix}}}:a", FW, Rate(2, 60.0))
-    assert (await store.apply([bucket], cost=1, force=False, now=0.0))[0].allowed
-    assert await store.write(f"{prefix}:k", b"v", tokens=[f"{prefix}:t"], seen=None, ttl=60.0)
-    entry, _ = await store.read(f"{prefix}:k", [f"{prefix}:t"])
-    assert entry is not None
-    held = await store.acquire(f"{prefix}:l", ttl=30.0)
-    assert held is not None
-    await store.release(f"{prefix}:l", held)
-    assert await store.sweep(f"{prefix}:") == 1
-    for name in ("paceapi_limits", "paceapi_cache", "paceapi_tokens", "paceapi_locks"):
-        info = await mongo_db[name].index_information()
-        ttls = [spec for spec in info.values() if spec.get("expireAfterSeconds") == 0]
-        assert ttls == []
-    # Explicit ensure_indexes() still creates the TTL indexes when invoked by a migration.
-    await store.ensure_indexes()
-    for name in ("paceapi_limits", "paceapi_cache", "paceapi_tokens", "paceapi_locks"):
-        info = await mongo_db[name].index_information()
-        ttls = [spec for spec in info.values() if spec.get("expireAfterSeconds") == 0]
-        assert len(ttls) == 1
-
-
 async def test_recreated_limit_document_gets_a_fresh_version_preventing_aba(
     store: Prefixed, mongo_db: AsyncDatabase[dict[str, object]], prefix: str
 ) -> None:

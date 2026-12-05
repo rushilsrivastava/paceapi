@@ -78,9 +78,30 @@ Full example: [`examples/mongodb_store.py`](https://github.com/rushilsrivastava/
 
 - **Caller-owned client:** Pass `client["mydb"]`; `MongoStore` never closes your client and can be shared across limiters and caches. Requires an acknowledged write concern (`w != 0`) and `ReadPreference.PRIMARY` (secondary reads lag behind rate-limit updates and cache invalidations), rejecting other settings at construction time. On replica sets, explicitly set `w="majority"` if writes must survive an un-replicated primary failover (MongoDB may default to `w=1` on replica sets with arbiters); `w=1` trades failover rollback durability for lower latency.
 - **Standalone or replica set:** Rates for one limit share a `{hash_tag}` and are stored in one document updated via single-document compare-and-swap, so multi-rate limits are atomic on standalone MongoDB, replica sets, and Atlas alike.
-- **Server clock, collation & TTL indexes:** Uses MongoDB's server clock (`$$NOW`) and creates `expireAfterSeconds=0` TTL indexes on `paceapi_limits`, `paceapi_cache`, `paceapi_tokens`, and `paceapi_locks` lazily on first use—or call `await store.ensure_indexes()` during app startup. All four collections must use MongoDB's default simple collation so `_id` lookups and prefix sweeps stay exact and index-backed; `ensure_indexes()` rejects pre-created collections with non-simple default collations. If indexes are provisioned out of band and the runtime role has data-only permissions, pass `create_indexes=False`. Reads check exact logical expiry directly without waiting for MongoDB's 60-second TTL monitor.
+- **Server clock & collation:** Uses MongoDB's server clock (`$$NOW`). All four collections must use MongoDB's default simple collation so `_id` lookups and prefix sweeps stay exact and index-backed; `ensure_indexes()` rejects pre-created collections with non-simple default collations.
+- **TTL indexes:** Creates an `expireAfterSeconds=0` TTL index on `expire_at` in `paceapi_limits`, `paceapi_cache`, `paceapi_tokens`, and `paceapi_locks` lazily on first use, or when you call `await store.ensure_indexes()` during app startup. Reads check exact logical expiry directly without waiting for MongoDB's 60-second TTL monitor.
 - **Pool backpressure:** Caps in-flight calls at half of `maxPoolSize` (at most 64) and implements `QueueingStore`.
 - **Tested servers:** Tested in CI against MongoDB 7 and MongoDB 8.
+
+### Without permission to create indexes
+
+If your app's database user may not create indexes, create the four TTL indexes in a deploy step, with a user that may:
+
+```javascript
+for (const name of ["paceapi_limits", "paceapi_cache", "paceapi_tokens", "paceapi_locks"]) {
+  db.getCollection(name).createIndex({ expire_at: 1 }, { expireAfterSeconds: 0 });
+}
+```
+
+Then pass `create_indexes=False`, and call `ensure_indexes()` at startup:
+
+```python
+--8<-- "tests/stores/test_mongodb_indexes.py:startup-check"
+```
+
+- **Creates nothing:** With `create_indexes=False`, `ensure_indexes()` checks that each collection has that index (on `expire_at` alone, `expireAfterSeconds` of 0, no partial filter), and raises `ValueError` naming those without one. The app then does not start.
+- **Only that call checks:** A missing index never fails a request. Limits are still counted and values are still cached; MongoDB keeps that collection's expired documents until the index exists.
+- **Permissions:** The check needs the `listCollections` and `listIndexes` actions, which MongoDB's `read` role includes.
 
 ## Memcached
 
