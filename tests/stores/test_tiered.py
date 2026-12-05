@@ -391,8 +391,8 @@ async def test_sweep_is_the_store_behinds_and_a_store_with_none_gives_none() -> 
     cache = Cache(store, ttl=60)
     await cache.namespace("user").set("name", "Ada")
     assert await cache.namespace("user").get("name") == "Ada"
-    with pytest.raises(TypeError, match="TieredStore cannot sweep"):
-        await cache.purge()
+    assert await cache.purge() == 0
+    assert await cache.namespace("user").get("name") is None
 
 
 def test_it_is_a_cache_store_and_not_a_limiters() -> None:

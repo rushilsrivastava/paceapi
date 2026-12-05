@@ -73,6 +73,8 @@ If request A starts computing a value, request B mutates the underlying data and
 
 `purge()` invalidates and then incrementally removes keys on a cache, namespace, or entity (using cursor scanning on Redis so the server is never blocked). Because `invalidate()` already prevents stale reads, `purge()` is only needed when you want to free store memory before TTL expiry.
 
+On a store that cannot remove values by prefix (`MemcachedStore`, or a `TieredStore` over one), `purge()` invalidates, removes nothing, and returns 0. The cache logs one warning the first time, on the `paceapi` logger.
+
 ## How O(1) invalidation works
 
 Each level (cache, namespace, entity, resource) stores a small random generation token. Every cached entry records the tokens active when it was written; reads verify current tokens and treat any mismatch as a miss. Rotating one token invalidates arbitrarily many entries atomically without maintaining key sets.

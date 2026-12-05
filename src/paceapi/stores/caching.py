@@ -130,10 +130,11 @@ class SweepingStore(Protocol):
     """A cache store that can remove every value whose key starts with a prefix.
 
     [`Cache.purge`][paceapi.cache.cache.Cache.purge] and
-    [`Namespace.purge`][paceapi.cache.namespace.Namespace.purge] need this.
-    A store that cannot enumerate keys by prefix, such as
+    [`Namespace.purge`][paceapi.cache.namespace.Namespace.purge] remove
+    values with this. A store that cannot enumerate keys by prefix, such as
     [`MemcachedStore`][paceapi.stores.memcached.MemcachedStore], omits it:
-    O(1) `invalidate()` still works, and `purge()` raises `TypeError`.
+    `purge()` then invalidates as `invalidate()` does, removes nothing and
+    returns 0, and the cache logs one warning.
     """
 
     async def sweep(self, prefix: str) -> int:

@@ -1,6 +1,7 @@
 """Invalidating a cache at any level, and clearing out what is left behind."""
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 from typing import cast
 
@@ -324,22 +325,46 @@ class WithoutSweep:
         await self.inner.replace(token)
 
 
-async def test_a_cache_store_without_sweep_still_caches_and_invalidates_and_refuses_purge() -> None:
+async def test_a_purge_on_a_store_without_sweep_invalidates_and_removes_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     store = WithoutSweep()
     cache = Cache(store, clock=FrozenClock(), ttl=60)
     users = cache.namespace("user")
     ada = users.entity(1)
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        for target in (ada, users, cache):
+            await ada.set("profile", "Ada")
+            assert await ada.get("profile") == "Ada"
+            assert await target.purge() == 0
+            assert await ada.get("profile") is None
+    assert len(store.replaced) == 3
+    # It is said once for the cache, however often and wherever it is purged.
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert caplog.records[0].getMessage() == (
+        "This cache's store, WithoutSweep, cannot remove values by prefix. purge() invalidated "
+        "everything it covers and removed nothing: call invalidate() instead."
+    )
     await ada.set("profile", "Ada")
-    assert await ada.get("profile") == "Ada"
-    # Purging fails before rotating any token, so existing cached entries stay untouched.
-    for target in (cache, users, ada):
-        with pytest.raises(TypeError, match="WithoutSweep cannot sweep"):
-            await target.purge()
-    assert store.replaced == []
-    assert await ada.get("profile") == "Ada"
-    # Even while disabled, purging an unsupported store is still refused.
-    with cache.disabled(), pytest.raises(TypeError, match="WithoutSweep cannot sweep"):
-        await cache.purge()
     # O(1) invalidation still works cleanly.
     await ada.invalidate("profile")
     assert await ada.get("profile") is None
+
+
+async def test_a_purge_says_nothing_while_the_cache_is_off_and_each_cache_says_it_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        assert await Cache(WithoutSweep(), clock=FrozenClock(), ttl=60).purge() == 0
+        assert len(caplog.records) == 1
+        # Another cache has not said it yet. While it is off it changes nothing and is silent.
+        store = WithoutSweep()
+        cache = Cache(store, clock=FrozenClock(), ttl=60)
+        with cache.disabled():
+            assert await cache.purge() == 0
+            assert await cache.namespace("user").entity(1).purge() == 0
+        assert store.replaced == []
+        assert len(caplog.records) == 1
+        # On again, it says so itself: what one cache has said does not silence another.
+        assert await cache.purge() == 0
+        assert len(caplog.records) == 2
