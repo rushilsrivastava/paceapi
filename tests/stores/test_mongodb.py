@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import random
+import time
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, cast
 
@@ -15,7 +17,7 @@ from paceapi.stores._mongo_ops import MongoLimiter
 from paceapi.stores.limiting import Algorithm, Bucket, LimiterStore
 from paceapi.stores.mongodb import MongoStore
 from tests.stores.conformance import FW, LimiterStoreContract, Probe
-from tests.stores.servers import Prefixed
+from tests.stores.servers import Pauses, Prefixed
 
 if TYPE_CHECKING:
     from paceapi.stores._mongo_ops import MongoBackend
@@ -268,6 +270,38 @@ class _AlwaysRacingMongo:
 
     async def delete_limit(self, group: str, expected_ver: object) -> bool:
         return await self._real.delete_limit(group, expected_ver)
+
+
+async def test_each_lost_race_may_be_waited_out_for_twice_as_long_as_the_last(
+    mongo_db: AsyncDatabase[dict[str, object]], prefix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pauses = Pauses(longest=False)
+    monkeypatch.setattr(random, "uniform", pauses)
+    store = MongoStore(mongo_db)
+    racing = _AlwaysRacingMongo(cast("MongoBackend", vars(store)["_backend"]), fail_writes=8)
+    probe = Bucket(f"{{{prefix}}}:slow", FW, Rate(1, 60.0))
+    (decision,) = await MongoLimiter(cast("MongoBackend", racing)).apply(
+        [probe], cost=1, force=False, now=0.0
+    )
+    assert decision.allowed
+    assert racing.attempts == 9
+    assert pauses.bounds == [0.002, 0.004, 0.008, 0.016, 0.032, 0.064, 0.064, 0.064]
+
+
+async def test_a_key_that_keeps_changing_is_over_the_limit_before_a_limiter_gives_its_store_up(
+    mongo_db: AsyncDatabase[dict[str, object]], prefix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The worst case: every write loses, and every pause is as long as it may be. A
+    # limiter waits 1 second for its store, and then lets the request through uncounted.
+    monkeypatch.setattr(random, "uniform", Pauses(longest=True))
+    store = MongoStore(mongo_db)
+    await store.ensure_indexes()
+    stuck = _AlwaysRacingMongo(cast("MongoBackend", vars(store)["_backend"]), fail_writes=10_000)
+    limiter = Limiter(MongoLimiter(cast("MongoBackend", stuck)), prefix=prefix)
+    began = time.monotonic()
+    decision = await limiter.hit("caller", "5/minute")
+    assert not decision.allowed
+    assert 0.5 <= time.monotonic() - began < 1.0
 
 
 async def test_cross_process_races_retry_and_exhaustion_fails_closed(

@@ -18,12 +18,14 @@ from uuid import uuid4
 from paceapi._logs import say
 from paceapi.stores._common import (
     ATTEMPTS,
+    KEEPS_TRYING_FOR,
     LONGEST_LIFE_SECONDS,
     OWN_CLOCK_GRACE_SECONDS,
     SAY_SO_EVERY,
     SPARE_TOKEN_SECONDS,
     decode_bucket_map,
     group_of,
+    longest_pause,
     too_busy,
 )
 from paceapi.stores.caching import RENEW_WITH_SEEN, Entry
@@ -125,8 +127,9 @@ class MemcachedLimiter:
         group, subkeys = group_of(buckets)
         mc_key = encode_key("b", group)
         decisions: list[Decision] = []
+        began = time.monotonic()
         lost = 0
-        while force or lost < ATTEMPTS:
+        while True:
             got = await self._backend.gets(mc_key)
             moment = time.time() if now is None else now
             stored = _decode_buckets(got[0], moment) if got is not None else {}
@@ -138,15 +141,18 @@ class MemcachedLimiter:
             if await self._commit(mc_key, got, next_buckets, moment, host_clock=now is None):
                 return decisions
             lost += 1
-            await asyncio.sleep(random.uniform(0, 0.001 * min(lost, ATTEMPTS)))  # noqa: S311 - jitter
+            if not force and time.monotonic() - began >= KEEPS_TRYING_FOR:
+                break
+            await asyncio.sleep(random.uniform(0, longest_pause(lost)))  # noqa: S311 - jitter
         if time.monotonic() - self._said_so >= SAY_SO_EVERY:
             self._said_so = time.monotonic()
             say(
                 logging.WARNING,
-                "A rate-limit key in Memcached changed %d times running while a cost was being "
-                "counted against it, so the request was answered as over the limit. "
-                "This is logged at most once every %d seconds.",
-                ATTEMPTS,
+                "A rate-limit key in Memcached kept changing for %.1f seconds while a cost was "
+                "being counted against it (%d tries), so the request was answered as over "
+                "the limit. This is logged at most once every %d seconds.",
+                KEEPS_TRYING_FOR,
+                lost,
                 SAY_SO_EVERY,
             )
         return [too_busy(decision) for decision in decisions]

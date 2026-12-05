@@ -17,7 +17,17 @@ MOST_AT_ONCE: Final = 64
 """The most store calls allowed in flight at once, whatever the client pool allows."""
 
 ATTEMPTS: Final = 32
-"""How many CAS retries an unforced rate-limit step takes before failing closed."""
+"""How many CAS retries a write that does not pause takes before it gives up."""
+
+KEEPS_TRYING_FOR: Final = 0.5
+"""Seconds an unforced rate-limit step keeps trying a lost CAS before it fails closed.
+
+Half of a limiter's default `store_timeout`: the store answers a key that keeps
+changing as over the limit before the limiter gives the store up as failed.
+"""
+
+LONGEST_PAUSE: Final = 0.064
+"""The most seconds a rate-limit step waits before it tries a lost CAS again."""
 
 SAY_SO_EVERY: Final = 60.0
 """Minimum seconds between warning logs when contention exhausts retries."""
@@ -27,6 +37,18 @@ SPARE_TOKEN_SECONDS: Final = 60.0
 
 _MAX_UNICODE: Final = 0x10FFFF
 """Highest Unicode scalar value, used when computing a lexicographic prefix upper bound."""
+
+
+def longest_pause(lost: int) -> float:
+    """The most seconds to wait after losing a CAS race `lost` times running.
+
+    The wait itself is random, from nothing up to this. The bound doubles with
+    each loss, from 2 ms to 64 ms: the more stores are after one key, the further
+    apart their next tries have to land for one of them to get through. Workers
+    that kept trying a few milliseconds apart would each lose every time.
+    """
+    doublings = min(lost, 30)  # a forced charge may lose any number of times
+    return min(0.001 * 2.0**doublings, LONGEST_PAUSE)
 
 
 def kind_of(given: object) -> str:

@@ -17,6 +17,7 @@ from paceapi.cache.serializers import PickleSerializer
 from paceapi.stores.memcached import MemcachedStore
 from tests.stores.conftest import memcached_client, prefix
 from tests.stores.servers import MEMCACHED, address
+from tests.stores.test_memcached_room import places
 
 pytestmark = pytest.mark.anyio
 
@@ -129,6 +130,19 @@ async def test_pickles_locks_tiered_and_limiter_share_one_memcached_store(
     assert answers == [1] * 4
     assert loads == [1]
     assert (await limiter.hit("caller", "5/minute")).allowed
+
+
+async def test_the_memcached_example_gives_its_store_room_for_sixteen_calls_at_once(
+    memcached_client: emcache.Client,
+) -> None:
+    # emcache's own default is a pool of 2, of which a store uses 1: one call at a time.
+    module = _load_example("memcached_store")
+    host, _, port = address("memcached", f"{MEMCACHED[0]}:{MEMCACHED[1]}").rpartition(":")
+    client, store = await module.make_store(host, int(port))
+    try:
+        assert await places(store, 40) == 16
+    finally:
+        await client.close()
 
 
 async def test_the_memcached_example_app_works_end_to_end(
