@@ -17,7 +17,7 @@ from paceapi.stores._memcached_ops import MemcachedLimiter, encode_key
 from paceapi.stores.limiting import Algorithm, Bucket, LimiterStore
 from paceapi.stores.memcached import MemcachedStore
 from tests.stores.conformance import FW, LimiterStoreContract, Probe
-from tests.stores.servers import Prefixed, the_longest
+from tests.stores.servers import Pauses, Prefixed
 from tests.stores.test_memcached_client import DummyClient
 
 if TYPE_CHECKING:
@@ -243,20 +243,33 @@ class _AlwaysRacingMemcached:
         await self._real.delete(key)
 
 
-async def test_each_lost_race_is_waited_out_for_longer_than_the_last(
+async def test_each_lost_race_may_be_waited_out_for_twice_as_long_as_the_last(
     memcached_client: emcache.Client, prefix: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The pause is random, up to a bound. With every pause as long as its bound, six
-    # lost races are 2 + 4 + 8 + 16 + 32 + 64 ms of waiting.
-    monkeypatch.setattr(random, "uniform", the_longest)
+    pauses = Pauses(longest=False)
+    monkeypatch.setattr(random, "uniform", pauses)
     backend = cast("MemcachedBackend", vars(MemcachedStore(memcached_client))["_backend"])
-    racing = _AlwaysRacingMemcached(backend, fail_writes=6)
+    racing = _AlwaysRacingMemcached(backend, fail_writes=8)
     probe = Bucket(f"{{{prefix}}}:slow", FW, Rate(1, 60.0))
-    began = time.monotonic()
     (decision,) = await MemcachedLimiter(racing).apply([probe], cost=1, force=False, now=0.0)
     assert decision.allowed
-    assert racing.attempts == 7
-    assert time.monotonic() - began >= 0.1
+    assert racing.attempts == 9
+    assert pauses.bounds == [0.002, 0.004, 0.008, 0.016, 0.032, 0.064, 0.064, 0.064]
+
+
+async def test_a_key_that_keeps_changing_is_over_the_limit_before_a_limiter_gives_its_store_up(
+    memcached_client: emcache.Client, prefix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The worst case: every write loses, and every pause is as long as it may be. A
+    # limiter waits 1 second for its store, and then lets the request through uncounted.
+    monkeypatch.setattr(random, "uniform", Pauses(longest=True))
+    backend = cast("MemcachedBackend", vars(MemcachedStore(memcached_client))["_backend"])
+    stuck = _AlwaysRacingMemcached(backend, fail_writes=10_000)
+    limiter = Limiter(MemcachedLimiter(stuck), prefix=prefix)
+    began = time.monotonic()
+    decision = await limiter.hit("caller", "5/minute")
+    assert not decision.allowed
+    assert 0.5 <= time.monotonic() - began < 1.0
 
 
 async def test_cross_process_races_retry_and_exhaustion_fails_closed(

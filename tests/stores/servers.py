@@ -41,9 +41,20 @@ def connect(name: str) -> Redis:
     return Redis.from_url(address(name, SERVERS[name]))  # pyright: ignore[reportUnknownMemberType]
 
 
-def the_longest(low: float, high: float) -> float:
-    """In place of `random.uniform`, so that a random pause is as long as it may be."""
-    return high
+class Pauses:
+    """In place of `random.uniform`: notes how long each pause may be, and picks its length.
+
+    A pause is as long as it may be, or no time at all, so that a test does not
+    depend on chance.
+    """
+
+    def __init__(self, *, longest: bool) -> None:
+        self.longest = longest
+        self.bounds: list[float] = []
+
+    def __call__(self, low: float, high: float) -> float:
+        self.bounds.append(high)
+        return high if self.longest else low
 
 
 class Prefixed:

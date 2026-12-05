@@ -17,6 +17,7 @@ from uuid import uuid4
 from paceapi._logs import say
 from paceapi.stores._common import (
     ATTEMPTS,
+    KEEPS_TRYING_FOR,
     OWN_CLOCK_GRACE_SECONDS,
     SAY_SO_EVERY,
     SPARE_TOKEN_SECONDS,
@@ -161,8 +162,9 @@ class MongoLimiter:
         group, subkeys = group_of(buckets)
         await self._backend.prepare()
         decisions: list[Decision] = []
+        began = time.monotonic()
         lost = 0
-        while force or lost < ATTEMPTS:
+        while True:
             doc, server_now = await self._backend.read_limit(group, need_clock=now is None)
             moment = server_now if now is None else now
             assert moment is not None  # noqa: S101 - server_now is set whenever now is None
@@ -175,15 +177,18 @@ class MongoLimiter:
             if await self._commit(group, doc, next_buckets, moment, server_clock=now is None):
                 return decisions
             lost += 1
+            if not force and time.monotonic() - began >= KEEPS_TRYING_FOR:
+                break
             await asyncio.sleep(random.uniform(0, longest_pause(lost)))  # noqa: S311 - jitter
         if time.monotonic() - self._said_so >= SAY_SO_EVERY:
             self._said_so = time.monotonic()
             say(
                 logging.WARNING,
-                "A rate-limit key in MongoDB changed %d times running while a cost was being "
-                "counted against it, so the request was answered as over the limit. "
-                "This is logged at most once every %d seconds.",
-                ATTEMPTS,
+                "A rate-limit key in MongoDB kept changing for %.1f seconds while a cost was "
+                "being counted against it (%d tries), so the request was answered as over "
+                "the limit. This is logged at most once every %d seconds.",
+                KEEPS_TRYING_FOR,
+                lost,
                 SAY_SO_EVERY,
             )
         return [too_busy(decision) for decision in decisions]

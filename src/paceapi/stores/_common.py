@@ -17,7 +17,14 @@ MOST_AT_ONCE: Final = 64
 """The most store calls allowed in flight at once, whatever the client pool allows."""
 
 ATTEMPTS: Final = 32
-"""How many CAS retries an unforced rate-limit step takes before failing closed."""
+"""How many CAS retries a write that does not pause takes before it gives up."""
+
+KEEPS_TRYING_FOR: Final = 0.5
+"""Seconds an unforced rate-limit step keeps trying a lost CAS before it fails closed.
+
+Half of a limiter's default `store_timeout`: the store answers a key that keeps
+changing as over the limit before the limiter gives the store up as failed.
+"""
 
 LONGEST_PAUSE: Final = 0.064
 """The most seconds a rate-limit step waits before it tries a lost CAS again."""
@@ -40,7 +47,8 @@ def longest_pause(lost: int) -> float:
     apart their next tries have to land for one of them to get through. Workers
     that kept trying a few milliseconds apart would each lose every time.
     """
-    return min(0.001 * 2.0 ** min(lost, 6), LONGEST_PAUSE)
+    doublings = min(lost, 30)  # a forced charge may lose any number of times
+    return min(0.001 * 2.0**doublings, LONGEST_PAUSE)
 
 
 def tag_end(key: str) -> int | None:
