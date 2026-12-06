@@ -124,6 +124,7 @@ class Decorating:
         ttl: float | None = None,
         client_ttl: float | None = None,
         shared: bool = False,
+        private: bool = False,
         vary: Sequence[str] = (),
         methods: Sequence[str] = ("GET", "HEAD"),
     ) -> decorators.EndpointDecorator:
@@ -170,12 +171,19 @@ class Decorating:
           request is not cached, which is logged once per route.
         - **`shared=True`:** Every caller the route admits is sent the
           same copy.
-        - **`Cache-Control: private`:** On either kind of route, a response
+        - **`private=True`:** One copy is cached for each `entity`,
+          whoever asks for it. The credential headers are not part of the
+          cache key, so a rotated token or a changed cookie is served the
+          same copy. Use it where the entity is the caller, as on a route
+          that returns the signed-in user's own data. The route's
+          dependencies still decide who is admitted.
+        - **`Cache-Control: private`:** On any of these routes, a response
           the endpoint returns to a signed-in request
           is sent with `Cache-Control: private`, and an endpoint's
-          own `public` is removed from it (logged once per route). An
-          `HTTPException` the endpoint raises, and a request whose method
-          is not in `methods`, are sent as they are.
+          own `public` is removed from it (logged once per route). On a
+          `private=True` route that is every response, signed in or not.
+          An `HTTPException` the endpoint raises, and a request whose
+          method is not in `methods`, are sent as they are.
         - **What is cached:** The response's status, headers and body
           bytes, which are sent again unchanged. For a FastAPI endpoint
           that returns a value, that is the response FastAPI builds from
@@ -190,7 +198,8 @@ class Decorating:
           a cookie, is streamed, has a background task, sends `no-store`
           or `no-cache`, or depends on a request header that `vary` does
           not list. A response that sends `private` is cached only as one
-          caller's own copy. A cookie, a streamed body, a background task
+          caller's own copy, or on a `private=True` route. A cookie, a
+          streamed body, a background task
           and an unlisted `Vary` header are each logged once per route.
         - **Concurrent misses:** Requests that arrive together on a miss
           each call the endpoint.
@@ -224,9 +233,13 @@ class Decorating:
                 is sent `Cache-Control: private, no-store` instead,
                 unless the route is `shared=True`: a browser's cache
                 could not tell that caller's requests from the next
-                user's.
+                user's. On a `private=True` route, so is every request
+                that carries no credential header.
             shared: Whether one copy is shared by every caller the route
                 admits, even though their requests are signed in.
+            private: Whether one copy is cached for each entity and sent
+                as that entity's own. Requires `entity`, and cannot be
+                combined with `shared`.
             vary: Request headers the response depends on. They are part
                 of the cache key, and are sent as `Vary`.
             methods: The methods whose responses are cached. A method with
@@ -239,7 +252,8 @@ class Decorating:
         Raises:
             TypeError: If an option has the wrong type, no TTL is set
                 anywhere, `methods` lists a method with a body and there
-                is no `key`, `entity` names a parameter annotated with a
+                is no `key`, `private` is set without `entity` or with
+                `shared`, `entity` names a parameter annotated with a
                 type that cannot be an entity (an entity is a `str`, an
                 `int` or a `UUID`), or the endpoint is a generator
                 function or a WebSocket endpoint.
@@ -258,6 +272,7 @@ class Decorating:
             keep=here.keep("response", ttl),
             client_ttl=client_ttl,
             shared=shared,
+            private=private,
             vary=vary,
             methods=methods,
         )

@@ -142,7 +142,7 @@ class KeptRoute:
         wants = asked(request.headers.getlist("cache-control"), request.headers.getlist("pragma"))
         if target is None or wants.unkept:
             return None, Asking(None, None, None, "bypass")
-        who = NOBODY if said.shared else said.caller(request)
+        who = said.caller(request) if said.by_caller else NOBODY
         told = self._told_by(request, given, who)
         where = target.place(self._resource, route_scope(request), told)
         if wants.anew:
@@ -188,13 +188,13 @@ class KeptRoute:
         if asking.target is None or asking.where is None:
             return self._passed_on(made, out, request, asking.come)
         who, said = asking.who, self._said.to(request)
-        if not said.shared and said.caller(request) != who:
+        if said.by_caller and said.caller(request) != who:
             # Signed in, or out, while the endpoint ran. Where the response would be kept
             # was settled before, for who the request was from then: it is not theirs.
             return self._passed_on(made, out, request, asking.come)
         # What is kept is one caller's own where its request said who that is, and the
-        # route does not share its responses.
-        for_one = said.private or (who.signed and not said.shared)
+        # route does not share its responses; and where the route says it is its entity's.
+        for_one = said.private or said.owned or (who.signed and not said.shared)
         mine: Headers = ()
         if isinstance(made, Response):
             sending = made
@@ -242,7 +242,7 @@ class KeptRoute:
         and one that is about nobody, on a route with an entity.
         """
         about = (self._handle.name, None, self._resource)
-        if on and not said.shared and said.caller(request).apart is None:
+        if on and said.by_caller and said.caller(request).apart is None:
             # Kept, it would be sent to the next caller who signed in the same way.
             self._tell_why(said, request)
             self._handle.backend.tell(about, "skip")
@@ -293,19 +293,24 @@ class KeptRoute:
         """Put on a response what the route says of it, for the request it answers."""
         said = self._said.to(request)
         who = said.caller(request)
-        signed = who.signed
+        # Each response of a route that says so is its entity's own: for one caller,
+        # whether or not its request says who that is.
+        signed = who.signed or said.owned
         if signed and not self._told_public and says_public(response):
             self._told_public = True
             say(
                 logging.WARNING,
-                "%s() says its response is public (Cache-Control), and the request it answers "
-                "says who it is from. It is sent as private instead: a cache between here and "
-                "the caller does not check who is asking. This is logged once for each route.",
+                "%s() says its response is public (Cache-Control), and %s. It is sent as "
+                "private instead: a cache between here and the caller does not check who is "
+                "asking. This is logged once for each route.",
                 self._owner,
+                "its route is private=True"
+                if said.owned
+                else "the request it answers says who it is from",
             )
         # Known by the app's own user alone, a request carries no header a browser's cache
         # could tell from the next user's: what it stored, it could show to them.
-        storable = said.shared or not signed or who.by_header
+        storable = said.shared or who.by_header or not signed
         return dressed(response, said, status, tag, signed=signed, storable=storable)
 
     def _told_by(self, request: Request, given: dict[str, object], who: Caller) -> str:
@@ -323,7 +328,7 @@ class KeptRoute:
             sorted((name, str(value)) for name, value in request.path_params.items()),
             sorted(request.query_params.multi_items(), key=lambda pair: pair[0]),
             [request.headers.getlist(name) for name in self._said.varying],
-            None if self._said.shared else who.apart,
+            who.apart if self._said.by_caller else None,
         ]
         if self._key_of is not None:
             told.append(self._key_of(given))

@@ -85,7 +85,7 @@ paceapi.cache.namespace
     invalidate(self, resource=…)
     invalidates(self, resource=…, *, entity=…)
     purge(self)
-    response(self, resource, *, entity=…, key=…, ttl=…, client_ttl=…, shared=…, vary=…, methods=…)
+    response(self, resource, *, entity=…, key=…, ttl=…, client_ttl=…, shared=…, private=…, vary=…, methods=…)
     set(self, resource, value, *, ttl=…, type=…)
 
 paceapi.cache.serializers

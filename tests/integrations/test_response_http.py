@@ -167,6 +167,7 @@ def test_what_the_endpoint_puts_on_its_response_is_sent_again_and_what_others_pu
         ({"client_ttl": -1}, "client_ttl must be zero or more"),
         ({"client_ttl": "30"}, "client_ttl must be a number of seconds"),
         ({"shared": "yes"}, "shared must be True or False"),
+        ({"private": "yes"}, "private must be True or False"),
         ({"vary": "Accept"}, "vary must be a list of header names"),
         ({"vary": [1]}, "vary must be a list of header names"),
         ({"vary": ["*"]}, "vary cannot be"),

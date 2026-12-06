@@ -214,6 +214,11 @@ def test_cache_responses_keeps_each_users_response_and_drops_it_when_they_change
         assert again.headers["vary"] == "Authorization, Cookie"
         assert client.get("/preferences", headers=grace).json() == first.json()
         assert db.reads == [1, 2]  # once for each of them
+        # The same user with another token is sent her copy: the route is `private=True`,
+        # so the entity says whose it is and the token is not part of the key.
+        rotated = client.get("/preferences", headers={"Authorization": "Bearer 01"})
+        assert rotated.headers["cache-status"] == "paceapi; hit; ttl=300"
+        assert db.reads == [1, 2]
 
         # Kept or not, it is for whoever is signed in.
         assert client.get("/preferences").status_code == 401

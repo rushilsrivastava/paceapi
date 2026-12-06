@@ -21,7 +21,7 @@ Response keys are derived from the HTTP request, not arbitrary endpoint paramete
 - HTTP method and declared route template
 - Path parameters and normalized query parameters (order-independent)
 - Request headers listed in `vary=`
-- For a signed-in request, the values of the credential headers and the Starlette user's identity and scopes, unless the route is `shared=True`
+- For a signed-in request, the values of the credential headers and the Starlette user's identity and scopes, unless the route is `shared=True` or `private=True`
 - Additional dependency values explicitly named via `key=`
 
 `key=` takes the names of endpoint arguments, or a function of them:
@@ -40,7 +40,8 @@ A cached response is never sent to a caller it was not made for. A request is si
     - **`Cache(credentials=[...])`:** You name the request headers your callers sign in with. Copies are keyed on a digest of those headers' values. This relies on the headers identifying the user (see the warning below).
     - **Starlette authentication:** `AuthenticationMiddleware` has authenticated the request and the user's `identity` is a string, an integer or a UUID. No `credentials=` is needed. The identity and the request's scopes (`request.auth.scopes`) are part of the key, in addition to the credential headers.
 - **`shared=True`:** One copy for every caller the route's dependencies admit. Use it when the response is the same for everyone.
-- **`Cache-Control: private`:** Sent on every response the endpoint returns to a signed-in request, on either kind of route and whether or not it was cached, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route). Two paths are not covered and are sent as they are: an `HTTPException` the endpoint raises, and a request whose method is not in `methods=`.
+- **`private=True`:** One copy for each `entity`, whoever asks for it and whatever they signed in with. Use it when the entity is the caller: a route that returns the signed-in user's own data, as `/preferences` does above. The credential headers are not part of the key, so a rotated token or a changed cookie is served the same copy. Requires `entity=`, and cannot be combined with `shared=True`; both are refused when the route is decorated.
+- **`Cache-Control: private`:** Sent on every response the endpoint returns to a signed-in request, on any of these routes and whether or not it was cached, so shared proxies and CDNs do not store it. On a `private=True` route it is sent on every response, signed in or not. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route). Two paths are not covered and are sent as they are: an `HTTPException` the endpoint raises, and a request whose method is not in `methods=`.
 - **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None`, the cache is bypassed. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
 
 To cache a copy per caller, name the headers your callers sign in with when you create the cache:
@@ -71,6 +72,7 @@ Trade-offs of per-caller copies:
 
 - **One copy per credential, not per user:** A rotated token starts with an empty cache, and old copies expire by TTL. `users.entity(id).invalidate()` still invalidates all of them.
 - **Cookies:** The whole `Cookie` header is part of the key, so a changed cookie (analytics IDs, consent choices) starts a new copy. Browsers send cookies to most public sites: mark public routes `shared=True`, or they are cached per browser. Test clients send no cookies by default and will not reveal this.
+- **A user's own data:** Neither applies to a `private=True` route, which caches one copy per entity. Prefer it wherever `entity=` already names the signed-in user.
 
 !!! warning "The credential headers must identify the user"
 
@@ -118,9 +120,9 @@ Responses are **not** cached if they:
 - Set `Set-Cookie`
 - Return a `StreamingResponse`, a `FileResponse`, or a `Response` with an attached `background` task (also when the route's `response_class=` is one whose body is not in memory)
 - Emit `Cache-Control: no-store` or `no-cache`
-- Emit `Cache-Control: private`, unless the copy is one caller's own (a signed-in request on a route without `shared=True`)
+- Emit `Cache-Control: private`, unless the copy is one caller's own (a signed-in request on a route without `shared=True`) or the route is `private=True`
 - Emit a `Vary` header referencing a request header absent from `vary=` (credential headers count on routes without `shared=True`)
-- Answer a request that was signed in or out while the endpoint ran, on a route without `shared=True`. Authenticate in a dependency, or in a decorator above `@ns.response`, so the caller is known before the cache is read
+- Answer a request that was signed in or out while the endpoint ran, on a route with neither `shared=True` nor `private=True`. Authenticate in a dependency, or in a decorator above `@ns.response`, so the caller is known before the cache is read
 
 A response that sets a cookie, has a body that is not in memory, has a background task, or has a `Vary` header that `vary=` does not list is logged at `WARNING` on the `paceapi` logger, once per route and reason, with the endpoint's name and what to change. A status that is not cached and the endpoint's own `no-store`, `no-cache`, `private` or `Vary: *` are not logged.
 
@@ -135,7 +137,7 @@ Responses are cached for the namespace's TTL unless the route passes `ttl=`:
 ## HTTP headers
 
 - **`ETag`:** Generated from content; matching `If-None-Match` requests receive `304 Not Modified` with an empty body.
-- **`Cache-Control`:** `client_ttl=` sets `max-age` independently of the server `ttl=`. Responses to signed-in requests add `private`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for signed-in requests. A signed-in request that carries no credential header is sent `private, no-store`, added to the endpoint's own `Cache-Control` if it set one, unless the route is `shared=True`: a browser's cache could not tell that caller from the next.
+- **`Cache-Control`:** `client_ttl=` sets `max-age` independently of the server `ttl=`. Responses to signed-in requests add `private`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for signed-in requests. A signed-in request that carries no credential header is sent `private, no-store`, added to the endpoint's own `Cache-Control` if it set one, unless the route is `shared=True`: a browser's cache could not tell that caller from the next. On a `private=True` route the same holds for every request that carries no credential header.
     - Server invalidations cannot purge browser caches; only set `client_ttl=` to staleness you can tolerate.
 - **`Vary`:** Appends `vary=` headers to any existing `Vary` header, plus the credential headers on routes without `shared=True` and on any response to a signed-in request.
 - **`Cache-Status`** ([RFC 9211](https://www.rfc-editor.org/rfc/rfc9211)):

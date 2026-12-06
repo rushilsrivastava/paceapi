@@ -807,9 +807,11 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
         assert_type(await profile(1, fresh=True), _Profile)
     with pytest.raises(TypeError):
         await profile()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[missing-argument]
-    # Who a response is for is not an option: it is the caller's own, or `shared`.
+    # A response is the caller's own, its entity's own with `private`, or `shared`. A
+    # private route has to say which entity a request is about.
     with pytest.raises(TypeError):
-        users.response("profile", private=True)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[unknown-argument]
+        users.response("profile", private=True)
+    assert callable(users.response("profile", entity=whose, private=True))
     # Nor is a type: what is cached is the response that is sent, not a value of one.
     with pytest.raises(TypeError):
         users.response("profile", type=_Profile)  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]  # ty: ignore[unknown-argument]

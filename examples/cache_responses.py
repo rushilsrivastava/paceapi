@@ -54,9 +54,10 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
     users = cache.namespace("user", ttl=300)
 
     # Placed below `@app.get`, so auth runs before cache lookup.
-    # Signed-in callers each get their own copy, sent as `Cache-Control: private`.
+    # `private=True`: one copy for each user, whatever token or cookie they signed in
+    # with, sent as `Cache-Control: private`.
     @app.get("/preferences")
-    @users.response("preferences", entity=user_id, client_ttl=30)
+    @users.response("preferences", entity=user_id, private=True, client_ttl=30)
     async def preferences(user: CurrentUser) -> Preferences:
         return await db.preferences_of(user.id)
 
@@ -72,8 +73,9 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
 
 
 # --8<-- [start:cache]
-# The headers callers sign in with. Naming them lets `@users.response` cache a copy per
-# caller. Without `credentials`, signed-in requests are not cached.
+# The headers callers sign in with. A route that is neither `private=True` nor
+# `shared=True` caches a copy per caller, keyed on their values. Without `credentials`,
+# such a route does not cache signed-in requests.
 cache = Cache(credentials=["Authorization", "Cookie"])
 # --8<-- [end:cache]
 app = create_app(cache, Database())

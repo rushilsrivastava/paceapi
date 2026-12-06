@@ -39,19 +39,22 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
     keep: float,
     client_ttl: float | None,
     shared: bool,
+    private: bool,
     vary: Sequence[str],
     methods: Sequence[str],
 ) -> EndpointDecorator:
     """Make the decorator that `Namespace.response` returns.
 
     Raises:
-        TypeError: If an option is of the wrong kind, or `methods` names a
-            method with a body and there is no `key`.
+        TypeError: If an option is of the wrong kind, `methods` names a
+            method with a body and there is no `key`, or `private` is set
+            with `shared` or without `entity`.
         ValueError: If `client_ttl` is less than zero, `vary` names `*`,
             or `methods` names nothing.
     """
     named("resource", resource)
     one_entity(handle, entity)
+    owned = _owned(handle, entity, shared=yes_or_no("shared", shared), private=private)
     varying, allowed = header_names(vary), methods_kept(methods, key)
     told = handle.backend.credentials
     said = Said(
@@ -61,7 +64,8 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
         allowed=allowed,
         credentials=CREDENTIALS if told is None else told,
         named=told is not None,
-        shared=yes_or_no("shared", shared),
+        shared=shared,
+        owned=owned,
     )
 
     def decorate(given: object) -> AsyncFunction[..., object]:
@@ -90,6 +94,32 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
         return wrapper
 
     return cast("EndpointDecorator", decorate)
+
+
+def _owned(handle: Handle, entity: Entity | None, *, shared: bool, private: object) -> bool:
+    """Check `private=`: whether each response of a route is its entity's own.
+
+    Raises:
+        TypeError: If it is not `True` or `False`, is set together with
+            `shared`, or is set on a route that does not say which entity
+            a request is about.
+    """
+    if not yes_or_no("private", private):
+        return False
+    if shared:
+        msg = (
+            "shared=True and private=True cannot both be set: shared keeps one response for "
+            "every caller, and private keeps one for each entity."
+        )
+        raise TypeError(msg)
+    if entity is None:
+        where = "" if handle.entity is None else ", to response() on the namespace itself"
+        msg = (
+            "private=True keeps one response for each entity, so the route has to say which "
+            f"entity a request is about: pass entity=, such as entity=lambda user: user.id{where}."
+        )
+        raise TypeError(msg)
+    return True
 
 
 def route_of(endpoint: object) -> KeptRoute:

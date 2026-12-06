@@ -36,6 +36,9 @@ class Said:
         shared: Whether one response is kept for everyone, signed or not.
             Otherwise who a signed request is from is part of what tells
             kept responses apart.
+        owned: Whether each response is its entity's own, as on a route
+            that is `private=True`. One is kept for each entity, whoever
+            asks for it, and every one is sent as for one caller.
         decided: Whether who a request is from was seen to before the
             route, as the middleware does. No request is signed then.
         unnamed: The request headers that a FastAPI security scheme of
@@ -53,8 +56,14 @@ class Said:
     credentials: tuple[str, ...]
     named: bool
     shared: bool
+    owned: bool = False
     decided: bool = False
     unnamed: tuple[str, ...] = ()
+
+    @property
+    def by_caller(self) -> bool:
+        """Whether who a request is from is part of what tells kept responses apart."""
+        return not (self.shared or self.owned)
 
     @property
     def told_apart_by(self) -> tuple[str, ...]:
