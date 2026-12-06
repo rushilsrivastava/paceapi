@@ -21,7 +21,7 @@ Response keys are derived from the HTTP request, not arbitrary endpoint paramete
 - HTTP method and declared route template
 - Path parameters and normalized query parameters (order-independent)
 - Request headers listed in `vary=`
-- For a signed-in request, the values of the credential headers and the Starlette user's identity and scopes, unless the route is `shared=True`
+- For a signed-in request, the values of the credential headers and the Starlette user's identity and scopes, unless the route is `shared=True`. For a caller that [`Cache(caller=)`](#one-copy-per-user) names, the name and the scopes instead
 - Additional dependency values explicitly named via `key=`
 
 `key=` takes the names of endpoint arguments, or a function of them:
@@ -39,6 +39,7 @@ A cached response is never sent to a caller it was not made for. A request is si
 - **Signed in, caller known:** The request gets its own cached copy. The cache knows the caller in two cases:
     - **`Cache(credentials=[...])`:** You name the request headers your callers sign in with. Copies are keyed on a digest of those headers' values. This relies on the headers identifying the user (see the warning below).
     - **Starlette authentication:** `AuthenticationMiddleware` has authenticated the request and the user's `identity` is a string, an integer or a UUID. No `credentials=` is needed. The identity and the request's scopes (`request.auth.scopes`) are part of the key, in addition to the credential headers.
+    - **`Cache(caller=key)`:** Your own key returns who the request is from. Copies are keyed on that name instead of the credential headers' values, so one user has one copy across tokens and cookies. See [One copy per user](#one-copy-per-user).
 - **`shared=True`:** One copy for every caller the route's dependencies admit. Use it when the response is the same for everyone.
 - **`Cache-Control: private`:** Sent on every response the endpoint returns to a signed-in request, on either kind of route and whether or not it was cached, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route). Two paths are not covered and are sent as they are: an `HTTPException` the endpoint raises, and a request whose method is not in `methods=`.
 - **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None` or to blank text (a path parameter of `%20`, an empty query parameter), the cache is bypassed and the endpoint answers. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
@@ -69,7 +70,7 @@ A `shared=True` route whose response is the same for every signed-in user:
 
 Trade-offs of per-caller copies:
 
-- **One copy per credential, not per user:** A rotated token starts with an empty cache, and old copies expire by TTL. `users.entity(id).invalidate()` still invalidates all of them.
+- **One copy per credential, not per user:** A rotated token starts with an empty cache, and old copies expire by TTL. `users.entity(id).invalidate()` still invalidates all of them. [`Cache(caller=)`](#one-copy-per-user) caches per user instead.
 - **Cookies:** The whole `Cookie` header is part of the key, so a changed cookie (analytics IDs, consent choices) starts a new copy. Browsers send cookies to most public sites: mark public routes `shared=True`, or they are cached per browser. Test clients send no cookies by default and will not reveal this.
 
 !!! warning "The credential headers must identify the user"
@@ -83,6 +84,34 @@ Trade-offs of per-caller copies:
     Starlette's `AuthenticationMiddleware` covers all three in this cache: the user it authenticates is part of the key, whatever headers the request carries. A browser's cache is separate, and tells requests apart only by the headers in `Vary`. A response to a signed-in request that carries no credential header is therefore sent `Cache-Control: private, no-store`, and a session cookie that keeps its value across logins still has to be rotated at login.
 
     On plain Starlette, authenticate in a decorator above `@ns.response`. An endpoint that checks the caller in its own body is not run on a hit.
+
+### One copy per user
+
+`Cache(caller=...)` takes a [key](../rate-limiting/keys.md) that returns who a request is from, as text. A route cached with `@ns.response` then stores one copy for each name the key returns, whichever token or cookie the request carries. A user who signs in again, or whose token is refreshed, is still sent their cached copy.
+
+```python
+--8<-- "tests/examples/test_cache_options.py:caller"
+```
+
+- **The key decides who shares a copy:** Every request the key returns the same text for is sent the same cached response. Nothing else about the request's credentials is part of the cache key.
+- **Resolution:** A key that declares FastAPI dependencies is resolved by FastAPI as a dependency of each cached route. It can use the app's own sign-in dependency, which still runs once per request. Any other key is called with the request, on FastAPI and on plain Starlette.
+- **`None` means not signed in:** For a request the key returns `None` or blank text for, the cache behaves as it does without `caller=`: the request shares the anonymous copy unless it carries a credential header. Return `None` only for a request that is not signed in.
+- **A key that raises rejects the request:** If the key, or a dependency it uses, raises `HTTPException(401)` for a visitor, every route of this cache without `shared=True` rejects visitors. Use a sign-in dependency that returns `None` for a visitor, as above, when visitors may read some of those routes.
+- **`shared=True` routes do not call the key**, and neither does `ResponseCacheMiddleware`, which has its own `entity=` key.
+- **An address is not a caller:** `client_ip`, and a key that falls back to it such as `first_of(..., client_ip)`, is rejected when the cache is created.
+
+If one user can hold credentials that are not allowed the same, such as a full session and a read-only API token, return what the credential may do along with the user. Otherwise the token is sent what was cached for the full session.
+
+```python
+--8<-- "tests/examples/test_cache_options.py:caller-permissions"
+```
+
+With Starlette's `AuthenticationMiddleware`, the request's scopes (`request.auth.scopes`) are part of the cache key along with the name, so a user's requests with different scopes are cached separately without the key saying so. A request whose scopes are not strings is not cached.
+
+Two things change for a caller the key names:
+
+- **Browsers:** A browser's cache tells requests apart only by the headers in `Vary`, and cannot see the key. If the request carries no credential header (`Authorization`, `Cookie`, a header in `credentials=`, or one a security scheme reads), the response is sent `Cache-Control: private, no-store`. If your callers sign in with another header, list it in `credentials=` as well.
+- **`Vary` on a credential header:** A response that sets `Vary: Cookie` or `Vary: Authorization` itself is not cached unless the route lists that header in `vary=`. The caller's name does not cover the header's value.
 
 ### FastAPI security schemes
 
@@ -119,7 +148,7 @@ Responses are **not** cached if they:
 - Return a `StreamingResponse`, a `FileResponse`, or a `Response` with an attached `background` task (also when the route's `response_class=` is one whose body is not in memory)
 - Emit `Cache-Control: no-store` or `no-cache`
 - Emit `Cache-Control: private`, unless the copy is one caller's own (a signed-in request on a route without `shared=True`)
-- Emit a `Vary` header referencing a request header absent from `vary=` (credential headers count on routes without `shared=True`)
+- Emit a `Vary` header referencing a request header absent from `vary=` (credential headers count on routes without `shared=True`, except for a caller that `Cache(caller=)` names)
 - Answer a request that was signed in or out while the endpoint ran, on a route without `shared=True`. Authenticate in a dependency, or in a decorator above `@ns.response`, so the caller is known before the cache is read
 
 A response that sets a cookie, has a body that is not in memory, has a background task, or has a `Vary` header that `vary=` does not list is logged at `WARNING` on the `paceapi` logger, once per route and reason, with the endpoint's name and what to change. A status that is not cached and the endpoint's own `no-store`, `no-cache`, `private` or `Vary: *` are not logged.

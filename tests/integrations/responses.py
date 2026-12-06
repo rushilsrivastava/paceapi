@@ -7,6 +7,7 @@ from fastapi import Depends, Header, HTTPException
 from pydantic import BaseModel
 
 from paceapi import Cache
+from paceapi.keys import Key
 from paceapi.observe import CacheErrorEvent, CacheEvent
 from paceapi.testing import FrozenClock
 
@@ -81,11 +82,17 @@ class Watching:
 class Kept:
     """A cache with a clock to move and an observer to ask, and a count of what endpoints did."""
 
-    def __init__(self, credentials: Sequence[str] | None = None) -> None:
+    def __init__(
+        self, credentials: Sequence[str] | None = None, *, caller: Key | None = None
+    ) -> None:
         self.clock = FrozenClock()
         self.watching = Watching()
         self.cache = Cache(
-            clock=self.clock, ttl=60, observers=[self.watching], credentials=credentials
+            clock=self.clock,
+            ttl=60,
+            observers=[self.watching],
+            credentials=credentials,
+            caller=caller,
         )
         self.users = self.cache.namespace("user")
         self.pages = self.cache.namespace("page")

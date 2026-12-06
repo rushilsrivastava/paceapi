@@ -7,7 +7,9 @@ checker never saw.
 import inspect
 import uuid
 from collections.abc import Sequence
+from typing import cast
 
+from paceapi.keys import Key, address_alone
 from paceapi.observe import CacheObserver
 
 _STORE_METHODS = ("read", "write", "remove", "replace")
@@ -142,6 +144,30 @@ def _written(entity: object) -> str:
         msg = f"entity must be text, a whole number or a UUID; got {entity!r}."
         raise TypeError(msg)
     return str(entity)
+
+
+def a_caller_key(given: object) -> Key | None:
+    """Refuse what cannot say who a request is from: what is no key, or goes by address.
+
+    Raises:
+        TypeError: If it is not something to call, or could name a caller
+            by an address and nothing more.
+    """
+    if given is None:
+        return None
+    if not callable(given):
+        msg = f"caller must be a key, a function that returns who a request is from; got {given!r}."
+        raise TypeError(msg)
+    key = cast("Key", given)
+    if address_alone(key):
+        msg = (
+            "caller must say who a request is from, and an address does not say who: everyone "
+            "behind it would be sent the first one's response. Use a key that names the user, "
+            "and that does not fall back to an address for whoever it names nobody for, as "
+            "first_of(..., client_ip) does."
+        )
+        raise TypeError(msg)
+    return key
 
 
 def plain_observers(observers: Sequence[CacheObserver]) -> tuple[CacheObserver, ...]:

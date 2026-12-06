@@ -471,6 +471,88 @@ def test_a_cache_told_which_headers_say_who_is_calling_keeps_a_response_for_each
     assert db.reads == ["usage of acme", "usage of globex"]
 
 
+def test_a_cache_given_a_caller_key_keeps_one_response_for_each_user() -> None:
+    db, app = Database(), FastAPI()
+    sessions = {"Bearer a1": 1, "Bearer a2": 1, "Bearer g1": 2}  # user 1 is signed in twice
+
+    # --8<-- [start:caller]
+    def current_user_id(authorization: Annotated[str | None, Header()] = None) -> int | None:
+        return sessions.get(authorization or "")  # your own sign-in: `None` for a visitor
+
+    def caller(user_id: Annotated[int | None, Depends(current_user_id)]) -> str | None:
+        return None if user_id is None else str(user_id)
+
+    # One cached copy for each user, whichever token or cookie the request carries.
+    cache = Cache(caller=caller)
+    users = cache.namespace("user", ttl=60)
+
+    @app.get("/me")
+    @users.response("profile")
+    async def me(user_id: Annotated[int | None, Depends(current_user_id)]) -> dict[str, str]:
+        if user_id is None:
+            raise HTTPException(401, "Not signed in")
+        return await db.profile_of(user_id)
+
+    # --8<-- [end:caller]
+    with TestClient(app) as client:
+        assert client.get("/me", headers={"Authorization": "Bearer a1"}).json()["name"] == "User 1"
+        again = client.get("/me", headers={"Authorization": "Bearer a2"})  # signed in again
+        assert again.headers["cache-status"].startswith(HIT)
+        assert again.headers["cache-control"] == "private"
+        theirs = client.get("/me", headers={"Authorization": "Bearer g1"})
+        assert theirs.json()["name"] == "User 2"  # not what was cached for user 1
+        assert client.get("/me").status_code == 401
+    assert db.reads == ["profile of 1", "profile of 2"]
+
+
+def test_a_caller_key_tells_apart_credentials_that_may_not_do_the_same() -> None:
+    db, app = Database(), FastAPI()
+
+    # --8<-- [start:caller-permissions]
+    @dataclass(frozen=True)
+    class Session:
+        user_id: int
+        read_only: bool = False  # an API token the user created, which may do less
+
+    sessions = {
+        "Bearer a1": Session(1),
+        "Bearer a2": Session(1),
+        "Bearer t1": Session(1, read_only=True),
+    }
+
+    def current_session(authorization: Annotated[str | None, Header()] = None) -> Session | None:
+        return sessions.get(authorization or "")
+
+    def caller(session: Annotated[Session | None, Depends(current_session)]) -> str | None:
+        if session is None:
+            return None
+        # The response depends on what the credential may do, so that is part of the name.
+        return f"{session.user_id}:{'read-only' if session.read_only else 'full'}"
+
+    accounts = Cache(caller=caller).namespace("account", ttl=60)
+
+    @app.get("/account")
+    @accounts.response("account")
+    async def account(
+        session: Annotated[Session | None, Depends(current_session)],
+    ) -> dict[str, str]:
+        if session is None:
+            raise HTTPException(401, "Not signed in")
+        profile = await db.profile_of(session.user_id)
+        return {**profile, "access": "read-only" if session.read_only else "full"}
+
+    # --8<-- [end:caller-permissions]
+    with TestClient(app) as client:
+        full = [
+            client.get("/account", headers={"Authorization": f"Bearer {t}"}) for t in ("a1", "a2")
+        ]
+        assert [each.json()["access"] for each in full] == ["full", "full"]
+        assert full[1].headers["cache-status"].startswith(HIT)
+        token = client.get("/account", headers={"Authorization": "Bearer t1"})
+        assert token.json()["access"] == "read-only"  # not what was cached for a full session
+    assert db.reads == ["profile of 1", "profile of 1"]
+
+
 def test_a_header_a_security_scheme_reads_is_cached_by_once_the_cache_is_told_of_it(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

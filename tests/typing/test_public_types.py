@@ -818,6 +818,20 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
     # Naming none leaves signed-in requests uncached: that is the default.
     assert_type(Cache(ttl=60, credentials=None), Cache)
 
+    # A key says who a request is from: one called with the request, or one for FastAPI.
+    def by_request(request: Request) -> str | None:
+        return request.headers.get("x-user")
+
+    async def by_dependency(user_id: int = 0) -> str:
+        return str(user_id)
+
+    assert_type(Cache(ttl=60, caller=by_request), Cache)
+    assert_type(Cache(ttl=60, caller=by_dependency), Cache)
+    assert_type(Cache(ttl=60, caller=RequestHeader("X-User")), Cache)
+    assert_type(Cache(ttl=60, caller=None), Cache)
+    with pytest.raises(TypeError, match="caller must be a key"):
+        Cache(ttl=60, caller="X-User")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+
     # An endpoint that is not async is run in a thread, and what is given back is async.
     @users.response("page", vary=["Accept-Language"], methods=["GET"])
     def page(request: Request) -> Response:

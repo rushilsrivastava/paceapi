@@ -95,7 +95,12 @@ def scheme_headers(connection: HTTPConnection) -> tuple[str, ...]:
 
 
 def caller(
-    request: HTTPConnection, credentials: Sequence[str], *, named: bool, unnamed: Sequence[str] = ()
+    request: HTTPConnection,
+    credentials: Sequence[str],
+    *,
+    named: bool,
+    unnamed: Sequence[str] = (),
+    by_key: str | None = None,
 ) -> Caller:
     """Work out who a request is from.
 
@@ -109,6 +114,12 @@ def caller(
     an identity or scopes that cannot be told are left out and the other
     is kept: what is known of a caller is never dropped for what is not.
 
+    A caller the cache's own key names is told apart by that name, in
+    place of what the headers carry and of the user's identity: the app
+    has said who this is, and a token is one sign-in of theirs. The scopes
+    still go with the name. Scopes that cannot be told leave nothing to
+    tell the request from one of the same caller's that is allowed more.
+
     Args:
         request: The request.
         credentials: The request headers that say who a request is from.
@@ -121,12 +132,18 @@ def caller(
             apart by itself: it is kept with a user the app's
             authentication knows, and without one nothing tells whom the
             request is from.
+        by_key: Who the cache's own key says the request is from, or
+            `None` if the cache has no such key or it named nobody.
     """
     # Which headers tell callers apart is the cache's to be told, once, and not for
     # each route to find out.
     keyed = any(name in request.headers for name in unnamed)
     carried = tuple(tuple(request.headers.getlist(name)) for name in (*credentials, *unnamed))
     by_header = any(carried)
+    if by_key is not None:
+        allowed = _scopes(request)
+        apart = None if allowed is None else ("caller", by_key, allowed)
+        return Caller(signed=True, apart=apart, by_header=by_header)
     user = signed_in_user(request)
     if user is None and not by_header:
         return Caller(signed=False, apart=(carried, None))

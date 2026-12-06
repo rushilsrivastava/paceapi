@@ -72,7 +72,7 @@ Full example: [`examples/from_fastapi_cache.py`](https://github.com/rushilsrivas
 ## Behavioral differences
 
 - **Request-based response keys:** `@ns.response` keys on method, route template, path/query params, and `vary=`—not `str()` of all endpoint arguments—so DB sessions never cause cache misses.
-- **Signed-in requests:** Requests with `Authorization` or `Cookie` are not cached on `@ns.response` routes until the cache is created with `credentials=[...]`. Each caller then gets their own cached copy, sent as `Cache-Control: private`. Pass `shared=True` where every caller gets the same response.
+- **Signed-in requests:** Requests with `Authorization` or `Cookie` are not cached on `@ns.response` routes until the cache is created with `credentials=[...]`. Each caller then gets their own cached copy, sent as `Cache-Control: private`. `Cache(caller=key)` caches one copy per user instead of one per token or cookie value. Pass `shared=True` where every caller gets the same response.
 - **Separate server and client TTLs:** `ttl=` controls server storage only; browser `Cache-Control: max-age=` is emitted only when `client_ttl=` is explicitly set.
 - **Deterministic `ETag` & full HTTP parsing:** `ETag` is content-hashed (consistent across workers, unlike Python `hash()`). `If-None-Match` supports tag lists, weak tags, and `*`; request `Cache-Control` parses multi-directive headers properly.
 - **Preserved `Response` status & headers:** Returned `JSONResponse`/`Response` instances preserve status codes and headers on cache hits. Non-2xx, `Set-Cookie`, streamed, background-task, and `no-store` responses are not cached.

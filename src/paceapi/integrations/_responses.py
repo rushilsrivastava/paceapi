@@ -2,7 +2,8 @@
 
 Nothing here needs FastAPI. The request and the response are Starlette's,
 which FastAPI hands to an endpoint that asks for them, and a plain
-Starlette endpoint is handed the request anyway.
+Starlette endpoint is handed the request anyway. Only a cache's `caller`
+key that names dependencies needs FastAPI, which resolves them.
 """
 
 import functools
@@ -16,6 +17,7 @@ from paceapi.cache._declared import Entity, Key, chosen, keyed, one_entity
 from paceapi.cache._decorators import AsyncFunction, EndpointDecorator
 from paceapi.cache._handle import Handle
 from paceapi.cache._http import cache_control
+from paceapi.integrations._caller_key import CallerKey
 from paceapi.integrations._kept_responses import Said
 from paceapi.integrations._kept_route import KeptRoute
 from paceapi.integrations._response_options import (
@@ -63,6 +65,8 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
         named=told is not None,
         shared=yes_or_no("shared", shared),
     )
+    # One response for everyone is nobody's own: who a request is from is not asked.
+    asks = None if said.shared else handle.backend.caller
 
     def decorate(given: object) -> AsyncFunction[..., object]:
         endpoint = a_function(given)
@@ -79,6 +83,7 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
             key_of=None if key is None else keyed(key, own, owner),
             keep=keep,
             said=said,
+            caller=None if asks is None else CallerKey(asks, owner),
         )
 
         @functools.wraps(endpoint)

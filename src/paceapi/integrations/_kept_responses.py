@@ -43,6 +43,11 @@ class Said:
             `credentials`. A request that carries one is signed, and
             nothing tells it from another caller's. Known for one
             request at a time: see `to`.
+        by_key: Who the cache's own key says a request is from, or
+            `None` where the cache has no such key or it named nobody.
+            A caller it names has their responses told apart by that
+            name, and not by what the credential headers carry. Known
+            for one request at a time.
     """
 
     cache_control: str | None
@@ -55,11 +60,12 @@ class Said:
     shared: bool
     decided: bool = False
     unnamed: tuple[str, ...] = ()
+    by_key: str | None = None
 
     @property
     def told_apart_by(self) -> tuple[str, ...]:
         """The request headers that tell one kept response of the route from another."""
-        if self.shared:
+        if self.shared or self.by_key is not None:
             return self.varying
         return (*self.varying, *self.credentials, *self.unnamed)
 
@@ -80,7 +86,13 @@ class Said:
         """Who a request is from, unless that was seen to before the route."""
         if self.decided:
             return NOBODY
-        return caller(request, self.credentials, named=self.named, unnamed=self.unnamed)
+        return caller(
+            request,
+            self.credentials,
+            named=self.named,
+            unnamed=self.unnamed,
+            by_key=self.by_key,
+        )
 
 
 _NOT_KEPT: Final = frozenset(

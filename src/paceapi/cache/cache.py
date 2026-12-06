@@ -8,6 +8,7 @@ from paceapi._headers import names_of_headers
 from paceapi.cache._backend import Backend
 from paceapi.cache._checks import (
     a_cache_store,
+    a_caller_key,
     a_serializer,
     an_instance,
     named,
@@ -21,6 +22,7 @@ from paceapi.cache._values import Keeping, fraction, lifetime, seconds
 from paceapi.cache.namespace import Namespace
 from paceapi.cache.serializers import JSONSerializer, Serializer
 from paceapi.clock import Clock
+from paceapi.keys import Key
 from paceapi.observe import CacheObserver
 from paceapi.stores._names import part
 from paceapi.stores.caching import CacheStore
@@ -134,12 +136,32 @@ class Cache:
             calling whether or not it is listed: a request that carries
             it is not cached unless the list names that header, or the
             request is from such an authenticated user.
+        caller: A [key][paceapi.keys.Key] that returns who a request is
+            from, such as the signed-in user's ID as text. With one, a
+            route cached with
+            [`response`][paceapi.cache.namespace.Namespace.response]
+            stores one copy for each caller the key names, whichever
+            token or cookie the request carries, so a user who signs in
+            again is still sent their cached copy. Every request the key
+            returns the same text for is sent the same copy: include in
+            the text whatever else changes what the caller may be sent,
+            such as the permissions of the credential. A key that
+            declares FastAPI dependencies is resolved by FastAPI, and can
+            share the app's own sign-in dependency. Any other key is
+            called with the request. For a request the key returns `None`
+            or blank text for, the cache behaves as it does without
+            `caller`, so return `None` only for a request that is not
+            signed in. A route cached with `shared=True` and
+            [`ResponseCacheMiddleware`][paceapi.integrations.starlette.ResponseCacheMiddleware]
+            do not call the key.
 
     Raises:
         TypeError: If the store or the serializer is a class instead of
             an instance or is not a valid cache store or serializer, an
             observer's methods are async, `credentials` is neither `None`
-            nor a list of header names, or an argument has the wrong type.
+            nor a list of header names, `caller` is not a key or is one
+            that can identify a caller by client address alone, or an
+            argument has the wrong type.
         ValueError: If a duration is not greater than zero and finite, the
             prefix or the release is empty, the jitter is not at least 0
             and less than 1, or `credentials` holds something that could
@@ -162,6 +184,7 @@ class Cache:
         enabled: bool = True,
         observers: Sequence[CacheObserver] = (),
         credentials: Sequence[str] | None = None,
+        caller: Key | None = None,
     ) -> None:
         an_instance("store", store)
         self._ttl = None if ttl is None else lifetime(ttl)
@@ -185,6 +208,7 @@ class Cache:
             credentials=(
                 None if credentials is None else names_of_headers("credentials", credentials)
             ),
+            caller=a_caller_key(caller),
         )
 
     @property
