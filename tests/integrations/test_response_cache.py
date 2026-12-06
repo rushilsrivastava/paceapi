@@ -151,6 +151,36 @@ def test_with_nobody_to_keep_it_for_nothing_is_kept() -> None:
     assert kept.watching.told == ["skip", "skip", "miss", "set", "hit"]
 
 
+@pytest.mark.parametrize(
+    "path", ["/users/%20", "/users/%20%09%20", "/found?user_id=", "/found?user_id=%20"]
+)
+def test_a_blank_entity_is_nobody_to_keep_it_for_either(path: str) -> None:
+    # Whoever sends a request chooses its path and its query. A space there is theirs to
+    # be answered for by the endpoint, and not an error of the app's.
+    kept, app = Kept(), FastAPI()
+
+    def whose(user_id: str) -> str:
+        return user_id
+
+    @app.get("/users/{user_id}")
+    @kept.users.response("public", entity="user_id")
+    async def public(user_id: str) -> int:
+        return kept.called()
+
+    @app.get("/found")
+    @kept.users.response("found", entity=whose)
+    async def found(user_id: str) -> int:
+        return kept.called()
+
+    with TestClient(app) as client:
+        assert client.get(path).json() == 1
+        again = client.get(path)
+        assert (again.status_code, again.json()) == (200, 2)
+        assert again.headers["cache-status"] == BYPASSED
+    assert kept.watching.told == ["skip", "skip"]
+    assert [event.entity for event in kept.watching.events] == [None, None]
+
+
 def test_a_response_is_told_by_its_route_its_path_and_its_query() -> None:
     kept, app = Kept(), FastAPI()
     router = APIRouter()

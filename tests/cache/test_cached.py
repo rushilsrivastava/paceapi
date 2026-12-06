@@ -2,6 +2,7 @@
 
 import asyncio
 import dataclasses
+import enum
 import functools
 import inspect
 import sys
@@ -243,6 +244,66 @@ async def test_a_call_with_no_scope_skips_the_cache_and_shares_nothing() -> None
     assert calls == ["one stranger", "another", "another"]
     assert listening.told == [("user", None, "greeting", "skip")] * 3
     assert await store.sweep("pace:c:") == 0
+
+
+@pytest.mark.parametrize("blank", ["", " ", "\t \n"])
+async def test_a_call_with_a_blank_scope_skips_the_cache_as_one_with_none_does(blank: str) -> None:
+    # An ID that came in with a request can be a space. That is nobody, and not an error.
+    listening = Listening()
+    store = MemoryStore()
+    users = Cache(store, ttl=60, observers=[listening]).namespace("user")
+    calls: list[str] = []
+
+    @users.cached("orders", entity="user_id")
+    async def orders(user_id: str) -> str:
+        calls.append(user_id)
+        return f"orders of {user_id!r}"
+
+    assert await orders(blank) == f"orders of {blank!r}"
+    assert await orders(blank) == f"orders of {blank!r}"
+    assert calls == [blank, blank]
+    assert listening.told == [("user", None, "orders", "skip")] * 2
+    assert await store.sweep("pace:c:") == 0
+    assert await orders(" ada ") == "orders of ' ada '"  # text with spaces around it is someone
+    assert await orders(" ada ") == "orders of ' ada '"
+    assert calls == [blank, blank, " ada "]
+    assert {entity for _, entity, _, _ in listening.told[2:]} == {" ada "}  # spaces and all
+
+
+class Region(str, enum.Enum):  # noqa: UP042 - a StrEnum is written out as its value
+    """Text whose member is written out by its name: `str(Region.UNSET)` is `"Region.UNSET"`."""
+
+    UNSET = ""
+
+
+class Unwritten(str):
+    """Text that is written out as a space, whatever it holds."""
+
+    __slots__ = ()
+
+    def __str__(self) -> str:
+        return " "
+
+
+async def test_an_entity_is_blank_when_the_text_it_is_kept_under_is() -> None:
+    # A value is kept under what `str()` makes of its entity. That text says whether a
+    # call is about nobody, and not what a subclass of `str` holds besides.
+    listening = Listening()
+    users = Cache(ttl=60, observers=[listening]).namespace("user")
+    calls: list[str] = []
+
+    @users.cached("orders", entity="region")
+    async def orders(region: str) -> int:
+        calls.append(region)
+        return len(calls)
+
+    assert [await orders(Region.UNSET) for _ in range(2)] == [1, 1]
+    await users.entity(Region.UNSET).invalidate("orders")  # the handle names the same entity
+    assert await orders(Region.UNSET) == 2
+    assert {entity for _, entity, _, _ in listening.told} == {"Region.UNSET"}
+    listening.told.clear()
+    assert [await orders(Unwritten("ada")) for _ in range(2)] == [3, 4]
+    assert listening.told == [("user", None, "orders", "skip")] * 2
 
 
 async def test_on_a_handle_with_a_scope_the_values_belong_to_that_entity() -> None:

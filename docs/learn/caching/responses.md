@@ -41,7 +41,7 @@ A cached response is never sent to a caller it was not made for. A request is si
     - **Starlette authentication:** `AuthenticationMiddleware` has authenticated the request and the user's `identity` is a string, an integer or a UUID. No `credentials=` is needed. The identity and the request's scopes (`request.auth.scopes`) are part of the key, in addition to the credential headers.
 - **`shared=True`:** One copy for every caller the route's dependencies admit. Use it when the response is the same for everyone.
 - **`Cache-Control: private`:** Sent on every response the endpoint returns to a signed-in request, on either kind of route and whether or not it was cached, so shared proxies and CDNs do not store it. An endpoint's own `Cache-Control: public` is removed from such a response (logged once per route). Two paths are not covered and are sent as they are: an `HTTPException` the endpoint raises, and a request whose method is not in `methods=`.
-- **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None`, the cache is bypassed. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
+- **`entity=`:** Names what the response is about (a parameter name or a callable over endpoint parameters) and enables `users.entity(id).invalidate()`. It does not affect who may be sent the response. If `entity=` evaluates to `None` or to blank text (a path parameter of `%20`, an empty query parameter), the cache is bypassed and the endpoint answers. A parameter named by `entity=` must be annotated `str`, `int`, or `UUID`; pass a callable for anything else (`entity=lambda user: user.id`).
 
 To cache a copy per caller, name the headers your callers sign in with when you create the cache:
 
@@ -146,7 +146,7 @@ Responses are cached for the namespace's TTL unless the route passes `ttl=`:
 | `paceapi; fwd=miss; stored` | Computed by endpoint and stored |
 | `paceapi; fwd=miss` | Computed by endpoint, not cacheable |
 | `paceapi; fwd=request; stored` | Recomputed due to client `no-cache` and stored |
-| `paceapi; fwd=bypass` | Cache skipped (e.g., client `no-store`, `entity=` evaluated to `None`, or a signed-in request whose caller the cache does not know) |
+| `paceapi; fwd=bypass` | Cache skipped (e.g., client `no-store`, `entity=` evaluated to `None` or blank text, or a signed-in request whose caller the cache does not know) |
 
 ## Client cache directives
 

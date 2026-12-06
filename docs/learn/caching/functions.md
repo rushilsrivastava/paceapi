@@ -25,7 +25,7 @@ Any parameter omitted from `key=` is excluded from the cache key.
 
 Pass `entity=` (a parameter name or a callable over the function's parameters) to associate entries with an entity so `users.entity(42).invalidate()` invalidates all cached functions for that entity.
 
-If `entity=` evaluates to `None`, the cache is bypassed (neither read nor written) so calls without an entity never collide under a placeholder. Omit `entity=` entirely for global values that belong to no entity.
+If `entity=` evaluates to `None` or to blank text, the cache is bypassed (neither read nor written) so calls without an entity never collide under a placeholder. Omit `entity=` entirely for global values that belong to no entity.
 
 ## Return types and strictness
 

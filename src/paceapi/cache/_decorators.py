@@ -11,7 +11,7 @@ from collections.abc import Callable, Coroutine
 from typing import Never, Protocol, cast, overload
 
 from paceapi._signatures import evaluated, unread
-from paceapi.cache._checks import entity_text, named, yes_or_no
+from paceapi.cache._checks import entity_or_nobody, named, yes_or_no
 from paceapi.cache._declared import (
     Entity,
     Key,
@@ -88,13 +88,13 @@ def cached[**P, T](  # noqa: PLR0913 - each option is independent and keyword-on
             given = arguments(signature, args, kwargs)
             target = handle
             if entity_of is not None:
-                entity = entity_of(given)
+                entity = entity_or_nobody(entity_of(given))
                 if entity is None:
                     # Nobody to keep it for. Kept under a placeholder, it would be
                     # handed to the next caller who has no entity either.
                     handle.backend.tell((handle.name, None, resource), "skip")
                     return await function(*args, **kwargs)
-                target = handle.narrowed(entity_text(entity))
+                target = handle.narrowed(entity)
             where = target.place(resource, itself, key_of(given))
             made = await target.get_or_make(where, codec, times, lambda: function(*args, **kwargs))
             return cast("T", made)
@@ -151,8 +151,8 @@ def invalidates[**P, T](
             # would have made its change and nothing would be invalidated.
             target: Handle | None = handle
             if entity_of is not None:
-                entity = entity_of(arguments(signature, args, kwargs))
-                target = None if entity is None else handle.narrowed(entity_text(entity))
+                entity = entity_or_nobody(entity_of(arguments(signature, args, kwargs)))
+                target = None if entity is None else handle.narrowed(entity)
             result = await function(*args, **kwargs)
             if target is None:
                 # Whatever a call with no entity read was never kept either.

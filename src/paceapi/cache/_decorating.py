@@ -65,8 +65,9 @@ class Decorating:
                 namespace.
             entity: The entity a call's value belongs to: the name of a
                 parameter, or a callable over the parameters it names. If
-                it returns `None`, the call bypasses the cache: nothing is
-                read or stored, and observers are notified of a `skip`.
+                it returns `None` or blank text, the call bypasses the
+                cache: nothing is read or stored, and observers are
+                notified of a `skip`.
                 Omit it on a handle that already has an entity, and for
                 values that belong to no entity.
             key: What the cache key is built from, when it is not every
@@ -212,7 +213,8 @@ class Decorating:
                 parameter, or a callable over endpoint parameters, as for
                 [`cached`][paceapi.cache.namespace.Namespace.cached]. It
                 does not decide who may be sent the response. A request
-                for which it returns `None` bypasses the cache.
+                for which it returns `None` or blank text, as a path
+                parameter of spaces is, bypasses the cache.
             key: Additional parts of the cache key, taken from the
                 endpoint's arguments: parameter names, or a callable over
                 endpoint parameters.
@@ -280,8 +282,8 @@ class Decorating:
                 entity.
             entity: The entity the call was about, as for
                 [`cached`][paceapi.cache.namespace.Namespace.cached]. If
-                it returns `None`, nothing is invalidated and observers
-                are notified of a `skip`.
+                it returns `None` or blank text, nothing is invalidated
+                and observers are notified of a `skip`.
 
         Raises:
             TypeError: At decoration time, if the function is not async,

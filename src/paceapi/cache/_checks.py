@@ -116,10 +116,32 @@ def entity_text(entity: object) -> str:
         TypeError: If it is not text, a whole number or a UUID.
         ValueError: If it is empty.
     """
+    return named("entity", _written(entity))
+
+
+def entity_or_nobody(entity: object) -> str | None:
+    """The entity a call is about, as text, or `None` for a call that is about nobody.
+
+    What picks a call's entity out of its arguments gives `None` for
+    nobody. Text that is empty or blank is nobody too: an ID that came in
+    with a request is whatever its sender wrote, and a space there is not
+    an error of the app's. The text is what the entity is kept under, as
+    `entity_text` makes it.
+
+    Raises:
+        TypeError: If it is not text, a whole number or a UUID.
+    """
+    if entity is None:
+        return None
+    text = _written(entity)
+    return text if text.strip() else None
+
+
+def _written(entity: object) -> str:
     if isinstance(entity, bool) or not isinstance(entity, (str, int, uuid.UUID)):
         msg = f"entity must be text, a whole number or a UUID; got {entity!r}."
         raise TypeError(msg)
-    return named("entity", str(entity))
+    return str(entity)
 
 
 def plain_observers(observers: Sequence[CacheObserver]) -> tuple[CacheObserver, ...]:
