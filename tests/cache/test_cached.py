@@ -245,6 +245,29 @@ async def test_a_call_with_no_scope_skips_the_cache_and_shares_nothing() -> None
     assert await store.sweep("pace:c:") == 0
 
 
+@pytest.mark.parametrize("blank", ["", " ", "\t \n"])
+async def test_a_call_with_a_blank_scope_skips_the_cache_as_one_with_none_does(blank: str) -> None:
+    # An ID that came in with a request can be a space. That is nobody, and not an error.
+    listening = Listening()
+    store = MemoryStore()
+    users = Cache(store, ttl=60, observers=[listening]).namespace("user")
+    calls: list[str] = []
+
+    @users.cached("orders", entity="user_id")
+    async def orders(user_id: str) -> str:
+        calls.append(user_id)
+        return f"orders of {user_id!r}"
+
+    assert await orders(blank) == f"orders of {blank!r}"
+    assert await orders(blank) == f"orders of {blank!r}"
+    assert calls == [blank, blank]
+    assert listening.told == [("user", None, "orders", "skip")] * 2
+    assert await store.sweep("pace:c:") == 0
+    assert await orders(" ada ") == "orders of ' ada '"  # text with spaces around it is someone
+    assert await orders(" ada ") == "orders of ' ada '"
+    assert calls == [blank, blank, " ada "]
+
+
 async def test_on_a_handle_with_a_scope_the_values_belong_to_that_entity() -> None:
     users = Cache(ttl=60).namespace("user")
     calls: list[str] = []

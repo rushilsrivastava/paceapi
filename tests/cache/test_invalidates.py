@@ -141,6 +141,27 @@ async def test_a_call_with_no_scope_has_nothing_of_its_own_to_invalidate() -> No
     assert len(await left(users)) == 4
 
 
+@pytest.mark.parametrize("blank", ["", " ", "\t \n"])
+async def test_a_call_with_a_blank_scope_has_nothing_to_invalidate_either(blank: str) -> None:
+    # Nothing is ever kept for a blank entity, so the function runs and nothing is owed.
+    listening = Listening()
+    users = Cache(ttl=60, observers=[listening]).namespace("user")
+    await filled(users)
+    listening.outcomes.clear()
+    done: list[str] = []
+
+    @users.invalidates("profile", entity="user_id")
+    async def rename(user_id: str) -> str:
+        done.append(user_id)
+        return "done"
+
+    assert await rename(blank) == "done"
+    assert done == [blank]
+    assert listening.outcomes == ["skip"]
+    listening.outcomes.clear()
+    assert len(await left(users)) == 4
+
+
 async def test_the_wrapper_is_the_function_to_anyone_who_looks() -> None:
     users = Cache(ttl=60).namespace("user")
 

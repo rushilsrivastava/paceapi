@@ -13,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from paceapi._logs import say
-from paceapi.cache._checks import entity_text
+from paceapi.cache._checks import entity_or_nobody
 from paceapi.cache._declared import Chosen
 from paceapi.cache._handle import Handle
 from paceapi.cache._http import Come, asked, cache_status, not_modified
@@ -239,7 +239,8 @@ class KeptRoute:
 
         That is a signed request that nothing tells from another caller's,
         on a route that keeps each caller's own while the cache is `on`;
-        and one that is about nobody, on a route with an entity.
+        and one that is about nobody, on a route with an entity: its
+        entity is `None`, or blank text.
         """
         about = (self._handle.name, None, self._resource)
         if on and not said.shared and said.caller(request).apart is None:
@@ -249,12 +250,12 @@ class KeptRoute:
             return None
         if self._entity_of is None:
             return self._handle
-        entity = self._entity_of(given)
+        entity = entity_or_nobody(self._entity_of(given))
         if entity is None:
             # Kept under a placeholder, it would be sent to the next caller with no entity.
             self._handle.backend.tell(about, "skip")
             return None
-        return self._handle.narrowed(entity_text(entity))
+        return self._handle.narrowed(entity)
 
     def _tell_why(self, said: Said, request: Request) -> None:
         if self._told_why:

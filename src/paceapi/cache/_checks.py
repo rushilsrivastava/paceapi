@@ -122,6 +122,22 @@ def entity_text(entity: object) -> str:
     return named("entity", str(entity))
 
 
+def entity_or_nobody(entity: object) -> str | None:
+    """The entity a call is about, as text, or `None` for a call that is about nobody.
+
+    What picks a call's entity out of its arguments gives `None` for
+    nobody. Text that is empty or blank is nobody too: an ID that came in
+    with a request is whatever its sender wrote, and a space there is not
+    an error of the app's.
+
+    Raises:
+        TypeError: If it is not text, a whole number or a UUID.
+    """
+    if entity is None or (isinstance(entity, str) and not entity.strip()):
+        return None
+    return entity_text(entity)
+
+
 def plain_observers(observers: Sequence[CacheObserver]) -> tuple[CacheObserver, ...]:
     """Refuse an observer whose methods are async, which would never run.
 
