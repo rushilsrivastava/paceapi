@@ -24,11 +24,17 @@ class Caller(NamedTuple):
         by_header: Whether the request carries a credential header. One
             that carries none is known by its user alone, which a cache
             further on cannot see: it tells requests apart by headers.
+        user: The user the app's authentication has for a request whose
+            caller the cache's own key names, with what identifies that
+            user. It tells no kept response from another, as the name
+            does that. It is here to be seen unchanged when a response
+            is kept.
     """
 
     signed: bool
     apart: tuple[object, ...] | None
     by_header: bool = False
+    user: object = None
 
 
 NOBODY: Final = Caller(signed=False, apart=())
@@ -95,7 +101,12 @@ def scheme_headers(connection: HTTPConnection) -> tuple[str, ...]:
 
 
 def caller(
-    request: HTTPConnection, credentials: Sequence[str], *, named: bool, unnamed: Sequence[str] = ()
+    request: HTTPConnection,
+    credentials: Sequence[str],
+    *,
+    named: bool,
+    unnamed: Sequence[str] = (),
+    by_key: str | None = None,
 ) -> Caller:
     """Work out who a request is from.
 
@@ -109,6 +120,14 @@ def caller(
     an identity or scopes that cannot be told are left out and the other
     is kept: what is known of a caller is never dropped for what is not.
 
+    A caller the cache's own key names is told apart by that name, in
+    place of what the headers carry and of the user's identity: the app
+    has said who this is, and a token is one sign-in of theirs. The scopes
+    still go with the name. Scopes that cannot be told leave nothing to
+    tell the request from one of the same caller's that is allowed more.
+    The user is noted beside the name, so that a request signed in or out
+    while its endpoint ran is seen to be.
+
     Args:
         request: The request.
         credentials: The request headers that say who a request is from.
@@ -121,12 +140,22 @@ def caller(
             apart by itself: it is kept with a user the app's
             authentication knows, and without one nothing tells whom the
             request is from.
+        by_key: Who the cache's own key says the request is from, or
+            `None` if the cache has no such key or it named nobody.
     """
     # Which headers tell callers apart is the cache's to be told, once, and not for
     # each route to find out.
     keyed = any(name in request.headers for name in unnamed)
     carried = tuple(tuple(request.headers.getlist(name)) for name in (*credentials, *unnamed))
     by_header = any(carried)
+    if by_key is not None:
+        allowed = _scopes(request)
+        apart = None if allowed is None else ("caller", by_key, allowed)
+        seen = signed_in_user(request)
+        # The user and what identifies it: an endpoint may put another in its place, or
+        # change the one that is there.
+        known = None if seen is None else (seen, _identity(seen))
+        return Caller(signed=True, apart=apart, by_header=by_header, user=known)
     user = signed_in_user(request)
     if user is None and not by_header:
         return Caller(signed=False, apart=(carried, None))

@@ -34,6 +34,36 @@ def takes_one_connection(key: Callable[..., object]) -> bool:
     return _may_be_a_connection(first.annotation)
 
 
+def declares_one_connection(key: Callable[..., object]) -> bool:
+    """Whether a callable says that it takes a connection and nothing more.
+
+    It has one parameter, with no default, and that parameter's annotation
+    was read and is `HTTPConnection` or a class of one, as `Request` is.
+    `takes_one_connection` gives the benefit of the doubt to a parameter
+    with no annotation, and to one whose annotation could not be read.
+    This does not: it is for whatever chooses between calling a key with
+    the connection and leaving it to FastAPI, where a wrong guess hands a
+    key the connection in place of the value it was written to take.
+
+    Raises:
+        TypeError: If it is not something that can be called.
+        ValueError: If it has no signature to read.
+    """
+    # A dependency that yields is FastAPI's to run and to clean up after.
+    if inspect.isasyncgenfunction(key) or inspect.isgeneratorfunction(key):
+        return False
+    parameters = list(evaluated(key).parameters.values())
+    if len(parameters) != 1 or parameters[0].default is not inspect.Parameter.empty:
+        return False
+    annotation: object = parameters[0].annotation
+    positional = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    return (
+        parameters[0].kind in positional
+        and isinstance(annotation, type)
+        and issubclass(annotation, HTTPConnection)
+    )
+
+
 def evaluated(function: Callable[..., object]) -> inspect.Signature:
     """A function's signature, with its annotations as objects where they can be read.
 

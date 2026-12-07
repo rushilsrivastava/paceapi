@@ -21,6 +21,7 @@ from paceapi.cache._kept import Kept, KeptResponses
 from paceapi.cache._keys import arguments
 from paceapi.cache._names import Place
 from paceapi.cache._values import Codec
+from paceapi.integrations._caller_key import CallerKey
 from paceapi.integrations._callers import NOBODY, Caller
 from paceapi.integrations._endpoints import is_async_endpoint
 from paceapi.integrations._hidden import Hidden
@@ -86,6 +87,7 @@ class KeptRoute:
         key_of: Callable[[dict[str, object]], str] | None,
         keep: float,
         said: Said,
+        caller: CallerKey | None = None,
     ) -> None:
         self._handle = handle
         self._resource = resource
@@ -93,7 +95,8 @@ class KeptRoute:
         self._is_async = is_async_endpoint(endpoint)
         self._own = own
         self._owner = owner
-        self.hidden = Hidden(endpoint)
+        self._caller = caller
+        self.hidden = Hidden(endpoint, () if caller is None else caller.parameters)
         self._entity_of = entity_of
         self._key_of = key_of
         self._keep = keep
@@ -106,6 +109,8 @@ class KeptRoute:
     async def answer(self, args: tuple[object, ...], kwargs: dict[str, object]) -> object:
         """Answer one request: with what is kept, or with what the endpoint makes of it."""
         request, out = self.hidden.taken(args, kwargs)
+        if self._caller is not None:
+            await self._caller.ask(request, kwargs)
         if request.method not in self._said.allowed:
             return await self._call(args, kwargs)
         kept, asking = await self.look(request, out, arguments(self._own, args, kwargs))
@@ -133,7 +138,7 @@ class KeptRoute:
         # Read once. Read again further on, it may have been turned on meanwhile, and a
         # caller taken as known while it was off would then be kept for.
         on = self._handle.backend.enabled
-        said = self._said.to(request)
+        said = self._to(request)
         target = self._for(request, given, said, on=on)
         if target is not None and not on:
             # The cache is off: the endpoint answers, as for a request nothing is kept for.
@@ -187,7 +192,7 @@ class KeptRoute:
         """
         if asking.target is None or asking.where is None:
             return self._passed_on(made, out, request, asking.come)
-        who, said = asking.who, self._said.to(request)
+        who, said = asking.who, self._to(request)
         if not said.shared and said.caller(request) != who:
             # Signed in, or out, while the endpoint ran. Where the response would be kept
             # was settled before, for who the request was from then: it is not theirs.
@@ -232,6 +237,13 @@ class KeptRoute:
         mine = [pair for pair in mine if pair not in kept.headers]
         return self._sent(kept, request, mine, asking.come, stored=stored, made=sending)
 
+    def _to(self, request: Request) -> Said:
+        """What the route says of its responses to one request, and whom its cache's key named."""
+        said = self._said.to(request)
+        if self._caller is None:
+            return said
+        return replace(said, by_key=self._caller.named(request))
+
     def _for(
         self, request: Request, given: dict[str, object], said: Said, *, on: bool
     ) -> Handle | None:
@@ -262,7 +274,16 @@ class KeptRoute:
             return
         self._told_why = True
         carried = [name for name in said.unnamed if name in request.headers]
-        if carried:
+        if said.by_key is not None:
+            say(
+                logging.WARNING,
+                "%s(): a request was not cached. The cache's caller= key named who it is "
+                "from, and the scopes Starlette's AuthenticationMiddleware gave the request "
+                "are not strings, so the cache cannot tell what the request is allowed. Use "
+                "scopes that are strings. This is logged once for each route.",
+                self._owner,
+            )
+        elif carried:
             say(
                 logging.WARNING,
                 "%s(): a request that carries %s was not cached. A security scheme of the "
@@ -292,7 +313,7 @@ class KeptRoute:
         self, response: Response, request: Request, status: str, tag: str | None
     ) -> Response:
         """Put on a response what the route says of it, for the request it answers."""
-        said = self._said.to(request)
+        said = self._to(request)
         who = said.caller(request)
         signed = who.signed
         if signed and not self._told_public and says_public(response):

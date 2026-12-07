@@ -27,6 +27,9 @@ class Hidden:
     out of the call again before the endpoint sees it. They never reach
     the OpenAPI document.
 
+    What else the wrapper is to say it takes, `also`, is added the same
+    way. Whoever asked for it takes it out of the call.
+
     The endpoint's own annotations are evaluated here, where they were
     written. FastAPI before 0.117 reads text annotations against the
     module of the function it is handed, which is the wrapper's.
@@ -35,7 +38,9 @@ class Hidden:
         signature: What the wrapper says it takes.
     """
 
-    def __init__(self, endpoint: Callable[..., object]) -> None:
+    def __init__(
+        self, endpoint: Callable[..., object], also: Sequence[inspect.Parameter] = ()
+    ) -> None:
         own = evaluated(endpoint)
         parameters = list(own.parameters.values())
         self._name: str = getattr(endpoint, "__name__", type(endpoint).__name__)
@@ -51,7 +56,7 @@ class Hidden:
         ]
         rest = [each for each in parameters if each.kind is inspect.Parameter.VAR_KEYWORD]
         first = [each for each in parameters if each.kind is not inspect.Parameter.VAR_KEYWORD]
-        self.signature: inspect.Signature = own.replace(parameters=[*first, *added, *rest])
+        self.signature: inspect.Signature = own.replace(parameters=[*first, *added, *also, *rest])
 
     def taken(
         self, args: Sequence[object], kwargs: dict[str, object]

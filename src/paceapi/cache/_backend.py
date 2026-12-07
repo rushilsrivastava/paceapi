@@ -13,6 +13,7 @@ from paceapi.cache._names import Place, cache_token
 from paceapi.cache._switch import Switch
 from paceapi.cache._told import Told
 from paceapi.clock import Clock
+from paceapi.keys import Key
 from paceapi.observe import CacheErrorSource, CacheObserver, CacheOperation, CacheOutcome
 from paceapi.stores.caching import CacheStore, SweepingStore
 
@@ -47,6 +48,8 @@ class Backend:
             already escaped.
         credentials: The request headers that say who a request is from,
             or `None` if the cache was told of none.
+        caller: The key that says who a request is from, or `None` if
+            the cache was given none.
         flight: What makes a missing value be loaded once for everyone who
             asks for it at the same moment.
         locks: The store's locks, for values made once across processes.
@@ -67,8 +70,10 @@ class Backend:
         lock_wait: float = 5.0,
         enabled: bool = True,
         credentials: Sequence[str] | None = None,
+        caller: Key | None = None,
     ) -> None:
         self._store = store
+        self.caller: Key | None = caller
         self.credentials: tuple[str, ...] | None = (
             None if credentials is None else tuple(credentials)
         )

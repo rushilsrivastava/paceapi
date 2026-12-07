@@ -7,7 +7,9 @@ checker never saw.
 import inspect
 import uuid
 from collections.abc import Sequence
+from typing import cast
 
+from paceapi.keys import Key, address_alone, authenticated_user, parts
 from paceapi.observe import CacheObserver
 
 _STORE_METHODS = ("read", "write", "remove", "replace")
@@ -142,6 +144,39 @@ def _written(entity: object) -> str:
         msg = f"entity must be text, a whole number or a UUID; got {entity!r}."
         raise TypeError(msg)
     return str(entity)
+
+
+def a_caller_key(given: object) -> Key | None:
+    """Refuse what cannot say who a request is from.
+
+    Raises:
+        TypeError: If it is not something to call, could name a caller by
+            an address and nothing more, or is `authenticated_user`, which
+            names a user by a display name where it finds no identity.
+    """
+    if given is None:
+        return None
+    if not callable(given):
+        msg = f"caller must be a key, a function that returns who a request is from; got {given!r}."
+        raise TypeError(msg)
+    key = cast("Key", given)
+    if address_alone(key):
+        msg = (
+            "caller must say who a request is from, and an address does not say who: everyone "
+            "behind it would be sent the first one's response. Use a key that names the user, "
+            "and that does not fall back to an address for whoever it names nobody for, as "
+            "first_of(..., client_ip) does."
+        )
+        raise TypeError(msg)
+    if any(part is authenticated_user for part in parts(key)):
+        msg = (
+            "caller cannot be authenticated_user: it names a user by `display_name` when the "
+            "user's class has no `identity`, and two users may share a display name. Use a "
+            "key of your own that returns what identifies one user and no other, such as the "
+            "ID your sign-in gives."
+        )
+        raise TypeError(msg)
+    return key
 
 
 def plain_observers(observers: Sequence[CacheObserver]) -> tuple[CacheObserver, ...]:
