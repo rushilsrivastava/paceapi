@@ -477,6 +477,7 @@ def from_a_dependency_of_the_apps_own_kind(
         # An object that is called, and a function with an argument filled in, are read
         # against the module they were written in as well.
         (postponed_keys.by_header, True),
+        (postponed_keys.by_header_watched, True),
         (postponed_keys.by_a_header_given_before, True),
         # Any other text says nothing of what it names: the connection under another name,
         # or what FastAPI was meant to fill in. Called with the connection, the second
