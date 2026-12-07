@@ -1,5 +1,6 @@
 """Reading a function's signature to see how it means to be called."""
 
+import functools
 import importlib
 import inspect
 from collections.abc import Callable
@@ -25,6 +26,10 @@ def takes_one_connection(key: Callable[..., object]) -> bool:
     it only where the annotation's text names it: any other text may be
     what FastAPI was to fill in, and a function called with the connection
     in place of that would name every caller by the connection.
+
+    A parameter after it has a default, and an annotation that was read.
+    One that was not may hold the `Depends(...)` that FastAPI was to fill
+    the parameter in by, and the function would see its default instead.
     """
     # A dependency that yields is FastAPI's to run and to clean up after.
     if inspect.isasyncgenfunction(key) or inspect.isgeneratorfunction(key):
@@ -38,7 +43,10 @@ def takes_one_connection(key: Callable[..., object]) -> bool:
         return False
     first, *rest = parameters
     by_name_only = (inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.VAR_KEYWORD)
-    if first.kind in by_name_only or any(_is_required(parameter) for parameter in rest):
+    if first.kind in by_name_only or any(
+        _is_required(parameter) or isinstance(_behind(parameter.annotation), str)
+        for parameter in rest
+    ):
         return False
     return _may_be_a_connection(first.annotation)
 
@@ -79,7 +87,8 @@ def unread_annotations(function: Callable[..., object]) -> list[str]:
         parameters = evaluated(function).parameters.values()
     except (TypeError, ValueError):
         return []
-    return [each.annotation for each in parameters if isinstance(each.annotation, str)]
+    behind = (_behind(each.annotation) for each in parameters)
+    return [text for text in behind if isinstance(text, str)]
 
 
 def evaluated(function: Callable[..., object]) -> inspect.Signature:
@@ -100,7 +109,7 @@ def evaluated(function: Callable[..., object]) -> inspect.Signature:
         signature = unread(function)
     # One of them could not be read: most often a name that exists only for the type
     # checker. Each of the others is still read, where it was written.
-    names: dict[str, object] = getattr(inspect.unwrap(function), "__globals__", {})
+    names = _names(function)
     return signature.replace(
         parameters=[
             each.replace(annotation=_read(each.annotation, names))
@@ -132,6 +141,16 @@ def unread(function: Callable[..., object]) -> inspect.Signature:
         return read(function)
 
 
+def _names(function: Callable[..., object]) -> dict[str, object]:
+    """The names a callable's annotations are read against: those of the module it is in."""
+    inner: object = inspect.unwrap(function)
+    while isinstance(inner, functools.partial):  # a function with arguments filled in
+        inner = inspect.unwrap(cast("Callable[..., object]", inner.func))
+    if not hasattr(inner, "__globals__"):  # an object that is called: its class says how
+        inner = type(inner).__call__
+    return getattr(inner, "__globals__", {})
+
+
 def _read(annotation: object, names: dict[str, object]) -> object:
     """One annotation as an object, or as its text if it cannot be read."""
     # A reference to a name that was not there, as Python 3.14 leaves it, is that name.
@@ -146,7 +165,7 @@ def _read(annotation: object, names: dict[str, object]) -> object:
 
 def _is_injected(parameter: inspect.Parameter) -> bool:
     """Whether FastAPI is meant to fill a parameter in: `= Depends(...)`, `Header()` and so on."""
-    annotation: object = parameter.annotation
+    annotation = _behind(parameter.annotation)
     notes = get_args(annotation)[1:] if get_origin(annotation) is Annotated else ()
     marks: tuple[object, ...] = (parameter.default, *notes)
     # By where its class comes from, and the classes that one is made from: an app may
@@ -156,6 +175,21 @@ def _is_injected(parameter: inspect.Parameter) -> bool:
         for mark in marks
         for kind in type(mark).__mro__
     )
+
+
+def _behind(annotation: object) -> object:
+    """What a `type` alias stands for, or the annotation itself if it is not one.
+
+    FastAPI looks behind an alias, once, for what it is to fill in. The
+    alias's name, as text, if what it stands for cannot be read.
+    """
+    # By its name: `typing_extensions` has a kind of its own, which FastAPI reads too.
+    if type(annotation).__name__ != "TypeAliasType":
+        return annotation
+    try:
+        return cast("object", getattr(annotation, "__value__", None))
+    except Exception:  # noqa: BLE001 - what it stands for is code, run when asked for
+        return cast("object", getattr(annotation, "__name__", ""))
 
 
 def _is_required(parameter: inspect.Parameter) -> bool:
@@ -168,7 +202,7 @@ def _may_be_a_connection(annotation: object) -> bool:
     if annotation is inspect.Parameter.empty or annotation is object or annotation is Any:
         return True
     if isinstance(annotation, str):  # it could not be read
-        return _names_a_connection(annotation)
+        return names_a_connection(annotation)
     origin: object = get_origin(annotation)
     if origin is Annotated:
         return _may_be_a_connection(get_args(annotation)[0])
@@ -177,7 +211,7 @@ def _may_be_a_connection(annotation: object) -> bool:
     return isinstance(annotation, type) and issubclass(annotation, HTTPConnection)
 
 
-def _names_a_connection(text: str) -> bool:
+def names_a_connection(text: str) -> bool:
     """Whether an annotation that could not be read names the connection, by its text.
 
     `Request`, as a linter has it imported for the type checker alone, and

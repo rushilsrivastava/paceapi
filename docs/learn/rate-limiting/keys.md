@@ -72,7 +72,7 @@ In FastAPI, any function (or dependency) returning `str | None` works as a keyâ€
 
 Prefer `async def` for lightweight keys: FastAPI runs plain `def` dependencies in a thread pool. Built-in keys are `async`, so call them with `await client_ip(request)`.
 
-In plain Starlette, keys receive only the `HTTPConnection` / `Request`. A key that cannot be called that way is rejected when the app is built: one that relies on FastAPI injection, and one whose parameter has an annotation that cannot be read there. An annotation whose text is `Request`, `HTTPConnection` or `WebSocket` is accepted unread, as when the name is imported under `TYPE_CHECKING`. [`authenticated_user`][paceapi.keys.authenticated_user] integrates with Starlette's `AuthenticationMiddleware` (see [Starlette](starlette.md#keys)).
+In plain Starlette, keys receive only the `HTTPConnection` / `Request`. A key that cannot be called that way is rejected when the app is built: one that relies on FastAPI injection, and one with a parameter annotation that cannot be read at runtime. On the first parameter, an annotation whose text is `Request`, `HTTPConnection` or `WebSocket` is accepted unread, as when the name is imported under `TYPE_CHECKING`. [`authenticated_user`][paceapi.keys.authenticated_user] integrates with Starlette's `AuthenticationMiddleware` (see [Starlette](starlette.md#keys)).
 
 ## Missing keys
 

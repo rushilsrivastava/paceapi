@@ -360,6 +360,10 @@ def test_with_a_key_what_is_kept_is_invalidated_for_one_caller_or_for_all() -> N
         ({"entity": by_tenant_header}, "by_tenant_header needs more than the connection"),
         # Written for FastAPI, under an annotation that cannot be read here.
         ({"entity": postponed_keys.unread}, "unread needs more than .* could not be read"),
+        (
+            {"entity": postponed_keys.unread_after_the_request},
+            r"unread_after_the_request needs more than .* `Annotated\[.*\]` could not be read",
+        ),
         ({"entity": client_ip}, "an address does not say whose a response is"),
         ({"entity": ClientIP(trusted_proxies=["10.0.0.1"])}, "an address does not say whose"),
         # An address behind another key is an address all the same, for whoever that names nobody.
