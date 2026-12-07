@@ -7,6 +7,7 @@ cannot be read at all: it says nothing of how its key is to be called.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from typing import TYPE_CHECKING, Annotated
 
@@ -14,6 +15,8 @@ from fastapi import Depends, Header
 from starlette.requests import HTTPConnection as Connection  # noqa: TC002 - read when it runs
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from starlette.requests import Request
 
     from tests.integrations.responses import User
@@ -79,12 +82,32 @@ class ByHeader:
         return connection.headers.get("x-user")
 
 
+@contextlib.contextmanager
+def watched() -> Generator[None]:
+    yield
+
+
+class ByHeaderWatched:
+    """The same, with its `__call__` inside a decorator that another module defines.
+
+    A context manager used as a decorator puts what it decorates inside a function of
+    `contextlib`'s own, which has that module's names and not this one's.
+    """
+
+    @watched()
+    def __call__(self, connection: Connection) -> User | str | None:
+        return connection.headers.get("x-user")
+
+
 def named_by(header: str, connection: Connection) -> User | str | None:
     return connection.headers.get(header)
 
 
 by_header = ByHeader()
 """A key to call with the connection, which is there to read under the name it has here."""
+
+by_header_watched = ByHeaderWatched()
+"""The same, whose annotations are read where it was written and not where it was wrapped."""
 
 by_a_header_given_before = functools.partial(named_by, "x-user")
 """The same, as a function with its first argument filled in."""

@@ -148,7 +148,8 @@ def _names(function: Callable[..., object]) -> dict[str, object]:
     while isinstance(inner, functools.partial):  # a function with arguments filled in
         inner = inspect.unwrap(cast("Callable[..., object]", inner.func))
     if not hasattr(inner, "__globals__"):  # an object that is called: its class says how
-        inner = type(inner).__call__
+        # Where it was written, and not where a decorator around it was.
+        inner = inspect.unwrap(type(inner).__call__)
     return getattr(inner, "__globals__", {})
 
 
