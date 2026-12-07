@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/rushilsrivastava/paceapi/compare/v0.2.0...v0.2.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* refuse a key whose annotations hide a FastAPI dependency ([#86](https://github.com/rushilsrivastava/paceapi/issues/86)) ([d692aff](https://github.com/rushilsrivastava/paceapi/commit/d692aff3fde1755f731cd3da15176d9b982d5da0e3a90403861b08688ae768c2))
+
 ## [0.2.0](https://github.com/rushilsrivastava/paceapi/compare/v0.1.0...v0.2.0) (2026-12-07)
 
 
