@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/rushilsrivastava/paceapi/compare/v0.1.0...v0.2.0) (2026-12-07)
+
+
+### Features
+
+* cache responses per user with Cache(caller=) ([#78](https://github.com/rushilsrivastava/paceapi/issues/78)) ([466d6ec](https://github.com/rushilsrivastava/paceapi/commit/466d6ec1b2e8b71be7b2f62625cec5d8dfdbc87d394480c14d8e3d6d6bb93d67))
+
+
+### Bug Fixes
+
+* skip the cache for a blank entity instead of raising ([#70](https://github.com/rushilsrivastava/paceapi/issues/70)) ([886ab26](https://github.com/rushilsrivastava/paceapi/commit/886ab26f136fd32eed664a9e44a61ddbad509dedaa5a65f3f375a89bc90c9e27))
+
 ## [0.1.0](https://github.com/rushilsrivastava/paceapi/compare/v0.0.1...v0.1.0) (2026-12-05)
 
 
