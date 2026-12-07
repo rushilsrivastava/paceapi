@@ -158,7 +158,7 @@ Responses are **not** cached if they:
 - Emit `Cache-Control: no-store` or `no-cache`
 - Emit `Cache-Control: private`, unless the copy is one caller's own (a signed-in request on a route without `shared=True`)
 - Emit a `Vary` header referencing a request header absent from `vary=` (credential headers count on routes without `shared=True`, except for a caller that `Cache(caller=)` names)
-- Answer a request that was signed in or out while the endpoint ran, on a route without `shared=True`. Authenticate in a dependency, or in a decorator above `@ns.response`, so the caller is known before the cache is read. A caller that `Cache(caller=)` names is the exception: the key is asked once, before the endpoint runs
+- Answer a request that was signed in or out while the endpoint ran, on a route without `shared=True`. Authenticate in a dependency, or in a decorator above `@ns.response`, so the caller is known before the cache is read
 
 A response that sets a cookie, has a body that is not in memory, has a background task, or has a `Vary` header that `vary=` does not list is logged at `WARNING` on the `paceapi` logger, once per route and reason, with the endpoint's name and what to change. A status that is not cached and the endpoint's own `no-store`, `no-cache`, `private` or `Vary: *` are not logged.
 

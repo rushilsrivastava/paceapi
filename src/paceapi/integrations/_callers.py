@@ -24,11 +24,16 @@ class Caller(NamedTuple):
         by_header: Whether the request carries a credential header. One
             that carries none is known by its user alone, which a cache
             further on cannot see: it tells requests apart by headers.
+        user: The user the app's authentication has for a request whose
+            caller the cache's own key names. It tells no kept response
+            from another, as the name does that. It is here to be seen
+            unchanged when a response is kept.
     """
 
     signed: bool
     apart: tuple[object, ...] | None
     by_header: bool = False
+    user: object = None
 
 
 NOBODY: Final = Caller(signed=False, apart=())
@@ -119,6 +124,8 @@ def caller(
     has said who this is, and a token is one sign-in of theirs. The scopes
     still go with the name. Scopes that cannot be told leave nothing to
     tell the request from one of the same caller's that is allowed more.
+    The user is noted beside the name, so that a request signed in or out
+    while its endpoint ran is seen to be.
 
     Args:
         request: The request.
@@ -143,7 +150,8 @@ def caller(
     if by_key is not None:
         allowed = _scopes(request)
         apart = None if allowed is None else ("caller", by_key, allowed)
-        return Caller(signed=True, apart=apart, by_header=by_header)
+        seen = signed_in_user(request)
+        return Caller(signed=True, apart=apart, by_header=by_header, user=seen)
     user = signed_in_user(request)
     if user is None and not by_header:
         return Caller(signed=False, apart=(carried, None))

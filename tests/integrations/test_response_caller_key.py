@@ -11,7 +11,13 @@ from fastapi.security import APIKeyHeader
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from starlette.applications import Starlette
-from starlette.authentication import AuthCredentials, AuthenticationBackend, BaseUser, SimpleUser
+from starlette.authentication import (
+    AuthCredentials,
+    AuthenticationBackend,
+    BaseUser,
+    SimpleUser,
+    UnauthenticatedUser,
+)
 from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import HTTPConnection, Request
@@ -430,6 +436,44 @@ def test_a_named_caller_whose_scopes_are_not_text_is_not_kept_for(
     assert len(warned) == 1
     assert "caller=" in warned[0]
     assert "scopes" in warned[0]
+
+
+def test_a_named_caller_signed_out_while_the_endpoint_ran_is_not_kept_for() -> None:
+    kept, app = Kept(caller=RequestHeader("X-User")), FastAPI()
+    app.add_middleware(AuthenticationMiddleware, backend=ByTheGateway())
+
+    @app.get("/leave")
+    @kept.pages.response("leave")
+    async def leave(request: Request) -> int:
+        request.scope["user"] = UnauthenticatedUser()
+        return kept.called()
+
+    with TestClient(app) as client:
+        made = [client.get("/leave", headers=ADA).json() for _ in range(2)]
+    # The key names who asked, as before. Who the app's authentication has for the
+    # request is not who it had when the response was looked for.
+    assert made == [1, 2]
+
+
+def test_a_route_that_calls_another_caches_route_keeps_its_own_callers_name() -> None:
+    whole, part = Kept(caller=named_in_a_header), Kept(caller=nobody_in_particular)
+    app = FastAPI()
+
+    @part.pages.response("part")
+    async def a_part(request: Request) -> int:
+        return part.called()
+
+    @app.get("/whole")
+    @whole.pages.response("whole")
+    async def the_whole(request: Request) -> int:
+        await a_part(request=request)
+        return whole.called()
+
+    with TestClient(app) as client:
+        made = [client.get("/whole", headers=ADA) for _ in range(2)]
+    # The other cache's key named nobody for the request. This one's named Ada.
+    assert [each.json() for each in made] == [1, 1]
+    assert ["private" in each.headers["cache-control"] for each in made] == [True, True]
 
 
 def test_a_cache_refuses_a_caller_that_is_not_a_key() -> None:
