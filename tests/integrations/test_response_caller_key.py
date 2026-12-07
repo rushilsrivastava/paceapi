@@ -582,8 +582,11 @@ def test_a_key_that_does_not_say_how_it_is_called_is_refused_where_a_route_is_de
         return PlainTextResponse("for anyone")
 
 
-def test_a_key_under_postponed_annotations_that_can_be_read_is_fastapis_to_resolve() -> None:
-    kept, app = Kept(caller=postponed_keys.read), FastAPI()
+@pytest.mark.parametrize("key", [postponed_keys.read, postponed_keys.quoted_for_fastapi])
+def test_a_key_under_postponed_annotations_that_can_be_read_is_fastapis_to_resolve(
+    key: Key,
+) -> None:
+    kept, app = Kept(caller=key), FastAPI()
 
     @app.get("/me")
     @kept.users.response("me")

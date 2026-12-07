@@ -471,6 +471,9 @@ def from_a_dependency_of_the_apps_own_kind(
         (typed_as_a_connection_only_the_type_checker_sees, True),
         (typed_as_a_socket_only_the_type_checker_sees, True),
         (postponed_keys.unread_request, True),
+        # Quoted where annotations are text already, it is text twice over, and still read.
+        (postponed_keys.quoted, True),
+        (postponed_keys.quoted_beside_what_cannot_be_read, True),
         # An object that is called, and a function with an argument filled in, are read
         # against the module they were written in as well.
         (postponed_keys.by_header, True),
@@ -528,6 +531,8 @@ def test_a_key_that_is_refused_is_told_which_annotation_could_not_be_read() -> N
     behind = not_read(from_an_alias_only_the_type_checker_can_read)
     assert "`OnlyTheCheckerCanRead` could not be read" in behind
     assert not_read(postponed_keys.unread_request) == ""
+    made_of_both = first_of(postponed_keys.unread_request, postponed_keys.unread)
+    assert "`Annotated[User | int | None, Depends(user_id)]` could not" in not_read(made_of_both)
     # Nothing is added where every annotation was read, or there is no signature to read.
     assert not_read(needs_a_user) == ""
     assert not_read(cast("Key", Unreadable())) == ""

@@ -43,6 +43,25 @@ def unread_request(request: Request) -> str | None:
     return request.headers.get("x-user")
 
 
+def quoted(connection: "Connection") -> str | None:  # noqa: UP037 - text twice over, on purpose
+    """A key to call with the connection, quoted where every annotation is text already."""
+    return connection.headers.get("x-user")
+
+
+def quoted_beside_what_cannot_be_read(
+    connection: "Connection",  # noqa: UP037 - as above
+) -> User | str | None:
+    """The same, where what it returns is annotated with what only the type checker has."""
+    return connection.headers.get("x-user")
+
+
+def quoted_for_fastapi(
+    found: "int | None" = Depends(user_id),  # noqa: B008, UP037 - as above, for FastAPI
+) -> str | None:
+    """A key for FastAPI to resolve, annotated in the same way."""
+    return None if found is None else str(found)
+
+
 def unread_after_the_request(
     request: Request, found: Annotated[User | int | None, Depends(user_id)] = None
 ) -> str | None:

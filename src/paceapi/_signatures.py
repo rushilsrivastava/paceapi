@@ -104,11 +104,12 @@ def evaluated(function: Callable[..., object]) -> inspect.Signature:
         ValueError: If it has no signature to read.
     """
     try:
-        return inspect.signature(function, eval_str=True)
+        signature = inspect.signature(function, eval_str=True)
     except Exception:  # noqa: BLE001 - an annotation is code, and can fail as any code can
+        # One of them could not be read: most often a name that exists only for the type
+        # checker. Each of the others is still read, where it was written.
         signature = unread(function)
-    # One of them could not be read: most often a name that exists only for the type
-    # checker. Each of the others is still read, where it was written.
+    # What is still text is read once more, as below.
     names = _names(function)
     return signature.replace(
         parameters=[
@@ -153,14 +154,17 @@ def _names(function: Callable[..., object]) -> dict[str, object]:
 
 def _read(annotation: object, names: dict[str, object]) -> object:
     """One annotation as an object, or as its text if it cannot be read."""
-    # A reference to a name that was not there, as Python 3.14 leaves it, is that name.
-    text: object = getattr(annotation, "__forward_arg__", annotation)
-    if not isinstance(text, str):
-        return annotation
-    try:
-        return cast("object", eval(text, names))  # noqa: S307 - the module's own text
-    except Exception:  # noqa: BLE001 - as above
-        return text
+    # Twice: in quotes, where every annotation is text already, one is text twice over.
+    for _ in range(2):
+        # A reference to a name that was not there, as Python 3.14 leaves it, is that name.
+        text: object = getattr(annotation, "__forward_arg__", annotation)
+        if not isinstance(text, str):
+            break
+        try:
+            annotation = cast("object", eval(text, names))  # noqa: S307 - the module's own text
+        except Exception:  # noqa: BLE001 - as above
+            return text
+    return annotation
 
 
 def _is_injected(parameter: inspect.Parameter) -> bool:
