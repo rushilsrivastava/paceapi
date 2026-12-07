@@ -20,7 +20,7 @@ from typing import Final, final
 from starlette.requests import HTTPConnection
 
 from paceapi._addresses import Address, read_address, read_network
-from paceapi._signatures import takes_one_connection
+from paceapi._signatures import takes_one_connection, unread_annotations
 
 __all__ = [
     "ClientIP",
@@ -246,6 +246,11 @@ def takes_connection(key: Key) -> bool:
     cannot: called with the connection alone, it would receive the marker
     instead of the value.
 
+    Neither can a key whose first parameter has an annotation that cannot
+    be read, unless the annotation's text names the connection, as
+    `Request` imported under `TYPE_CHECKING` does. Any other name may be
+    what FastAPI was meant to fill in.
+
     Args:
         key: The key to inspect.
 
@@ -255,6 +260,26 @@ def takes_connection(key: Key) -> bool:
     if isinstance(key, _Composed):
         return all(takes_connection(part) for part in key.keys)
     return takes_one_connection(key)
+
+
+def not_read(key: Key) -> str:
+    """Say which annotation of a key could not be read, to end the error that refuses the key.
+
+    Args:
+        key: A key that does not [take the connection][paceapi.keys.takes_connection].
+
+    Returns:
+        A sentence that starts with a space, or nothing if every annotation
+        of the key was read.
+    """
+    texts = [text for part in parts(key) for text in unread_annotations(part)]
+    if not texts:
+        return ""
+    return (
+        f" Its annotation `{texts[0]}` could not be read. If the key takes the connection, "
+        "annotate that parameter `Request` or `HTTPConnection`. If not, import what the "
+        "annotation names where the key is defined, and not under `TYPE_CHECKING`."
+    )
 
 
 def address_alone(key: Key) -> bool:

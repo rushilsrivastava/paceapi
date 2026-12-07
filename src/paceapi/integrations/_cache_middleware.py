@@ -19,7 +19,7 @@ from paceapi.integrations._kept_responses import all_of, refused
 from paceapi.integrations._response_options import whole_bytes
 from paceapi.integrations._responses import route_of
 from paceapi.integrations._routes import route_scope
-from paceapi.keys import Key, address_alone, resolve, takes_connection
+from paceapi.keys import Key, address_alone, not_read, resolve, takes_connection
 
 _EVENTS = "text/event-stream"
 """The content type of a response that is sent a piece at a time for as long as it lasts."""
@@ -376,5 +376,5 @@ def _a_key(given: object) -> Key | None:
             "the request alone. A key that takes other parameters is resolved by FastAPI: "
             "keep such a route on its endpoint, with Namespace.response and entity=."
         )
-        raise TypeError(msg)
+        raise TypeError(msg + not_read(key))
     return key

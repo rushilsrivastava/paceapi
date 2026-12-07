@@ -4,7 +4,11 @@ from typing import TYPE_CHECKING, Final, final
 
 from starlette.requests import HTTPConnection, Request
 
-from paceapi._signatures import declares_one_connection, takes_one_connection
+from paceapi._signatures import (
+    declares_one_connection,
+    takes_one_connection,
+    unread_annotations,
+)
 from paceapi.keys import Key, parts, resolve
 
 if TYPE_CHECKING:
@@ -58,7 +62,11 @@ class CallerKey:
         each = parts(key)
         if all(declares_one_connection(part) for part in each):
             return
-        if any(takes_one_connection(part) and not declares_one_connection(part) for part in each):
+        if any(
+            unread_annotations(part)
+            or (takes_one_connection(part) and not declares_one_connection(part))
+            for part in each
+        ):
             msg = (
                 f"The cache's caller key {self._name} does not say how it is called, so "
                 f"{owner}() cannot be cached for each caller. A key the cache calls with the "

@@ -18,6 +18,7 @@ from paceapi import RequestHeader, client_ip
 from paceapi.errors import MissingKeyError
 from paceapi.integrations.starlette import ConcurrencyLimitMiddleware
 from paceapi.traffic.concurrency import ConcurrencyLimit
+from tests.integrations import postponed_keys
 from tests.integrations.test_held_places import Door, Sent, asking, until
 
 pytestmark = pytest.mark.anyio
@@ -162,6 +163,10 @@ def by_tenant(x_tenant: Annotated[str | None, Header()] = None) -> str | None:
         ({"limit": ConcurrencyLimit}, "limit must be a ConcurrencyLimit"),
         ({"limit": ConcurrencyLimit(1), "key": "user"}, "key must be a key"),
         ({"limit": ConcurrencyLimit(1), "key": by_tenant}, "by_tenant needs more than the conn"),
+        (
+            {"limit": ConcurrencyLimit(1), "key": postponed_keys.unread},
+            "unread needs more than .* could not be read",
+        ),
         ({"limit": ConcurrencyLimit(1), "on_missing_key": "x"}, "on_missing_key must be 'raise'"),
     ],
 )

@@ -4,9 +4,12 @@ import importlib
 import inspect
 from collections.abc import Callable
 from types import UnionType
-from typing import Annotated, Any, Union, cast, get_args, get_origin
+from typing import Annotated, Any, Final, Union, cast, get_args, get_origin
 
 from starlette.requests import HTTPConnection
+
+_CONNECTIONS: Final = frozenset({"HTTPConnection", "Request", "WebSocket"})
+"""What Starlette calls a connection and its two kinds."""
 
 
 def takes_one_connection(key: Callable[..., object]) -> bool:
@@ -16,6 +19,12 @@ def takes_one_connection(key: Callable[..., object]) -> bool:
     `user: User = Depends(current_user)` or `x_tenant: str = Header()`,
     cannot: called with the connection alone it would see the marker, not
     the value.
+
+    A first parameter with no annotation is taken to be the connection, as
+    a lambda's is. One whose annotation could not be read is taken to be
+    it only where the annotation's text names it: any other text may be
+    what FastAPI was to fill in, and a function called with the connection
+    in place of that would name every caller by the connection.
     """
     # A dependency that yields is FastAPI's to run and to clean up after.
     if inspect.isasyncgenfunction(key) or inspect.isgeneratorfunction(key):
@@ -40,8 +49,8 @@ def declares_one_connection(key: Callable[..., object]) -> bool:
     It has one parameter, with no default, and that parameter's annotation
     was read and is `HTTPConnection` or a class of one, as `Request` is.
     `takes_one_connection` gives the benefit of the doubt to a parameter
-    with no annotation, and to one whose annotation could not be read.
-    This does not: it is for whatever chooses between calling a key with
+    with no annotation, and to one whose annotation could not be read and
+    names the connection. This does not: it is for whatever chooses between calling a key with
     the connection and leaving it to FastAPI, where a wrong guess hands a
     key the connection in place of the value it was written to take.
 
@@ -62,6 +71,15 @@ def declares_one_connection(key: Callable[..., object]) -> bool:
         and isinstance(annotation, type)
         and issubclass(annotation, HTTPConnection)
     )
+
+
+def unread_annotations(function: Callable[..., object]) -> list[str]:
+    """The annotations of a callable's parameters that could not be read, as their text."""
+    try:
+        parameters = evaluated(function).parameters.values()
+    except (TypeError, ValueError):
+        return []
+    return [each.annotation for each in parameters if isinstance(each.annotation, str)]
 
 
 def evaluated(function: Callable[..., object]) -> inspect.Signature:
@@ -131,7 +149,13 @@ def _is_injected(parameter: inspect.Parameter) -> bool:
     annotation: object = parameter.annotation
     notes = get_args(annotation)[1:] if get_origin(annotation) is Annotated else ()
     marks: tuple[object, ...] = (parameter.default, *notes)
-    return any(type(mark).__module__.partition(".")[0] == "fastapi" for mark in marks)
+    # By where its class comes from, and the classes that one is made from: an app may
+    # have a `Depends` of its own.
+    return any(
+        kind.__module__.partition(".")[0] == "fastapi"
+        for mark in marks
+        for kind in type(mark).__mro__
+    )
 
 
 def _is_required(parameter: inspect.Parameter) -> bool:
@@ -144,10 +168,21 @@ def _may_be_a_connection(annotation: object) -> bool:
     if annotation is inspect.Parameter.empty or annotation is object or annotation is Any:
         return True
     if isinstance(annotation, str):  # it could not be read
-        return True
+        return _names_a_connection(annotation)
     origin: object = get_origin(annotation)
     if origin is Annotated:
         return _may_be_a_connection(get_args(annotation)[0])
     if origin is Union or origin is UnionType:
         return any(_may_be_a_connection(member) for member in get_args(annotation))
     return isinstance(annotation, type) and issubclass(annotation, HTTPConnection)
+
+
+def _names_a_connection(text: str) -> bool:
+    """Whether an annotation that could not be read names the connection, by its text.
+
+    `Request`, as a linter has it imported for the type checker alone, and
+    `requests.Request | None`. Not a name of the app's own, which may be
+    the connection or anything else, and not an expression around one.
+    """
+    members = [member.strip().rpartition(".")[2] for member in text.split("|")]
+    return all(member in _CONNECTIONS or member == "None" for member in members)
