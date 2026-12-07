@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections.abc import Iterator
 from typing import Annotated
 
 import pytest
@@ -17,9 +18,10 @@ from starlette.requests import HTTPConnection, Request
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
-from paceapi import Cache, RequestHeader, client_ip, first_of
+from paceapi import Cache, RequestHeader, authenticated_user, client_ip, combine, first_of
 from paceapi.integrations.starlette import ResponseCacheMiddleware
 from paceapi.keys import Key
+from tests.integrations import postponed_keys
 from tests.integrations.responses import BY_HEADER, BYPASSED, MADE, STORED, Kept, User, said
 
 
@@ -224,6 +226,7 @@ TAKING_THE_REQUEST: list[Key] = [
     RequestHeader("X-User"),
     named_in_a_header,
     named_in_a_header_in_time,
+    first_of(RequestHeader("X-User"), named_in_a_header),
 ]
 ADA, EVE = {"X-User": "ada"}, {"X-User": "eve"}
 
@@ -438,6 +441,134 @@ def test_a_cache_refuses_a_caller_that_is_not_a_key() -> None:
 def test_a_cache_refuses_a_caller_that_goes_by_address(key: Key) -> None:
     with pytest.raises(TypeError, match="an address does not say who"):
         Cache(caller=key)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        authenticated_user,
+        combine(RequestHeader("X-Tenant"), authenticated_user),
+        first_of(combine(RequestHeader("X-Tenant"), authenticated_user), RequestHeader("X-User")),
+    ],
+)
+def test_a_cache_refuses_a_caller_that_may_go_by_a_display_name(key: Key) -> None:
+    # Two users may share a display name, and that key falls back to it.
+    with pytest.raises(TypeError, match="caller cannot be authenticated_user"):
+        Cache(caller=key)
+
+
+def of_anything(request: object) -> str | None:
+    return str(request)
+
+
+def with_more_to_fill(request: Request, prefix: str = "user") -> str | None:
+    return f"{prefix}:{request.headers.get('x-user')}"
+
+
+def of_a_request_or_nothing(request: Request | None) -> str | None:
+    return None if request is None else request.headers.get("x-user")
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        postponed_keys.unread,
+        postponed_keys.unread_request,
+        of_anything,
+        with_more_to_fill,
+        of_a_request_or_nothing,
+        first_of(RequestHeader("X-User"), postponed_keys.unread),
+        combine(the_user, of_anything),
+    ],
+)
+def test_a_key_that_does_not_say_how_it_is_called_is_refused_where_a_route_is_decorated(
+    key: Key,
+) -> None:
+    # Called with the request, a key written for FastAPI reads the request as its own
+    # argument: `str(user_id)` is then where the request is in memory, which the next
+    # caller's request may be too. The cache does not guess.
+    kept = Kept(caller=key)
+    with pytest.raises(TypeError, match="does not say how it is called"):
+
+        @kept.pages.response("me")
+        async def me(request: Request) -> Response:
+            return PlainTextResponse("never")
+
+    # One response for everyone asks nobody's name, and is decorated all the same.
+    @kept.pages.response("catalog", shared=True)
+    async def catalog(request: Request) -> Response:
+        return PlainTextResponse("for anyone")
+
+
+def test_a_key_under_postponed_annotations_that_can_be_read_is_fastapis_to_resolve() -> None:
+    kept, app = Kept(caller=postponed_keys.read), FastAPI()
+
+    @app.get("/me")
+    @kept.users.response("me")
+    async def me(authorization: Annotated[str, Header()]) -> str:
+        return f"{authorization} {kept.called()}"
+
+    with TestClient(app) as client:
+        for _ in range(3):
+            assert client.get("/me", headers=LAPTOP).json() == "Bearer ada-laptop 1"
+            assert client.get("/me", headers=PHONE).json() == "Bearer ada-laptop 1"
+            assert client.get("/me", headers=GRACE).json() == "Bearer grace 2"
+
+
+def named_while_open(request: Request) -> Iterator[str | None]:
+    """A key that yields, as a dependency that cleans up after itself does."""
+    yield request.headers.get("x-user")
+
+
+def test_a_key_that_yields_is_fastapis_to_run_though_it_takes_the_request() -> None:
+    kept = Kept(caller=named_while_open)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] - a dependency with `yield`
+    app = FastAPI()
+
+    @app.get("/me")
+    @kept.pages.response("me")
+    async def me(x_user: Annotated[str | None, Header()] = None) -> str:
+        return f"{x_user} {kept.called()}"
+
+    with TestClient(app) as client:
+        made = [client.get("/me", headers=each).json() for each in (ADA, EVE, ADA, {})]
+    assert made == ["ada 1", "eve 2", "ada 1", "None 3"]
+
+
+def verified(request: Request) -> Request:
+    """The request, once it is seen to say who it is from."""
+    if "x-user" not in request.headers:
+        raise HTTPException(401)
+    return request
+
+
+def named_once_verified(request: Request = Depends(verified)) -> str | None:  # noqa: B008 - a marker as the default is what is tested
+    return request.headers.get("x-user")
+
+
+def test_a_key_whose_request_is_fastapis_to_fill_is_not_called_with_the_request() -> None:
+    kept, app = Kept(caller=named_once_verified), FastAPI()
+
+    @app.get("/me")
+    @kept.pages.response("me")
+    async def me() -> int:
+        return kept.called()
+
+    with TestClient(app) as client:
+        assert [client.get("/me", headers=ADA).json() for _ in range(2)] == [1, 1]
+        # Called with the request, the key would skip the check FastAPI runs for it.
+        assert client.get("/me").status_code == 401
+
+
+def test_keys_put_together_are_fastapis_to_resolve_where_one_of_them_is() -> None:
+    kept = Kept(caller=first_of(the_user, RequestHeader("X-User")))
+    with TestClient(a_site(kept)) as client:
+        assert [client.get("/page", headers=each).json()["made"] for each in (LAPTOP, PHONE)] == [
+            1,
+            1,
+        ]
+        assert client.get("/page", headers=ADA).json()["made"] == 2
+        assert client.get("/page", headers=GRACE).json()["made"] == 3
+        assert client.get("/page").json()["made"] == 4
 
 
 def test_a_key_fastapi_resolves_says_so_on_an_endpoint_fastapi_does_not_call() -> None:

@@ -284,6 +284,22 @@ def address_alone(key: Key) -> bool:
     return False
 
 
+def parts(key: Key) -> tuple[Key, ...]:
+    """Return the keys a key is made of.
+
+    Args:
+        key: The key to take apart.
+
+    Returns:
+        Every key that [`first_of`][paceapi.keys.first_of] or
+        [`combine`][paceapi.keys.combine] put into `key`, at any depth and
+        in order. The key itself, if neither made it.
+    """
+    if isinstance(key, _Composed):
+        return tuple(part for each in key.keys for part in parts(each))
+    return (key,)
+
+
 def first_of(*keys: Key) -> Key:
     """Use the first of several keys that identifies the caller.
 

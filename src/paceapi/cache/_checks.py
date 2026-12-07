@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Sequence
 from typing import cast
 
-from paceapi.keys import Key, address_alone
+from paceapi.keys import Key, address_alone, authenticated_user, parts
 from paceapi.observe import CacheObserver
 
 _STORE_METHODS = ("read", "write", "remove", "replace")
@@ -147,11 +147,12 @@ def _written(entity: object) -> str:
 
 
 def a_caller_key(given: object) -> Key | None:
-    """Refuse what cannot say who a request is from: what is no key, or goes by address.
+    """Refuse what cannot say who a request is from.
 
     Raises:
-        TypeError: If it is not something to call, or could name a caller
-            by an address and nothing more.
+        TypeError: If it is not something to call, could name a caller by
+            an address and nothing more, or is `authenticated_user`, which
+            names a user by a display name where it finds no identity.
     """
     if given is None:
         return None
@@ -165,6 +166,14 @@ def a_caller_key(given: object) -> Key | None:
             "behind it would be sent the first one's response. Use a key that names the user, "
             "and that does not fall back to an address for whoever it names nobody for, as "
             "first_of(..., client_ip) does."
+        )
+        raise TypeError(msg)
+    if any(part is authenticated_user for part in parts(key)):
+        msg = (
+            "caller cannot be authenticated_user: it names a user by `display_name` when the "
+            "user's class has no `identity`, and two users may share a display name. Use a "
+            "key of your own that returns what identifies one user and no other, such as the "
+            "ID your sign-in gives."
         )
         raise TypeError(msg)
     return key

@@ -4,7 +4,8 @@ from typing import TYPE_CHECKING, Final, final
 
 from starlette.requests import HTTPConnection, Request
 
-from paceapi.keys import Key, resolve, takes_connection
+from paceapi._signatures import declares_one_connection, takes_one_connection
+from paceapi.keys import Key, parts, resolve
 
 if TYPE_CHECKING:
     import inspect
@@ -20,11 +21,17 @@ _UNASKED: Final = object()
 class CallerKey:
     """How one route asks the cache's `caller` key who a request is from.
 
-    A key that takes the connection is called with the request. Any other
-    is FastAPI's to resolve, with the dependencies it names: it is added
-    to what the route's wrapper says it takes, by keyword only and under
-    a name no endpoint uses, as the request is, and taken out of the call
+    A key that says it takes the connection, by one parameter annotated
+    `Request` or `HTTPConnection`, is called with the request. A key that
+    names what FastAPI fills in is FastAPI's to resolve: it is added to
+    what the route's wrapper says it takes, by keyword only and under a
+    name no endpoint uses, as the request is, and taken out of the call
     again before the endpoint sees it.
+
+    A key that might be either is refused. One written for FastAPI and
+    called with the request reads the request as its own argument, and
+    names every caller by it: an annotation that cannot be read where the
+    route is decorated is no ground to call a key on.
 
     The answer is kept with the request, which is asked once: a response
     is looked for, kept and sent as one caller's.
@@ -35,14 +42,32 @@ class CallerKey:
     """
 
     def __init__(self, key: Key, owner: str) -> None:
+        """Work out how a key is asked, for one route.
+
+        Raises:
+            TypeError: If the key does not say whether it takes the
+                request or what FastAPI fills in.
+        """
         self._key = key
         self._name: str = getattr(key, "__name__", repr(key))
         self._owner = owner
         self.parameters: list[inspect.Parameter] = []
-        if not takes_connection(key):
-            from paceapi.integrations._request_keys import asked  # noqa: PLC0415 - needs FastAPI
+        each = parts(key)
+        if all(declares_one_connection(part) for part in each):
+            return
+        if any(takes_one_connection(part) and not declares_one_connection(part) for part in each):
+            msg = (
+                f"The cache's caller key {self._name} does not say how it is called, so "
+                f"{owner}() cannot be cached for each caller. A key the cache calls with the "
+                "request takes one parameter, annotated `Request` or `HTTPConnection`, imported "
+                "where the key is defined and not under `TYPE_CHECKING`. A key FastAPI resolves "
+                "names what it needs with `Depends` or another FastAPI marker, in annotations "
+                "that can be read when the route is decorated."
+            )
+            raise TypeError(msg)
+        from paceapi.integrations._request_keys import asked  # noqa: PLC0415 - needs FastAPI
 
-            self.parameters = asked(CALLER, key)
+        self.parameters = asked(CALLER, key)
 
     async def ask(self, request: Request, kwargs: dict[str, object]) -> None:
         """Ask who a request is from, and keep the answer with the request.

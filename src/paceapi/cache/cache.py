@@ -143,13 +143,20 @@ class Cache:
             stores one copy for each caller the key names, whichever
             token or cookie the request carries, so a user who signs in
             again is still sent their cached copy. Every request the key
-            returns the same text for is sent the same copy: include in
-            the text whatever else changes what the caller may be sent,
-            such as the permissions of the credential. A key that
-            declares FastAPI dependencies is resolved by FastAPI, and can
-            share the app's own sign-in dependency. Any other key is
-            called with the request. For a request the key returns `None`
-            or blank text for, the cache behaves as it does without
+            returns the same text for is sent the same copy without the
+            endpoint running, so return a name your app has verified,
+            never a value the client chooses, and include in it whatever
+            else changes what the caller may be sent, such as the
+            permissions of the credential. The scopes Starlette's
+            `AuthenticationMiddleware` gave a request are kept with the
+            name. A key with one parameter annotated `Request` or
+            `HTTPConnection` is called with the request. Any other key is
+            resolved by FastAPI as a dependency of each such route, and
+            can use the app's own sign-in dependency. A key that could be
+            either, because its parameter has no annotation or one that
+            cannot be read, is rejected when a route is decorated. For a
+            request the key returns `None` or
+            blank text for, the cache behaves as it does without
             `caller`, so return `None` only for a request that is not
             signed in. A route cached with `shared=True` and
             [`ResponseCacheMiddleware`][paceapi.integrations.starlette.ResponseCacheMiddleware]
@@ -159,9 +166,9 @@ class Cache:
         TypeError: If the store or the serializer is a class instead of
             an instance or is not a valid cache store or serializer, an
             observer's methods are async, `credentials` is neither `None`
-            nor a list of header names, `caller` is not a key or is one
-            that can identify a caller by client address alone, or an
-            argument has the wrong type.
+            nor a list of header names, `caller` is not a key, can
+            identify a caller by client address alone or is
+            `authenticated_user`, or an argument has the wrong type.
         ValueError: If a duration is not greater than zero and finite, the
             prefix or the release is empty, the jitter is not at least 0
             and less than 1, or `credentials` holds something that could
