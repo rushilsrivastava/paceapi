@@ -18,7 +18,7 @@ from starlette.websockets import WebSocket
 from paceapi import Cache, ClientIP, RequestHeader, client_ip, combine, first_of
 from paceapi.integrations.starlette import ResponseCacheMiddleware
 from tests.integrations import postponed_keys
-from tests.integrations.responses import BYPASSED, MADE, STORED, Kept, Watching
+from tests.integrations.responses import BYPASSED, FOR_A_CDN, MADE, STORED, Kept, Watching
 from tests.integrations.test_response_kept import Down
 
 
@@ -197,12 +197,15 @@ def test_with_a_key_each_caller_has_responses_of_their_own() -> None:
 
 
 def test_with_a_key_what_an_app_calls_public_is_sent_one_way_kept_or_passed_on() -> None:
-    # One caller on one address is told the same of a response, whichever way it went.
+    # One caller on one address is told the same of a response, whichever way it went:
+    # that it is theirs. Not that it is anyone's as well, nor by a header a CDN goes by in
+    # place of `Cache-Control`.
     cache = Cache(ttl=60)
 
     async def page(request: Request) -> PlainTextResponse:
         status = 404 if "missing" in request.query_params else 200
-        return PlainTextResponse("page", status, headers={"Cache-Control": "public, max-age=60"})
+        headers = {"Cache-Control": "public, max-age=60", **FOR_A_CDN}
+        return PlainTextResponse("page", status, headers=headers)
 
     app = Starlette(
         routes=[Route("/page", page)],
@@ -221,7 +224,31 @@ def test_with_a_key_what_an_app_calls_public_is_sent_one_way_kept_or_passed_on()
         passed_on = client.get("/page?missing=1", headers=ada)
     assert "hit" in kept.headers["cache-status"]
     said = [each.headers["cache-control"] for each in (made, kept, passed_on)]
-    assert said == ["public, max-age=60, private"] * 3
+    assert said == ["max-age=60, private"] * 3
+    for each in (made, kept, passed_on):
+        assert [name for name in FOR_A_CDN if name in each.headers] == []
+
+
+def test_without_a_key_what_an_app_says_to_a_cdn_stands() -> None:
+    # What is kept there is for anyone, and a CDN may keep it as the app says.
+    cache = Cache(ttl=60)
+
+    async def page(request: Request) -> PlainTextResponse:
+        status = 404 if "missing" in request.query_params else 200
+        headers = {"Cache-Control": "public, max-age=60", **FOR_A_CDN}
+        return PlainTextResponse("page", status, headers=headers)
+
+    keeps = Middleware(ResponseCacheMiddleware, namespace=cache.namespace("page"), resource="page")
+    with TestClient(Starlette(routes=[Route("/page", page)], middleware=[keeps])) as client:
+        made, kept, passed_on = (
+            client.get("/page"),
+            client.get("/page"),
+            client.get("/page?missing=1"),
+        )
+    assert "hit" in kept.headers["cache-status"]
+    for each in (made, kept, passed_on):
+        assert each.headers["cache-control"] == "public, max-age=60"
+        assert {name: each.headers.get(name) for name in FOR_A_CDN} == FOR_A_CDN
 
 
 def test_what_is_not_to_be_kept_is_passed_on_as_it_is() -> None:
@@ -793,6 +820,9 @@ def test_with_a_key_what_is_passed_on_says_it_is_for_one_caller_too() -> None:
     ("theirs", "sent"),
     [
         ([(b"Cache-Control", b"max-age=60")], b"max-age=60, private"),
+        # Anyone's and one caller's at once says nothing a cache can go by.
+        ([(b"Cache-Control", b"Public, max-age=60")], b"max-age=60, private"),
+        ([(b"cache-control", b"public, private")], b"private"),
         ([(b"cache-control", b"max-age=60"), (b"cache-control", b"no-transform")], None),
         ([(b"cache-control", b"PRIVATE, max-age=60")], b"PRIVATE, max-age=60"),
         # Private in one header only: the rest of the response is for one caller as well.
@@ -810,7 +840,8 @@ def test_with_a_key_private_is_added_to_what_a_passed_on_response_says_of_itself
     start: Message = {
         "type": "http.response.start",
         "status": 200,
-        "headers": [(b"set-cookie", b"session=ada"), *theirs],  # so it is not kept
+        # A cookie, so that it is not kept, and what a CDN goes by, named as an app may.
+        "headers": [(b"set-cookie", b"session=ada"), (b"CDN-Cache-Control", b"max-age=9"), *theirs],
     }
     app = through(raw(start, {"type": "http.response.body", "body": b"hers"}), kept, entity=by_key)
     scope: Scope = {**SCOPE, "headers": [(b"x-api-key", b"ada")]}
@@ -818,6 +849,7 @@ def test_with_a_key_private_is_added_to_what_a_passed_on_response_says_of_itself
     said = [value for name, value in got[0]["headers"] if name.lower() == b"cache-control"]
     assert said == [sent or b"max-age=60, no-transform, private"]
     assert (b"set-cookie", b"session=ada") in got[0]["headers"]
+    assert b"cdn-cache-control" not in [name.lower() for name, _ in got[0]["headers"]]
 
 
 by_key = RequestHeader("X-API-Key")

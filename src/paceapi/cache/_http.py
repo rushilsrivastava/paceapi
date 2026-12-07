@@ -3,7 +3,7 @@
 What a request asks of a cache (RFC 9111, 5.2.1), the validators that let
 a client keep what it has (RFC 9110, 8.8.3 and 13.1.2), and the headers
 that tell a client and the caches on the way what they may do and what
-was done (RFC 9111, 5.2.2; RFC 9110, 12.5.5; RFC 9211).
+was done (RFC 9111, 5.2.2; RFC 9110, 12.5.5; RFC 9211; RFC 9213).
 """
 
 import hashlib
@@ -17,6 +17,10 @@ _TAG: Final = re.compile(r'\s*(?:W/)?("[^"]*")\s*(?:,|$)')
 
 _NAME: Final = "paceapi"
 """What this cache calls itself in `Cache-Status`."""
+
+_IN_ITS_PLACE: Final = frozenset({"surrogate-control", "x-accel-expires"})
+"""Response headers a CDN or a proxy goes by in place of `Cache-Control`, beside the
+targeted ones."""
 
 type Come = Literal["hit", "miss", "request", "bypass"]
 """How a response was come by: kept; made; made because the request asked; or
@@ -148,6 +152,32 @@ def is_private(lines: Sequence[str]) -> bool:
     """
     found = directives(lines)
     return "private" in found and found["private"] is None
+
+
+def for_one_caller(lines: Sequence[str]) -> str:
+    """Write `Cache-Control` lines so that they say the response is for one caller.
+
+    `private` is added, unless they say so of the whole response already,
+    and `public` is taken out: said together, the two leave it to a cache
+    that many share which one it goes by.
+    """
+    stand = [
+        member for member in members(lines) if member.partition("=")[0].strip().lower() != "public"
+    ]
+    if not is_private(lines):
+        stand.append("private")
+    return ", ".join(stand)
+
+
+def in_place_of_cache_control(name: str) -> bool:
+    """Whether a response header, named in lower case, is gone by in place of `Cache-Control`.
+
+    `CDN-Cache-Control` and the other targeted headers (RFC 9213), which
+    are named `...-Cache-Control` by convention; `Surrogate-Control`; and
+    `X-Accel-Expires`, which nginx reads. A cache that goes by one of them
+    does not read `Cache-Control`, and so not the `private` in it.
+    """
+    return name.endswith("-cache-control") or name in _IN_ITS_PLACE
 
 
 def directives(lines: Sequence[str]) -> dict[str, str | None]:

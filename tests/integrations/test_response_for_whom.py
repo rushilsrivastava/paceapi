@@ -14,6 +14,7 @@ from paceapi import Cache
 from tests.integrations.responses import (
     ADA,
     BY_HEADER,
+    FOR_A_CDN,
     GRACE,
     MADE,
     STORED,
@@ -164,6 +165,42 @@ def test_an_endpoint_cannot_call_public_what_is_sent_to_someone_signed_in(
     assert len(warned) == 2  # once for each route, however many requests
     assert "returned() says its response is public" in warned[0]
     assert "built() says its response is public" in warned[1]
+
+
+def test_an_endpoint_cannot_have_a_cdn_keep_what_is_sent_to_someone_signed_in(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A CDN that is sent `CDN-Cache-Control` goes by it and does not read `Cache-Control`,
+    # nor the `private` in it.
+    kept, app = Kept(BY_HEADER), FastAPI()
+
+    @app.get("/returned")
+    @kept.pages.response("returned")
+    async def returned(response: Response) -> int:
+        response.headers.update(FOR_A_CDN)
+        return kept.called()
+
+    @app.get("/built")
+    @kept.pages.response("built", shared=True)
+    async def built() -> Response:
+        return Response(str(kept.called()), headers=FOR_A_CDN)
+
+    with TestClient(app) as client, caplog.at_level(logging.WARNING, logger="paceapi"):
+        for path in ("/returned", "/built"):
+            for _ in range(2):  # made, and then sent from what is kept
+                # Sent to anyone, they stand, and nothing is said of them.
+                told = len(caplog.records)
+                anyones = client.get(path)
+                assert {name: anyones.headers.get(name) for name in FOR_A_CDN} == FOR_A_CDN
+                assert len(caplog.records) == told
+                hers = client.get(path, headers=ADA)
+                assert [name for name in FOR_A_CDN if name in hers.headers] == []
+                assert said(hers) == ["private"]
+    warned = [record.getMessage() for record in caplog.records]
+    assert len(warned) == 2  # once for each route, however many requests
+    assert "returned() sends cdn-cache-control, cloudflare-cdn-cache-control, " in warned[0]
+    assert "surrogate-control, x-accel-expires, which a CDN or a proxy goes by" in warned[0]
+    assert "built() sends cdn-cache-control" in warned[1]
 
 
 def test_what_an_endpoint_calls_private_is_kept_only_as_a_callers_own() -> None:

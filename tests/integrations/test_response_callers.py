@@ -627,5 +627,5 @@ def test_in_front_of_an_app_with_a_key_who_a_request_is_from_is_the_keys_to_say(
     assert [made.text, again.text, other.text] == ["for ada"] * 3
     assert "hit" in other.headers["cache-status"]
     assert [each.headers["cache-control"] for each in (made, again, other)] == [
-        "public, max-age=60, private"
+        "max-age=60, private"
     ] * 3

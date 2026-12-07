@@ -6,7 +6,7 @@ from typing import final
 from starlette.responses import Response
 from starlette.types import Message, Send
 
-from paceapi.cache._http import is_private, vary
+from paceapi.cache._http import for_one_caller, in_place_of_cache_control, vary
 
 type Headers = list[tuple[bytes, bytes]]
 """A response's headers, as an app sends them."""
@@ -120,16 +120,22 @@ def saying(
 
     With `private` it is said to be for one caller as well, as a kept one
     is: added to what the response says of keeping it, unless that says
-    so already of the whole response. The headers in `varying` are added
-    to its `Vary`, so that whatever keeps it further on tells callers
-    apart by them.
+    so already of the whole response, with `public` taken out. It is then
+    sent without the headers a CDN or a proxy goes by in place of
+    `Cache-Control`. The headers in `varying` are added to its `Vary`, so
+    that whatever keeps it further on tells callers apart by them.
     """
     headers = list(start.get("headers", []))
     status = ", ".join([*_values(headers, b"cache-status"), said])
     headers = _put(headers, b"cache-status", status)
-    controls = _values(headers, b"cache-control")
-    if private and not is_private(controls):
-        headers = _put(headers, b"cache-control", ", ".join([*controls, "private"]))
+    if private:
+        controls = _values(headers, b"cache-control")
+        headers = [
+            each
+            for each in headers
+            if not in_place_of_cache_control(each[0].decode("latin-1").lower())
+        ]
+        headers = _put(headers, b"cache-control", for_one_caller(controls))
     told = vary(", ".join(_values(headers, b"vary")) or None, varying) if varying else None
     if told is not None:
         headers = _put(headers, b"vary", told)

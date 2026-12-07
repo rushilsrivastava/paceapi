@@ -7,7 +7,13 @@ from typing import Final, cast, final
 from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
-from paceapi.cache._http import directives, etag, is_private, members, vary
+from paceapi.cache._http import (
+    directives,
+    etag,
+    for_one_caller,
+    in_place_of_cache_control,
+    vary,
+)
 from paceapi.cache._kept import Kept
 from paceapi.integrations._callers import NOBODY, Caller, caller, scheme_headers
 from paceapi.integrations._unkept import Refused
@@ -249,6 +255,11 @@ def says_public(response: Response) -> bool:
     return "public" in directives(all_of(headers_of(response), "cache-control"))
 
 
+def for_a_cdn(response: Response) -> list[str]:
+    """The headers of a response that a CDN or a proxy goes by in place of `Cache-Control`."""
+    return [name for name, _ in headers_of(response) if in_place_of_cache_control(name)]
+
+
 def _control(
     controls: Sequence[str], said: Said, *, kept: bool, signed: bool, storable: bool
 ) -> str | None:
@@ -268,20 +279,9 @@ def _control(
         if said.private or signed:
             return "private" if ours is None else f"private, {ours}"
         return ours
-    if signed:
-        stand = [
-            member
-            for member in members(controls)
-            if member.partition("=")[0].strip().lower() != "public"
-        ]
-        if not is_private(controls):
-            stand.append("private")
-        if not storable and "no-store" not in directives(controls):
-            stand.append("no-store")
-        return ", ".join(stand)
-    if said.private and not is_private(controls):
-        return ", ".join([*controls, "private"])
-    return None
+    if signed and not storable and "no-store" not in directives(controls):
+        return f"{for_one_caller(controls)}, no-store"
+    return for_one_caller(controls) if signed or said.private else None
 
 
 def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of its own
@@ -296,10 +296,11 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
     """Put on a response what the route says of it, and how this cache came by it.
 
     A `Cache-Control` that is there already stands. One sent to a signed
-    request has `private` added if it does not say so, and `public` taken
-    out: a cache between here and the caller does not ask who a request
-    is from. On a route whose every response is for one caller, `private`
-    is added and nothing is taken out.
+    request, or on a route whose every response is for one caller, has
+    `private` added if it does not say so, and `public` taken out: a cache
+    between here and the caller does not ask who a request is from. Such
+    a response is sent without the headers a CDN or a proxy goes by in
+    place of `Cache-Control`, as `CDN-Cache-Control` is.
     A response that is not kept is not said to be good for any length of
     time. One that is not `storable` is said not to be stored at all,
     whatever `Cache-Control` it has already. What the response varies by
@@ -325,6 +326,9 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
     )
     if control is not None:
         response.headers["cache-control"] = control
+    if signed or said.private:
+        for name in set(for_a_cdn(response)):
+            del response.headers[name]
     # Sent to a signed request, a response depends on who asked as far as anything
     # that keeps it further on can tell, whether or not the route shares it.
     by = (*said.varying, *said.credentials, *said.unnamed) if signed else said.told_apart_by

@@ -30,6 +30,7 @@ from paceapi.integrations._kept_responses import (
     Said,
     built,
     dressed,
+    for_a_cdn,
     headers_of,
     rebuilt,
     says_public,
@@ -104,6 +105,7 @@ class KeptRoute:
         self._said = said
         self._unkept = Unkept(owner)
         self._told_public = False
+        self._told_of_a_cdn = False
         self._told_why = False
 
     async def answer(self, args: tuple[object, ...], kwargs: dict[str, object]) -> object:
@@ -324,6 +326,18 @@ class KeptRoute:
                 "says who it is from. It is sent as private instead: a cache between here and "
                 "the caller does not check who is asking. This is logged once for each route.",
                 self._owner,
+            )
+        beside = for_a_cdn(response) if signed and not self._told_of_a_cdn else []
+        if beside:
+            self._told_of_a_cdn = True
+            say(
+                logging.WARNING,
+                "%s() sends %s, which a CDN or a proxy goes by in place of Cache-Control, and "
+                "the request it answers says who it is from. The response is sent without it, "
+                "as private: a cache between here and the caller does not check who is asking. "
+                "This is logged once for each route.",
+                self._owner,
+                ", ".join(beside),
             )
         # Known by the app's own user alone, a request carries no header a browser's cache
         # could tell from the next user's: what it stored, it could show to them.

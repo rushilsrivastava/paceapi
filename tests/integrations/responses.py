@@ -19,6 +19,14 @@ BYPASSED = "paceapi; fwd=bypass"
 BY_HEADER = ("Authorization", "Cookie")
 """What a cache is told of, to keep each caller's responses apart by what they signed in with."""
 
+FOR_A_CDN = {
+    "CDN-Cache-Control": "max-age=600",
+    "Cloudflare-CDN-Cache-Control": "max-age=600",
+    "Surrogate-Control": "max-age=600",
+    "X-Accel-Expires": "600",
+}
+"""Headers a CDN or a proxy goes by in place of `Cache-Control`, and so of its `private`."""
+
 
 class Answered(Protocol):
     """A response, as far as its headers go: whichever client it came back through."""
