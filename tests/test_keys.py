@@ -5,9 +5,11 @@ from typing import TYPE_CHECKING, Annotated, cast
 
 import pytest
 from fastapi import Cookie, Depends, Header, Query
+from fastapi.params import Depends as Marker
 from starlette.authentication import BaseUser, SimpleUser, UnauthenticatedUser
 from starlette.requests import HTTPConnection, Request
 from starlette.websockets import WebSocket
+from typing_extensions import TypeAliasType as OlderAlias  # noqa: UP035 - not typing's own kind
 
 from paceapi.keys import (
     ClientIP,
@@ -18,13 +20,17 @@ from paceapi.keys import (
     client_ip,
     combine,
     first_of,
+    not_read,
     resolve,
     takes_connection,
 )
+from tests.integrations import postponed_keys
 
 if TYPE_CHECKING:
-    # A name that exists for the type checker and not when the code runs, as an import
+    # Names that exist for the type checker and not when the code runs, as an import
     # kept out of the runtime does.
+    from starlette import requests as checked
+    from starlette import websockets as sockets
     from starlette.requests import HTTPConnection as OnlyForTheChecker
 
 
@@ -367,6 +373,80 @@ def typed_as_a_name_only_the_type_checker_sees(conn: "OnlyForTheChecker") -> str
     return "?"
 
 
+def typed_as_a_request_only_the_type_checker_sees(conn: "checked.Request") -> str:
+    return "?"
+
+
+def typed_as_a_request_or_nothing_only_the_type_checker_sees(conn: "checked.Request | None") -> str:
+    return "?"
+
+
+def typed_as_a_connection_only_the_type_checker_sees(conn: "checked.HTTPConnection") -> str:
+    return "?"
+
+
+def typed_as_a_socket_only_the_type_checker_sees(conn: "sockets.WebSocket") -> str:
+    return "?"
+
+
+def typed_as_a_request_or_what_only_the_type_checker_sees(
+    conn: "checked.Request | OnlyForTheChecker",
+) -> str:
+    return "?"
+
+
+def from_a_dependency_only_the_type_checker_can_read(
+    user: "Annotated[OnlyForTheChecker, Depends(current_user)]",
+) -> str:
+    return str(user)
+
+
+def from_a_dependency_only_the_type_checker_can_read_after_the_request(
+    request: Request, user: "Annotated[OnlyForTheChecker | None, Depends(current_user)]" = None
+) -> str:
+    return str(user)
+
+
+def typed_as_two_names_only_the_type_checker_sees(
+    conn: "OnlyForTheChecker", other: "checked.Request | OnlyForTheChecker | None" = None
+) -> str:
+    return "?"
+
+
+# FastAPI looks behind a `type` alias for what it is to fill in.
+type FromAHeader = Annotated[str | None, Header()]
+type OnlyTheCheckerCanRead = Annotated[OnlyForTheChecker | None, Depends(current_user)]
+FromAHeaderTheOlderWay = OlderAlias(  # noqa: UP040 - as above
+    "FromAHeaderTheOlderWay", Annotated[str | None, Header()]
+)
+
+
+def from_a_header_behind_an_alias(request: Request, x_tenant: FromAHeader = None) -> str:
+    return str(x_tenant)
+
+
+def from_a_header_behind_an_older_alias(
+    request: Request, x_tenant: FromAHeaderTheOlderWay = None
+) -> str:
+    return str(x_tenant)
+
+
+def from_an_alias_only_the_type_checker_can_read(
+    request: Request, user: OnlyTheCheckerCanRead = None
+) -> str:
+    return str(user)
+
+
+class OurOwn(Marker):
+    """An app's own kind of `Depends`."""
+
+
+def from_a_dependency_of_the_apps_own_kind(
+    request: Request, user: object = OurOwn(current_user)
+) -> str:
+    return str(user)
+
+
 @pytest.mark.parametrize(
     ("key", "expected"),
     [
@@ -384,9 +464,35 @@ def typed_as_a_name_only_the_type_checker_sees(conn: "OnlyForTheChecker") -> str
         (typed_with_a_note, True),
         (typed_as_anything, True),
         (takes_whatever_comes, True),
-        # An import kept for the type checker is how a linter likes `Request` imported, and
-        # FastAPI could not have injected anything through a name it cannot read either.
-        (typed_as_a_name_only_the_type_checker_sees, True),
+        # An import kept for the type checker is how a linter likes `Request` imported. An
+        # annotation that cannot be read is gone by its text, and that text names the request.
+        (typed_as_a_request_only_the_type_checker_sees, True),
+        (typed_as_a_request_or_nothing_only_the_type_checker_sees, True),
+        (typed_as_a_connection_only_the_type_checker_sees, True),
+        (typed_as_a_socket_only_the_type_checker_sees, True),
+        (postponed_keys.unread_request, True),
+        # Quoted where annotations are text already, it is text twice over, and still read.
+        (postponed_keys.quoted, True),
+        (postponed_keys.quoted_beside_what_cannot_be_read, True),
+        # An object that is called, and a function with an argument filled in, are read
+        # against the module they were written in as well.
+        (postponed_keys.by_header, True),
+        (postponed_keys.by_a_header_given_before, True),
+        # Any other text says nothing of what it names: the connection under another name,
+        # or what FastAPI was meant to fill in. Called with the connection, the second
+        # would name every caller by the connection itself.
+        (typed_as_a_name_only_the_type_checker_sees, False),
+        (typed_as_a_request_or_what_only_the_type_checker_sees, False),
+        (from_a_dependency_only_the_type_checker_can_read, False),
+        (postponed_keys.unread, False),
+        (first_of(RequestHeader("X-Api-Key"), postponed_keys.unread), False),
+        # After the connection, too: called with it alone, such a key would see its default.
+        (from_a_dependency_only_the_type_checker_can_read_after_the_request, False),
+        (postponed_keys.unread_after_the_request, False),
+        (from_a_header_behind_an_alias, False),
+        (from_a_header_behind_an_older_alias, False),
+        (from_an_alias_only_the_type_checker_can_read, False),
+        (from_a_dependency_of_the_apps_own_kind, False),
         (needs_a_user, False),
         (typed_as_something_else, False),
         (takes_nothing, False),
@@ -406,6 +512,30 @@ def test_whether_a_key_can_be_called_with_the_connection_alone(
     key: object, *, expected: bool
 ) -> None:
     assert takes_connection(cast("Key", key)) is expected
+
+
+def test_a_key_that_is_refused_is_told_which_annotation_could_not_be_read() -> None:
+    told = not_read(typed_as_a_name_only_the_type_checker_sees)
+    assert told.startswith(" Its annotation `OnlyForTheChecker` could not be read.")
+    assert "not under `TYPE_CHECKING`" in told
+    # Inside a key made of others, too.
+    within = not_read(first_of(RequestHeader("X-Api-Key"), postponed_keys.unread))
+    assert "`Annotated[User | int | None, Depends(user_id)]` could not be read" in within
+    # The one that is in the way is named: not `Request`, which is taken at its word.
+    after = not_read(postponed_keys.unread_after_the_request)
+    assert "`Annotated[User | int | None, Depends(user_id)]` could not be read" in after
+    # The first of them, where there are several, and an alias by its name.
+    assert "`OnlyForTheChecker` could not" in not_read(
+        typed_as_two_names_only_the_type_checker_sees
+    )
+    behind = not_read(from_an_alias_only_the_type_checker_can_read)
+    assert "`OnlyTheCheckerCanRead` could not be read" in behind
+    assert not_read(postponed_keys.unread_request) == ""
+    made_of_both = first_of(postponed_keys.unread_request, postponed_keys.unread)
+    assert "`Annotated[User | int | None, Depends(user_id)]` could not" in not_read(made_of_both)
+    # Nothing is added where every annotation was read, or there is no signature to read.
+    assert not_read(needs_a_user) == ""
+    assert not_read(cast("Key", Unreadable())) == ""
 
 
 # Starlette's own authentication

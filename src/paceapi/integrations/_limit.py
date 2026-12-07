@@ -20,7 +20,7 @@ from paceapi.integrations._checks import (
     is_failure,
 )
 from paceapi.integrations._decisions import is_tightest_so_far, nobody, tightest_decision
-from paceapi.keys import ClientIP, Key, resolve, takes_connection
+from paceapi.keys import ClientIP, Key, not_read, resolve, takes_connection
 from paceapi.ratelimit._peek import look
 from paceapi.ratelimit.exceeded import RateLimitExceeded
 from paceapi.ratelimit.limiter import Limiter
@@ -206,5 +206,5 @@ def _connection_key(candidate: object) -> Key:
             "the connection alone. A key that takes other parameters is resolved by "
             "FastAPI, so use it with Limiter.limit() on a route."
         )
-        raise TypeError(msg)
+        raise TypeError(msg + not_read(key))
     return key

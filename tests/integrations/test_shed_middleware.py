@@ -18,6 +18,7 @@ from paceapi.errors import PaceError
 from paceapi.integrations.starlette import LoadSheddingMiddleware
 from paceapi.traffic.exceeded import Overloaded
 from paceapi.traffic.shed import LoadShedder
+from tests.integrations import postponed_keys
 from tests.integrations.test_held_places import Door, asking, until
 
 pytestmark = pytest.mark.anyio
@@ -159,6 +160,10 @@ async def test_a_class_that_is_not_text_is_an_error_for_the_request() -> None:
         (
             {"shedder": LoadShedder(CLASSES, max_lag=1), "priority": by_tenant},
             "by_tenant needs more than the connection",
+        ),
+        (
+            {"shedder": LoadShedder(CLASSES, max_lag=1), "priority": postponed_keys.unread},
+            "unread needs more than .* could not be read",
         ),
     ],
 )

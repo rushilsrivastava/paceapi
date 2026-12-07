@@ -18,6 +18,7 @@ from paceapi.integrations.starlette import RateLimitMiddleware
 from paceapi.policies import StoreErrorPolicy
 from paceapi.stores.limiting import Bucket
 from paceapi.testing import FrozenClock
+from tests.integrations import postponed_keys
 
 if TYPE_CHECKING:
     from paceapi.keys import Key
@@ -266,6 +267,9 @@ def test_a_rate_that_cannot_be_read_is_refused() -> None:
 def test_a_key_that_needs_fastapi_is_refused_with_the_reason() -> None:
     with pytest.raises(TypeError, match=r"needs_fastapi.*connection alone.*Limiter\.limit"):
         make(key=needs_fastapi)
+    # Written for FastAPI, under an annotation that cannot be read here.
+    with pytest.raises(TypeError, match=r"unread needs more than .* could not be read"):
+        make(key=postponed_keys.unread)
     with pytest.raises(TypeError, match="key must be a callable"):
         make(key="client_ip")
 

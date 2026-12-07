@@ -6,7 +6,7 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from paceapi.keys import Key, resolve, takes_connection
+from paceapi.keys import Key, not_read, resolve, takes_connection
 from paceapi.traffic.exceeded import Overloaded
 from paceapi.traffic.shed import LoadShedder
 
@@ -111,5 +111,5 @@ def _a_key(given: object) -> Key:
             f"The key {name} needs more than the connection, and here a key is called with "
             "the connection alone: a request is turned away before FastAPI has looked at it."
         )
-        raise TypeError(msg)
+        raise TypeError(msg + not_read(key))
     return key

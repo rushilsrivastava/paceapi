@@ -8,7 +8,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from paceapi.errors import MissingKeyError
 from paceapi.integrations._places import named, nobody, skips
-from paceapi.keys import Key, resolve, takes_connection
+from paceapi.keys import Key, not_read, resolve, takes_connection
 from paceapi.policies import MissingKeyPolicy
 from paceapi.traffic.concurrency import ConcurrencyLimit
 from paceapi.traffic.exceeded import ConcurrencyLimitExceeded
@@ -118,5 +118,5 @@ def _a_key(given: object) -> Key | None:
             "the connection alone. A key that takes other parameters is resolved by FastAPI: "
             "put ConcurrencyLimit.held on the endpoint, with key= naming one of its arguments."
         )
-        raise TypeError(msg)
+        raise TypeError(msg + not_read(key))
     return key

@@ -33,7 +33,7 @@ async def test_a_function_annotated_so_can_be_cached() -> None:
     assert await kept(Decimal(3), user_id=1) == "1:3"
 
 
-def test_a_key_annotated_so_says_nothing_either_way_about_what_it_takes() -> None:
-    # As for an annotation written as text that cannot be read: it is not refused.
+def test_a_key_annotated_so_is_gone_by_the_name_it_was_annotated_with() -> None:
+    # As for an annotation written as text that cannot be read: it names the connection.
     tenant = importlib.import_module("tests.annotated_lazily").tenant
     assert takes_connection(tenant)
