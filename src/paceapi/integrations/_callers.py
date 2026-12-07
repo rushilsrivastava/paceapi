@@ -25,9 +25,10 @@ class Caller(NamedTuple):
             that carries none is known by its user alone, which a cache
             further on cannot see: it tells requests apart by headers.
         user: The user the app's authentication has for a request whose
-            caller the cache's own key names. It tells no kept response
-            from another, as the name does that. It is here to be seen
-            unchanged when a response is kept.
+            caller the cache's own key names, with what identifies that
+            user. It tells no kept response from another, as the name
+            does that. It is here to be seen unchanged when a response
+            is kept.
     """
 
     signed: bool
@@ -151,7 +152,10 @@ def caller(
         allowed = _scopes(request)
         apart = None if allowed is None else ("caller", by_key, allowed)
         seen = signed_in_user(request)
-        return Caller(signed=True, apart=apart, by_header=by_header, user=seen)
+        # The user and what identifies it: an endpoint may put another in its place, or
+        # change the one that is there.
+        known = None if seen is None else (seen, _identity(seen))
+        return Caller(signed=True, apart=apart, by_header=by_header, user=known)
     user = signed_in_user(request)
     if user is None and not by_header:
         return Caller(signed=False, apart=(carried, None))

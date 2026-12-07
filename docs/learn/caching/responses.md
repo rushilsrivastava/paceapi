@@ -119,7 +119,7 @@ With Starlette's `AuthenticationMiddleware`, the request's scopes (`request.auth
 
 Two things change for a caller the key names:
 
-- **Browsers:** A browser's cache tells requests apart only by the headers in `Vary`, and cannot see the key. If the request carries no credential header, the response is sent `Cache-Control: private, no-store`. The credential headers are those in `credentials=` (`Authorization` and `Cookie` when it is not set) and any a security scheme of the route reads. If your callers sign in with another header, list it in `credentials=` along with the others.
+- **Browsers:** A browser's cache tells requests apart only by the headers in `Vary`, and cannot see the key. If the request carries no credential header, the response is sent `Cache-Control: private, no-store`. The credential headers are those in `credentials=` (`Authorization` and `Cookie` when it is not set) and any a security scheme of the route reads. If your callers sign in with another header, list it in `credentials=` along with the others. A header that a proxy adds, such as `X-Forwarded-User`, is not one the browser sends, so `Vary` on it does not separate users in a browser's cache. Keep the header the browser sends, usually `Cookie`, in `credentials=` as well.
 - **`Vary` on a credential header:** A response that sets `Vary: Cookie` or `Vary: Authorization` itself is not cached unless the route lists that header in `vary=`. The caller's name does not cover the header's value.
 
 ### FastAPI security schemes

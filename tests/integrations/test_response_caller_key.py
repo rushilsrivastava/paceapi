@@ -455,6 +455,38 @@ def test_a_named_caller_signed_out_while_the_endpoint_ran_is_not_kept_for() -> N
     assert made == [1, 2]
 
 
+class Member(SimpleUser):
+    """A user whose class says what identifies it."""
+
+    @property
+    def identity(self) -> str:
+        return self.username
+
+
+class OfMembers(ByTheGateway):
+    """The same gateway, in front of an app whose users say what identifies them."""
+
+    async def authenticate(self, conn: HTTPConnection) -> tuple[AuthCredentials, BaseUser] | None:
+        found = await super().authenticate(conn)
+        return None if found is None else (found[0], Member(found[1].display_name))
+
+
+def test_a_named_caller_made_another_user_while_the_endpoint_ran_is_not_kept_for() -> None:
+    kept, app = Kept(caller=RequestHeader("X-User")), FastAPI()
+    app.add_middleware(AuthenticationMiddleware, backend=OfMembers())
+
+    @app.get("/as")
+    @kept.pages.response("as")
+    async def as_another(request: Request) -> int:
+        # The same user object, which now says it is someone else.
+        request.user.username = "eve"
+        return kept.called()
+
+    with TestClient(app) as client:
+        made = [client.get("/as", headers=ADA).json() for _ in range(2)]
+    assert made == [1, 2]
+
+
 def test_a_route_that_calls_another_caches_route_keeps_its_own_callers_name() -> None:
     whole, part = Kept(caller=named_in_a_header), Kept(caller=nobody_in_particular)
     app = FastAPI()
@@ -513,6 +545,11 @@ def of_a_request_or_nothing(request: Request | None) -> str | None:
     return None if request is None else request.headers.get("x-user")
 
 
+def with_a_default(request: Request = None) -> str | None:  # type: ignore[assignment]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-parameter-default] - what is tested
+    # A default may be a marker for FastAPI to fill, one this library does not know.
+    return request.headers.get("x-user")
+
+
 @pytest.mark.parametrize(
     "key",
     [
@@ -521,6 +558,7 @@ def of_a_request_or_nothing(request: Request | None) -> str | None:
         of_anything,
         with_more_to_fill,
         of_a_request_or_nothing,
+        with_a_default,
         first_of(RequestHeader("X-User"), postponed_keys.unread),
         combine(the_user, of_anything),
     ],
@@ -576,31 +614,6 @@ def test_a_key_that_yields_is_fastapis_to_run_though_it_takes_the_request() -> N
     with TestClient(app) as client:
         made = [client.get("/me", headers=each).json() for each in (ADA, EVE, ADA, {})]
     assert made == ["ada 1", "eve 2", "ada 1", "None 3"]
-
-
-def verified(request: Request) -> Request:
-    """The request, once it is seen to say who it is from."""
-    if "x-user" not in request.headers:
-        raise HTTPException(401)
-    return request
-
-
-def named_once_verified(request: Request = Depends(verified)) -> str | None:  # noqa: B008 - a marker as the default is what is tested
-    return request.headers.get("x-user")
-
-
-def test_a_key_whose_request_is_fastapis_to_fill_is_not_called_with_the_request() -> None:
-    kept, app = Kept(caller=named_once_verified), FastAPI()
-
-    @app.get("/me")
-    @kept.pages.response("me")
-    async def me() -> int:
-        return kept.called()
-
-    with TestClient(app) as client:
-        assert [client.get("/me", headers=ADA).json() for _ in range(2)] == [1, 1]
-        # Called with the request, the key would skip the check FastAPI runs for it.
-        assert client.get("/me").status_code == 401
 
 
 def test_keys_put_together_are_fastapis_to_resolve_where_one_of_them_is() -> None:
