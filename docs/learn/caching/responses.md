@@ -94,7 +94,7 @@ Trade-offs of per-caller copies:
     With `Cache(credentials=[...])`, copies are told apart by the values of those headers, not by who your app decides the user is. Two users who arrive with the same values share a copy:
 
     - **A gateway's own token:** If every request carries the same `Authorization` (a gateway or service token) and the user is named in another header, list that header: `Cache(credentials=["Authorization", "X-User-Id"])`.
-    - **A session ID kept across logins:** If a session cookie keeps its value when a different user signs in, rotate it at login. `key=` separates the copies in this cache only: a browser both users share sends the same `Cookie` for each, and can reuse the first user's response while `client_ttl` lasts.
+    - **A session ID kept across logins:** If a session cookie keeps its value when a different user signs in, rotate it at login. `key=` separates the copies in this cache only: a browser both users share sends the same `Cookie` for each, and can reuse the first user's response until its `max-age` runs out.
     - **No credential header at all:** A caller identified only by a client TLS certificate or a peer address looks anonymous and shares the anonymous copy. Leave such routes uncached.
 
     Starlette's `AuthenticationMiddleware` covers all three in this cache: the user it authenticates is part of the key, whatever headers the request carries. A cache with [`caller=`](#one-copy-per-user) is the exception: for a request the key names, the name is used and the authenticated user is not. A browser's cache is separate, and tells requests apart only by the headers in `Vary`. A response to a signed-in request that carries no credential header is therefore sent `Cache-Control: private, no-store`, and a session cookie that keeps its value across logins still has to be rotated at login.
@@ -188,7 +188,7 @@ Responses are cached for the namespace's TTL unless the route passes `ttl=`:
 
 ## Client TTL
 
-A cached response tells the browser, and any CDN in between, to keep it for as long as the cache will: `Cache-Control: max-age` is the seconds the response has left in the cache. `client_ttl=` replaces that with a fixed number of seconds. Set it on the `Cache`, on a namespace or on a route; the route's value overrides the namespace's, which overrides the cache's:
+A cached response tells its recipient to keep it for as long as the cache will: `Cache-Control: max-age` is the seconds the response has left in the cache. A response to a signed-in request is also `private`, so only the caller's browser keeps it; any other may be kept by a CDN or proxy on the way. `client_ttl=` replaces the default with a fixed number of seconds. Set it on the `Cache`, on a namespace or on a route; the route's value overrides the namespace's, which overrides the cache's:
 
 ```python
 --8<-- "tests/examples/test_cache_options.py:client-ttl"
@@ -197,13 +197,15 @@ A cached response tells the browser, and any CDN in between, to keep it for as l
 - **Invalidation does not reach a client's copy:** A browser or CDN that has a response reuses it until `max-age` runs out, whatever is invalidated on the server. Where a caller must see a change at once, set `client_ttl=0`.
 - **`client_ttl=0`:** Sends `max-age=0`. The client asks again every time, and is answered with `304 Not Modified` and no body while its copy is current.
 - **For every route:** `Cache(client_ttl=0)` sets it for the whole app.
+- **Routes with `key=`, or an `entity=` that is not a path parameter:** No `max-age` is sent unless `client_ttl=` is set, on the route, the namespace or the cache. A browser or CDN tells responses apart by the URL and the headers in `Vary`. It cannot see what `key=` reads, or an entity that comes from a header, the query or a dependency, and would serve one caller the response made for another. A `client_ttl=` set for such a route is sent as given.
+- **Routes guarded by a header the cache does not know:** A response to a request that is not signed in is sent without `private`, so a CDN may store it and serve it without your app being asked. If a dependency of your own checks a header that is not a credential header (`x_token: Annotated[str, Header()]`), list it in `credentials=`: requests that carry it are then signed in. See [FastAPI security schemes](#fastapi-security-schemes).
 - **A `Cache-Control` set by the endpoint:** Is sent as it is, and `client_ttl` does not apply.
 
 ## HTTP headers
 
 - **`ETag`:** Generated from content; matching `If-None-Match` requests receive `304 Not Modified` with an empty body.
-- **`Cache-Control`:** A cached response is sent with `max-age` set to the seconds it has left in the cache, so a browser's or a CDN's copy expires when the cache's does. `client_ttl=` sets a fixed `max-age` instead: see [Client TTL](#client-ttl). Responses to signed-in requests add `private`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for signed-in requests. A signed-in request that carries no credential header is sent `private, no-store`, added to the endpoint's own `Cache-Control` if it set one, unless the route is `shared=True`: a browser's cache could not tell that caller from the next.
-    - A response that is not cached is sent without `max-age`. One that could not be stored, because the store failed or an invalidation arrived while the endpoint ran, is sent `max-age=0`.
+- **`Cache-Control`:** A cached response is sent with `max-age` set to the seconds it has left in the cache, so a browser's or a CDN's copy expires when the cache's does. `client_ttl=` sets a fixed `max-age` instead, and a route with `key=` or an `entity=` that is not a path parameter is sent none by default: see [Client TTL](#client-ttl). Responses to signed-in requests add `private`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for signed-in requests. A signed-in request that carries no credential header is sent `private, no-store`, added to the endpoint's own `Cache-Control` if it set one, unless the route is `shared=True`: a browser's cache could not tell that caller from the next.
+    - A response that is not cached is sent without `max-age`. One that was made and could not be stored, because the store failed or an invalidation arrived while the endpoint ran, is sent `max-age=0` in place of the seconds it has left; a `client_ttl=` is sent as given. `ResponseCacheMiddleware` passes a request through when the store cannot be read, and that response is sent without `max-age`.
 - **`Vary`:** Appends `vary=` headers to any existing `Vary` header, plus the credential headers on routes without `shared=True` and on any response to a signed-in request.
 - **`Cache-Status`** ([RFC 9211](https://www.rfc-editor.org/rfc/rfc9211)):
 
@@ -260,6 +262,7 @@ Key differences from `@ns.response`:
 - **Buffering:** Buffers cacheable responses up to `max_body` (1 MiB default). Event streams, uncacheable statuses/headers, and bodies exceeding `max_body` stream through unbuffered. Non-SSE streaming responses and responses with background tasks under `max_body` *are* cached (background tasks do not rerun on hits).
 - **Middleware that adds `Vary`:** Place `CORSMiddleware` (`Vary: Origin`) and `GZipMiddleware` (`Vary: Accept-Encoding`) *outside* `ResponseCacheMiddleware`, or include their headers in `vary=`.
 - **Optional `entity=`:** Accepts a connection key function for per-caller middleware caching. Because the app does not run on hits, `entity=` must only read unforgeable credentials (and revoked tokens remain cached until TTL expiry). Per-caller entries are invalidated via `pages.entity(key).invalidate("public")` or `pages.invalidate()`.
+- **Client TTL:** `max-age` is sent as for `@ns.response`: see [Client TTL](#client-ttl). With `entity=`, none is sent unless `client_ttl=` is set, because `Vary` need not list what the key reads. A route behind the middleware that caches its own responses leaves `max-age` to the middleware for a response the middleware buffers, unless the route sets `client_ttl=`.
 
 Pass `ttl=` to cache the middleware's responses for a different time than the namespace's TTL:
 

@@ -31,7 +31,7 @@ Attach [`@ns.invalidates`][paceapi.cache.namespace.Namespace.invalidates] to wri
 
 The wrapped function runs first; invalidation runs only if it succeeds without raising. Pass `entity=` to target an entity, and omit the resource name to invalidate the entire entity.
 
-Invalidation removes the copy in the cache. A browser that already has a cached response keeps using it until its `max-age` runs out: set [`client_ttl=0`](responses.md#client-ttl) on responses that must not be served after they are invalidated.
+Invalidation applies to the copy in the cache. A browser that already has a cached response keeps using it until its `max-age` runs out: set [`client_ttl=0`](responses.md#client-ttl) on responses that must not be served after they are invalidated.
 
 ## Invalidate after commit
 

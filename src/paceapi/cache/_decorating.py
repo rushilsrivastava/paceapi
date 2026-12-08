@@ -232,7 +232,13 @@ class Decorating:
                 namespace's, and then to the cache's. With none of the
                 three, a response is sent with the seconds it has left in
                 this cache, so that the recipient's copy expires when
-                this one does. A recipient that has a copy does not see
+                this one does. That default is for a route whose
+                responses a recipient's cache can tell apart, by the URL
+                and the headers in `Vary`: a route with `key`, or with an
+                `entity` worked out from anything but path parameters, is
+                sent no `max-age` unless `client_ttl` is set, here, on
+                the namespace or on the cache.
+                A recipient that has a copy does not see
                 an invalidation: pass `0`, which has it revalidate every
                 time, where a response must not be served after it is
                 invalidated.

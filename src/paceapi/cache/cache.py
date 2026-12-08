@@ -68,8 +68,10 @@ class Cache:
             or `ResponseCacheMiddleware` caches, sent as
             `Cache-Control: max-age`, when neither the route nor the
             namespace sets one. With none of the three, a response is
-            sent with the seconds it has left in this cache. Pass `0` to
-            have clients revalidate every time.
+            sent with the seconds it has left in this cache, where a
+            client's cache can tell the route's responses apart: see
+            `Namespace.response`. Pass `0` to have clients revalidate
+            every time.
         clock: The time source. Pass one to control time in tests. By
             default the store uses its own clock. It can be set later, as
             [`clock`][paceapi.cache.cache.Cache.clock].

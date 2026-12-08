@@ -231,6 +231,9 @@ def test_the_middleware_tells_a_client_the_same() -> None:
     [
         (-1, ValueError, "client_ttl must be zero or more, and finite; got -1."),
         (float("inf"), ValueError, "client_ttl must be zero or more, and finite; got inf."),
+        (float("nan"), ValueError, "client_ttl must be zero or more, and finite; got nan."),
+        # A whole number too large to be a number of seconds is not finite either.
+        (10**400, ValueError, "client_ttl must be zero or more, and finite; got 1000"),
         ("30", TypeError, "client_ttl must be a number of seconds; got '30'."),
         (True, TypeError, "client_ttl must be a number of seconds; got True."),
     ],

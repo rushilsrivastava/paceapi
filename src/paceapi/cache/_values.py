@@ -151,10 +151,14 @@ def for_clients(client_ttl: object) -> float | None:
     if isinstance(client_ttl, bool) or not isinstance(client_ttl, (int, float)):
         msg = f"client_ttl must be a number of seconds; got {client_ttl!r}."
         raise TypeError(msg)
-    if not 0 <= client_ttl < float("inf"):
+    try:
+        time = float(client_ttl)
+    except OverflowError:  # a whole number too large to be a number of seconds
+        time = math.inf
+    if not (time >= 0 and math.isfinite(time)):
         msg = f"client_ttl must be zero or more, and finite; got {client_ttl!r}."
         raise ValueError(msg)
-    return float(client_ttl)
+    return time
 
 
 def lifetime(ttl: object) -> float:

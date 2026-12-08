@@ -714,7 +714,7 @@ def test_a_client_is_told_how_long_to_keep_a_response_by_the_cache_the_namespace
     clock, db, app = FrozenClock(), Database(), FastAPI()
     cache = Cache(clock=clock, ttl=300)
     # --8<-- [start:client-ttl]
-    pages = cache.namespace("page")
+    pages = cache.namespace("page", ttl=300)
     # A profile is invalidated when it changes, and a browser's copy would not be:
     # browsers are told to check with the server every time.
     users = cache.namespace("user", client_ttl=0)
@@ -908,7 +908,7 @@ def test_the_middleware_given_an_entity_keeps_responses_for_each_caller_it_names
         again = client.get("/usage", headers=acme)
         assert again.json()["customer"] == "acme"
         assert again.headers["cache-status"] == f"{HIT}; ttl=30"
-        assert again.headers["cache-control"] == "private, max-age=30"
+        assert again.headers["cache-control"] == "private"
         assert "X-API-Key" in again.headers["vary"]
         nobody = client.get("/usage")
         assert (nobody.status_code, nobody.headers["cache-status"]) == (401, BYPASSED)

@@ -8,12 +8,13 @@ key that names dependencies needs FastAPI, which resolves them.
 
 import functools
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Final, cast
 
 from paceapi._headers import CREDENTIALS
 from paceapi._signatures import evaluated
 from paceapi.cache._checks import yes_or_no
-from paceapi.cache._declared import Entity, Key, chosen, keyed, one_entity
+from paceapi.cache._declared import Entity, Key, chosen, keyed, one_entity, read_by
 from paceapi.cache._decorators import AsyncFunction, EndpointDecorator
 from paceapi.cache._handle import Handle
 from paceapi.cache._values import for_clients
@@ -57,9 +58,9 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
     one_entity(handle, entity)
     varying, allowed = header_names(vary), methods_kept(methods, key)
     told = handle.backend.credentials
-    own = for_clients(client_ttl)
+    time = for_clients(client_ttl)
     said = Said(
-        handle.how.client_ttl if own is None else own,
+        handle.how.client_ttl if time is None else time,
         private=False,
         varying=varying,
         allowed=allowed,
@@ -75,16 +76,18 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
         owner: str = getattr(endpoint, "__name__", type(endpoint).__name__)
         own = evaluated(endpoint)
         an_endpoint(endpoint, own, owner)
+        entity_of = None if entity is None else chosen("entity", entity, own, owner)
         route = KeptRoute(
             handle,
             named_after(endpoint) if given is None else given,
             endpoint,
             own,
             owner,
-            entity_of=None if entity is None else chosen("entity", entity, own, owner),
+            entity_of=entity_of,
             key_of=None if key is None else keyed(key, own, owner),
             keep=keep,
-            said=said,
+            # What a key reads is not known to be in the URL, where a client could see it.
+            said=replace(said, picked_by=None if key is not None else read_by(entity)),
             caller=None if asks is None else CallerKey(asks, owner),
         )
 

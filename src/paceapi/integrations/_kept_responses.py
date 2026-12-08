@@ -15,6 +15,10 @@ from paceapi.integrations._unkept import Refused
 type Headers = Sequence[tuple[str, str]]
 """A response's headers, names in lower case."""
 
+HELD: Final = "paceapi.held"
+"""Where a request's scope says its response is held further out, by a middleware that
+keeps it: what holds a response tells a client how long it is good for."""
+
 
 @final
 @dataclass(frozen=True, slots=True)
@@ -49,6 +53,10 @@ class Said:
             A caller it names has their responses told apart by that
             name, and not by what the credential headers carry. Known
             for one request at a time.
+        picked_by: The endpoint's arguments the route's entity is worked
+            out from, and none for a route without one. `None` where
+            something tells its responses apart that no client can see:
+            a `key=`, or the key a middleware keeps each caller's by.
     """
 
     client_ttl: float | None
@@ -62,6 +70,7 @@ class Said:
     decided: bool = False
     unnamed: tuple[str, ...] = ()
     by_key: str | None = None
+    picked_by: tuple[str, ...] | None = ()
 
     @property
     def told_apart_by(self) -> tuple[str, ...]:
@@ -82,6 +91,20 @@ class Said:
         told = {name.lower() for name in self.credentials}
         unnamed = tuple(name for name in scheme_headers(request) if name not in told)
         return replace(self, unnamed=unnamed) if unnamed else self
+
+    def timed(self, request: HTTPConnection) -> bool:
+        """Whether a client is told how long to keep a response to a request, untold.
+
+        A cache further on tells responses apart by the URL and by the
+        headers in `Vary`. Told a time for a response that something else
+        tells apart here, it would send one caller what was made for
+        another. An entity read from the path is in the URL. A `key=` is
+        not known to be, nor is an entity read from anything else. And a
+        response that is held further out is told a time there.
+        """
+        if self.picked_by is None or request.scope.get(HELD):
+            return False
+        return all(name in request.path_params for name in self.picked_by)
 
     def caller(self, request: HTTPConnection) -> Caller:
         """Who a request is from, unless that was seen to before the route."""
@@ -251,7 +274,13 @@ def says_public(response: Response) -> bool:
 
 
 def _control(  # noqa: PLR0913 - what is known of one response, each a thing of its own
-    controls: Sequence[str], said: Said, *, kept: bool, signed: bool, storable: bool, left: float
+    controls: Sequence[str],
+    said: Said,
+    *,
+    kept: bool,
+    signed: bool,
+    storable: bool,
+    left: float | None,
 ) -> str | None:
     """The `Cache-Control` a response is sent with, or `None` to leave it as it is.
 
@@ -261,18 +290,19 @@ def _control(  # noqa: PLR0913 - what is known of one response, each a thing of 
         kept: Whether the response is kept here.
         signed: Whether its request said who it was from.
         storable: Whether whoever receives it may store it.
-        left: How many seconds a kept response has left here.
+        left: How many seconds a kept response has left here, or `None`
+            for one a client is told no time for unless the route says one.
     """
     if not controls:
         if not storable:
             return "private, no-store"
         for_one = said.private or signed
-        if not kept:
-            return "private" if for_one else None
         # Told nothing, a client keeps it as long as it is kept here and no longer: what
         # is sent to it a while later is said to have that much less time.
-        time = max(0.0, left) if said.client_ttl is None else said.client_ttl
-        return cache_control(private=for_one, client_ttl=time)
+        time = left if said.client_ttl is None else said.client_ttl
+        if not kept or time is None:
+            return "private" if for_one else None
+        return cache_control(private=for_one, client_ttl=max(0.0, time))
     if signed:
         stand = [
             member
@@ -297,13 +327,13 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
     *,
     signed: bool = False,
     storable: bool = True,
-    left: float = 0.0,
+    left: float | None = None,
 ) -> Response:
     """Put on a response what the route says of it, and how this cache came by it.
 
     A response that is kept, and has no `Cache-Control`, is said to be
-    good for as long as it has left here, or for the time the route says.
-    A `Cache-Control` that is there already stands. One sent to a signed
+    good for the time the route says, or for as long as it has `left`
+    here. A `Cache-Control` that is there already stands. One sent to a signed
     request has `private` added if it does not say so, and `public` taken
     out: a cache between here and the caller does not ask who a request
     is from. On a route whose every response is for one caller, `private`
@@ -326,7 +356,9 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
             response for one caller whose request carries nothing a cache
             further on could tell from the next caller's: given no length
             of time, a browser may still store it and guess one.
-        left: How many seconds a kept response has left here.
+        left: How many seconds a kept response has left here, or `None`
+            for one a client is told no time for unless the route says
+            one: see `Said.timed`.
     """
     have = headers_of(response)
     control = _control(
