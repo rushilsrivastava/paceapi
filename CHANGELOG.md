@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/rushilsrivastava/paceapi/compare/v0.2.1...v0.3.0) (2026-12-08)
+
+
+### Features
+
+* set a cache's or limiter's store after it is created ([#97](https://github.com/rushilsrivastava/paceapi/issues/97)) ([dec7f57](https://github.com/rushilsrivastava/paceapi/commit/dec7f57b6408dd4f334560f21b79b80802d2f7080cd0d3031e648a6102a630a8))
+
+
+### Bug Fixes
+
+* read a key object's annotations where its __call__ was written ([#93](https://github.com/rushilsrivastava/paceapi/issues/93)) ([8341edc](https://github.com/rushilsrivastava/paceapi/commit/8341edcf15b80b0ee3b529262a12ffec40a6cb27698975a83eb4d531d761b7cc))
+* stop a shared load when the caller that began it is cancelled ([#96](https://github.com/rushilsrivastava/paceapi/issues/96)) ([6e86a83](https://github.com/rushilsrivastava/paceapi/commit/6e86a83a22e3c42a89009a42937705b7ab96404e1f4a2a7387c1e694be77bd3a))
+
 ## [0.2.1](https://github.com/rushilsrivastava/paceapi/compare/v0.2.0...v0.2.1) (2026-12-07)
 
 
