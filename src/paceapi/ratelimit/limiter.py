@@ -14,6 +14,7 @@ from paceapi.ratelimit._behind import Behind
 from paceapi.ratelimit._buckets import combine, part
 from paceapi.ratelimit._guard import Guard, open_decision
 from paceapi.ratelimit._options import (
+    a_store,
     check_kinds,
     check_options,
     check_text,
@@ -140,14 +141,12 @@ class Limiter:
         self._clock = clock
         self._prefix = part(prefix)
         self._observers = tuple(observers)
-        # A store in memory answers without waiting, so nothing can come between a
-        # count and its answer, and there is nothing to carry through.
-        self._waits = not all(
-            isinstance(each, MemoryStore) for each in (store, fallback) if each is not None
-        )
+        self._store: LimiterStore = MemoryStore() if store is None else store
+        self._fallback = fallback
+        self._waits = self._may_wait()
         self._behind = Behind(self._report.unheard)
         self._guard = Guard(
-            MemoryStore() if store is None else store,
+            self._store,
             fallback=fallback,
             timeout=store_timeout,
             cooldown=store_cooldown,
@@ -431,6 +430,39 @@ class Limiter:
             count=count,
             failures=failures,
         )
+
+    @property
+    def store(self) -> LimiterStore:
+        """The store that holds the counts.
+
+        It can be set after the limiter is created. Routes are decorated
+        with the limiter when their module is imported; set the store
+        when the app starts, if its client can only be created then, and
+        in tests, to start each test with nothing counted.
+
+        Counts in the previous store stay there and are no longer read,
+        and its failures are forgotten: the new store is called on the
+        next request. The `fallback` store is unchanged.
+
+        Raises:
+            TypeError: If it is set to a class instead of an instance, or
+                to something that is not a store. The limiter then keeps
+                the store it had.
+        """
+        return self._store
+
+    @store.setter
+    def store(self, store: LimiterStore) -> None:
+        a_store(store)
+        self._guard.count_in(store)  # first: a store it cannot take changes nothing
+        self._store = store
+        self._waits = self._may_wait()
+
+    def _may_wait(self) -> bool:
+        # A store in memory answers without waiting, so nothing can come between a
+        # count and its answer, and there is nothing to carry through.
+        stores = (self._store, self._fallback)
+        return not all(isinstance(each, MemoryStore) for each in stores if each is not None)
 
     @property
     def enabled(self) -> bool:

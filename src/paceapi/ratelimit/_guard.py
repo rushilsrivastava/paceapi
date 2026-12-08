@@ -70,35 +70,35 @@ class Guard:
         report: Reporter,
         tell: Callable[[StoreErrorEvent], None],
     ) -> None:
-        limits = {
+        self._limits = {
             "timeout": seconds("store_timeout", timeout),
             "cooldown": seconds("store_cooldown", cooldown),
         }
-        late, in_line = self._stopped, report.waited_in_line
-        self._first = Watched(
-            store,
-            clock=clock,
-            late=functools.partial(late, fallback=False),
-            in_line=in_line,
-            **limits,
-        )
-        self._second = (
-            None
-            if fallback is None
-            else Watched(
-                fallback,
-                clock=clock,
-                late=functools.partial(late, fallback=True),
-                in_line=in_line,
-                **limits,
-            )
-        )
+        self._clock = clock
         self._on_error: StoreErrorPolicy = on_error
         self._report = report
         self._tell = tell
+        self._second = None if fallback is None else self._watched(fallback, fallback=True)
+        self.count_in(store)
+
+    def count_in(self, store: LimiterStore) -> None:
+        """Count in another store from now on, with nothing remembered of the one before.
+
+        The fallback stays, and what is known of it.
+        """
+        self._first = self._watched(store, fallback=False)
         # A store in memory is not timed, and a request that asks only such stores
         # needs nowhere of its own to note a time.
         self._timed = self._first.timed or (self._second is not None and self._second.timed)
+
+    def _watched(self, store: LimiterStore, *, fallback: bool) -> Watched:
+        return Watched(
+            store,
+            clock=self._clock,
+            late=functools.partial(self._stopped, fallback=fallback),
+            in_line=self._report.waited_in_line,
+            **self._limits,
+        )
 
     async def apply(
         self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None

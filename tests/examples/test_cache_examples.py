@@ -1,5 +1,6 @@
 """The examples the cache's Learn pages show, each run as the page says it behaves."""
 
+import pytest
 from fastapi.testclient import TestClient
 
 from paceapi import Cache, MemoryStore
@@ -170,6 +171,30 @@ def test_a_route_without_its_cache() -> None:
 
 
 # --8<-- [end:disabled]
+
+
+# --8<-- [start:fresh-store]
+@pytest.fixture
+def nothing_cached() -> None:
+    basics.cache.store = MemoryStore()
+
+
+@pytest.mark.usefixtures("nothing_cached")
+def test_a_profile_is_loaded_once_from_a_clean_start() -> None:
+    loaded = len(basics.LOADS)
+    with TestClient(basics.app) as client:
+        client.get("/users/1")
+        client.get("/users/1")
+    assert basics.LOADS[loaded:] == [1]  # loaded for the first request, kept for the second
+
+
+# --8<-- [end:fresh-store]
+
+
+@pytest.mark.usefixtures("nothing_cached")
+def test_the_test_after_it_starts_with_nothing_cached_as_well() -> None:
+    # The one above left user 1 cached, in a store this test's fixture has replaced.
+    test_a_profile_is_loaded_once_from_a_clean_start()
 
 
 # --8<-- [start:clock]

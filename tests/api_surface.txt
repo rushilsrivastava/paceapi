@@ -49,6 +49,7 @@ paceapi.ratelimit.limiter
     limit(self, *rates, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
     limited(self, *rates, key=…, cost=…, scope=…, on_missing_key=…, count=…, failures=…)
     meter(self, *rates, key=…, scope=…, on_missing_key=…)
+    store: a property, settable
   MeterDependency: a type
   RateLimitDependency: a type
   RateSource: a type
@@ -73,6 +74,7 @@ paceapi.cache.cache
     invalidate(self)
     namespace(self, name, *, ttl=…, serializer=…, schema=…, jitter=…, persistent=…)
     purge(self)
+    store: a property, settable
 
 paceapi.cache.namespace
   class Namespace

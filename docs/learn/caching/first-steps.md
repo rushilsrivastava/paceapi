@@ -112,6 +112,8 @@ Use [`MemcachedStore`][paceapi.stores.memcached.MemcachedStore] (`pip install "p
 --8<-- "examples/memcached_store.py:store"
 ```
 
+emcache creates its client in a running event loop, so [set the store at startup](#setting-the-store-at-startup).
+
 Because `paceapi` invalidates via O(1) generation tokens, `invalidate()` works at every level (cache, namespace, entity, and resource). Memcached cannot enumerate keys by prefix, so `purge()` invalidates, removes nothing, and returns 0: the values expire by their TTL. The cache logs one warning the first time; call `invalidate()` instead.
 
 ### Tiered store (L1 memory + L2 Redis)
@@ -125,6 +127,18 @@ Wrap a shared store in [`TieredStore`][paceapi.stores.tiered.TieredStore] to cac
 Writes through the same `Cache` update L1 immediately. Writes or invalidations from *other* processes (or another `TieredStore` instance) may remain stale in L1 for up to `local_ttl` seconds—use `TieredStore` for read-heavy, slightly stale-tolerant data, not read-your-writes paths.
 
 Note: L1 expiry uses the process monotonic clock, which pauses when a VM is suspended.
+
+### Setting the store at startup
+
+A cache is created when its module is imported, so that routes and functions can be decorated with it. If the store's client can only be created in a running app, create the cache without a store and assign [`cache.store`][paceapi.cache.cache.Cache.store] in the app's lifespan. [`limiter.store`][paceapi.ratelimit.limiter.Limiter.store] works the same way:
+
+```python
+--8<-- "examples/memcached_store.py:startup"
+```
+
+- **Before it is set:** The cache uses the store it was created with, by default a `MemoryStore` of its own.
+- **When it is set:** Values are read from and written to the new store from the next call on. Values in the previous store stay there and are no longer read.
+- **Refused values:** A class, or an object that is not a cache store, raises `TypeError`, and the cache keeps the store it had. So does a store without locks, once a function has been decorated with `lock=True` or `get_or_set(lock=True)` has been called.
 
 ## Store errors
 
@@ -147,6 +161,12 @@ Disable caching for unrelated tests with `cache.disabled()` (or `Cache(enabled=F
 ```
 
 Mutations (`set`, `delete`, `invalidate`) called while disabled do not reach the store. The cache records that one happened and, once re-enabled, invalidates everything cached before its next store call, so earlier entries cannot resurface. Other processes sharing the store are not told until then.
+
+To start a test with nothing cached, assign a new store:
+
+```python
+--8<-- "tests/examples/test_cache_examples.py:fresh-store"
+```
 
 To switch caching off for a whole environment, pass `enabled=` when creating the cache:
 

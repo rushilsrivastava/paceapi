@@ -219,6 +219,35 @@ class Cache:
         )
 
     @property
+    def store(self) -> CacheStore:
+        """The store that holds the values.
+
+        It can be set after the cache is created. Routes and functions
+        are decorated with the cache when their module is imported; set
+        the store when the app starts, if its client can only be created
+        then, and in tests, to start each test with an empty store.
+
+        Values in the previous store stay there and are no longer read.
+        A value that is being computed while the store is set may not be
+        stored.
+
+        Raises:
+            TypeError: If it is set to a class instead of an instance, to
+                something that is not a valid cache store, or to a store
+                without locks once a lock has been asked for in this
+                cache: by a function decorated with `lock=True`, or by a
+                `get_or_set(lock=True)` call that has run. The cache then
+                keeps the store it had.
+        """
+        return self._backend.store
+
+    @store.setter
+    def store(self, store: CacheStore) -> None:
+        an_instance("store", store)
+        a_cache_store(store)
+        self._backend.store = store
+
+    @property
     def enabled(self) -> bool:
         """Whether caching is enabled.
 

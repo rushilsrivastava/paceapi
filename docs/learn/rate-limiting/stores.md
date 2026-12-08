@@ -121,12 +121,26 @@ Pass a [`MemcachedStore`][paceapi.stores.memcached.MemcachedStore] wrapping an `
 
 Full example: [`examples/memcached_store.py`](https://github.com/rushilsrivastava/paceapi/blob/main/examples/memcached_store.py).
 
-- **Caller-owned client:** Create your `emcache.Client` at app startup and close it on shutdown; share one `MemcachedStore` across limiters and caches. A client from another library, such as pymemcache, raises `TypeError` at construction.
+- **Caller-owned client:** Create your `emcache.Client` at app startup and close it on shutdown; share one `MemcachedStore` across limiters and caches. emcache creates its client in a running event loop, so [set the store at startup](#setting-the-store-at-startup). A client from another library, such as pymemcache, raises `TypeError` at construction.
 - **Atomic multi-rate limits:** Rates for one limit share a `{hash_tag}` and live in one Memcached item updated via single-key `gets`/`cas`, so every built-in and custom algorithm is atomic across workers.
 - **One busy key:** As with MongoDB, each count is a read and a conditional write, retried when another worker got there first, and a request that has kept losing for half a second is answered as over the limit.
 - **Host clock & key limits:** Memcached has no microsecond server clock, so workers use `time.time()` (keep hosts NTP-synced). Keys longer than 248 bytes or containing spaces/non-ASCII characters are hashed safely within Memcached's 250-byte cap.
 - **Pool size:** Runs at most half of the client's `max_connections` at once, never more than 64, and queues the rest (implements `QueueingStore`). emcache's default of 2 connections allows one call at a time, so pass `max_connections` as above: 32 allows 16 at once. A cache read that waits in that queue for longer than `store_timeout` is a miss, and the value is computed again.
 - **Tested server:** Tested in CI against Memcached 1.6.
+
+## Setting the store at startup
+
+A limiter is created when its module is imported, so that routes can be decorated with it. If the store's client can only be created in a running app, create the limiter without a store and assign [`limiter.store`][paceapi.ratelimit.limiter.Limiter.store] in the app's lifespan. [`cache.store`][paceapi.cache.cache.Cache.store] works the same way:
+
+```python
+--8<-- "examples/memcached_store.py:startup"
+```
+
+- **Before it is set:** The limiter counts in the store it was created with, by default a `MemoryStore` of its own.
+- **When it is set:** The new store is called from the next request on. Counts in the previous store stay there and are no longer read, and its failures are forgotten. `fallback=` is unchanged.
+- **Refused values:** A class, or an object that is not a store, raises `TypeError`, and the limiter keeps the store it had.
+
+In tests, assign a new store to start with nothing counted: see [Testing](testing.md#a-fresh-store-for-each-test).
 
 ## Custom stores
 

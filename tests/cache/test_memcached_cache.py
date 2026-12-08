@@ -175,7 +175,7 @@ async def test_the_memcached_example_app_works_end_to_end(
     finally:
         await client.close()
 
-    # The exported module.app wires /search via its lifespan as well.
+    # The exported module.app gives its limiter and cache their store in its lifespan.
     orig_make_store = module.make_store
 
     async def test_make_store() -> tuple[emcache.Client, MemcachedStore]:
@@ -190,3 +190,5 @@ async def test_the_memcached_example_app_works_end_to_end(
     ):
         reply = await http.get("/search", params={"q": prefix})
         assert (reply.status_code, reply.json()) == (200, {"query": prefix})
+        assert isinstance(module.limiter.store, MemcachedStore)
+        assert module.cache.store is module.limiter.store

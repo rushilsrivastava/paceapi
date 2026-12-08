@@ -26,6 +26,16 @@ To switch limiting off for a whole environment, pass `enabled=` when creating th
 --8<-- "tests/examples/test_rate_limit_options.py:enabled-setter"
 ```
 
+## A fresh store for each test
+
+A limiter that is shared by every test keeps its counts from one test to the next. Assign [`limiter.store`][paceapi.ratelimit.limiter.Limiter.store] to start a test with nothing counted, without creating the app again:
+
+```python
+--8<-- "tests/examples/test_examples.py:fresh-store"
+```
+
+`cache.store` does the same for a `Cache`. Make the fixture `autouse=True` to apply it to every test.
+
 ## Controlling time with `FrozenClock`
 
 Avoid real sleeps by injecting a [`FrozenClock`][paceapi.testing.FrozenClock]:

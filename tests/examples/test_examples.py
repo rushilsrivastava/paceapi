@@ -991,3 +991,25 @@ def test_as_a_user_of_your_choosing() -> None:
 
 
 # --8<-- [end:override]
+
+
+# --8<-- [start:fresh-store]
+@pytest.fixture
+def nothing_counted() -> None:
+    per_user.limiter.store = MemoryStore()
+
+
+@pytest.mark.usefixtures("nothing_counted")
+def test_the_limit_from_a_clean_start() -> None:
+    with TestClient(per_user.app) as client:
+        replies = [client.get("/me/reports", headers=ALICE) for _ in range(4)]
+    assert [reply.status_code for reply in replies] == [200, 200, 200, 429]
+
+
+# --8<-- [end:fresh-store]
+
+
+@pytest.mark.usefixtures("nothing_counted")
+def test_the_test_after_it_starts_clean_as_well() -> None:
+    # The one above spent the allowance, in a store this test's fixture has replaced.
+    test_the_limit_from_a_clean_start()

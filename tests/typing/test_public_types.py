@@ -854,6 +854,16 @@ def test_a_cache_can_be_turned_off() -> None:
         assert not cache.enabled
 
 
+def test_a_store_can_be_given_after_a_cache_or_a_limiter_is_made() -> None:
+    cache, limiter, store = Cache(ttl=60), Limiter(), MemoryStore()
+    assert_type(cache.store, CacheStore)
+    assert_type(limiter.store, LimiterStore)
+    cache.store = store
+    limiter.store = store
+    cache.store = paceapi.TieredStore(store)
+    assert limiter.store is store
+
+
 def test_a_middleware_that_keeps_responses_takes_a_namespace() -> None:
     pages = Cache(ttl=60).namespace("pages")
 
