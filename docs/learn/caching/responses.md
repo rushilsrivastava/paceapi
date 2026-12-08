@@ -38,9 +38,10 @@ On a FastAPI route, the key holds only the query parameters that the endpoint an
 
 The whole query string is in the key where paceapi cannot tell what is read:
 
-- The endpoint or one of its dependencies takes the `Request` or an `HTTPConnection`.
+- The endpoint or one of its dependencies takes the `Request` or an `HTTPConnection`. The cache's `caller=` key and a limit listed in `dependencies=[...]` do not count: neither changes what the endpoint returns. A limit or a key that the endpoint takes as a parameter does count.
 - A query parameter is a Pydantic model, or has a `validation_alias` that is not a string.
 - A security scheme is of a class of your own. The schemes in `fastapi.security` are known: `APIKeyQuery` reads the parameter it names, and the others read no part of the query.
+- The app runs on Pydantic 1 and the route declares a query parameter.
 - The route is a plain Starlette route, or the response is cached by [`ResponseCacheMiddleware`](#app-wide-response-cache-middleware).
 
 A query parameter that is read anywhere else, such as in a middleware that sets a context variable, is not in the key. Declare it on the endpoint.

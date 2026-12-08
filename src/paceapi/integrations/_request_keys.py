@@ -30,6 +30,15 @@ def asked(name: str, key: Key) -> list[inspect.Parameter]:
     return [_injected(f"{name}_of_a_request", Annotated[None, check]), itself]
 
 
+def checks_only(call: object) -> bool:
+    """Whether a dependency is the check before a key that only a request can fill.
+
+    It returns nothing, so what it reads of a request reaches nothing an
+    endpoint makes.
+    """
+    return isinstance(call, _OfARequestOnly)
+
+
 def _injected(name: str, annotation: object) -> inspect.Parameter:
     return inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation)
 

@@ -1,7 +1,8 @@
 """What of a request's query tells one kept response from another: what the route reads of it."""
 
 from collections.abc import Callable
-from typing import Annotated
+from types import SimpleNamespace
+from typing import Annotated, cast
 
 import pytest
 from fastapi import Depends, FastAPI, Header, Query, Request, Security
@@ -15,6 +16,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from paceapi import Limiter
+from paceapi.integrations._query import query_read
+from paceapi.keys import client_ip, first_of
 from tests.integrations.responses import STORED, Kept
 
 HIT = "paceapi; hit"
@@ -186,6 +189,101 @@ def test_what_paceapi_asks_for_itself_is_not_the_endpoint_reading_the_request() 
         hers = {"X-User": "ada"}
         assert client.get("/limited?utm=1", headers=hers).headers["cache-status"] == STORED
         assert client.get("/limited?utm=2", headers=hers).headers["cache-status"].startswith(HIT)
+
+
+def by_api_key(api_key: Annotated[str | None, Query()] = None) -> str | None:
+    return api_key
+
+
+def test_a_key_of_paceapis_that_the_endpoint_is_handed_is_read_as_any_dependency_is() -> None:
+    kept, app, limiter = Kept(), FastAPI(), Limiter()
+    caller = first_of(by_api_key, client_ip)  # the key the app also limits by
+
+    @app.get("/whoami", dependencies=[Depends(limiter.limit("100/minute", key=caller))])
+    @kept.pages.response()
+    async def whoami(who: Annotated[str | None, Depends(caller)]) -> str | None:
+        return who
+
+    def greeted(who: Annotated[str | None, Depends(caller)]) -> str:
+        return f"hello {who}"
+
+    @app.get("/hello")
+    @kept.pages.response()
+    async def hello(greeting: Annotated[str, Depends(greeted)]) -> str:
+        return greeting
+
+    with TestClient(app) as client:
+        # What the endpoint is handed reaches what it makes: the limit's own key does not.
+        assert client.get("/whoami?api_key=ada").json() == "ada"
+        assert client.get("/whoami?api_key=grace").json() == "grace"
+        assert client.get("/hello?api_key=ada").json() == "hello ada"
+        assert client.get("/hello?api_key=grace").json() == "hello grace"
+
+
+class Unplaced:
+    """A dependency of a class that names no module, as one made by `exec` may be."""
+
+    def __call__(self, n: int = 0) -> int:
+        return n
+
+
+def test_a_dependency_of_a_class_that_names_no_module_is_read_as_any_other_is() -> None:
+    kept, app = Kept(), FastAPI()
+    Unplaced.__module__ = cast("str", None)
+
+    @app.get("/unplaced", dependencies=[Depends(Unplaced())])
+    @kept.pages.response()
+    async def unplaced() -> int:
+        return kept.called()
+
+    with TestClient(app) as client:
+        asked = ("/unplaced?n=1", "/unplaced?n=2", "/unplaced?n=1&utm=1")
+        assert kept_for(client, *asked) == [False, False, True]
+
+
+def recorded(*, without: str = "", **changed: object) -> SimpleNamespace:
+    """What FastAPI records of an endpoint that declares `q`, with some of it changed."""
+    told = SimpleNamespace(annotation=str, validation_alias=None)
+    whole: dict[str, object] = {
+        "call": by_api_key,
+        "name": None,
+        "request_param_name": None,
+        "http_connection_param_name": None,
+        "query_params": [SimpleNamespace(alias="q", field_info=told)],
+        "dependencies": [],
+    }
+    whole.update(changed)
+    whole.pop(without, None)
+    return SimpleNamespace(**whole)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        *(
+            recorded(without=name)
+            for name in (
+                "call",
+                "name",
+                "request_param_name",
+                "http_connection_param_name",
+                "query_params",
+                "dependencies",
+            )
+        ),
+        # A parameter with no name a request gives it, and one whose type is not recorded,
+        # as Pydantic 1 does not record it.
+        recorded(query_params=[SimpleNamespace(field_info=SimpleNamespace(annotation=str))]),
+        recorded(query_params=[SimpleNamespace(alias="q", field_info=SimpleNamespace())]),
+        recorded(query_params=[SimpleNamespace(alias="q")]),
+        recorded(dependencies=[recorded(without="query_params")]),
+    ],
+)
+def test_a_route_that_is_not_recorded_as_expected_is_told_by_the_whole_query(
+    record: SimpleNamespace,
+) -> None:
+    assert query_read(recorded(), None) == frozenset({"q"})
+    assert query_read(record, None) is None
 
 
 class Filters(BaseModel):
