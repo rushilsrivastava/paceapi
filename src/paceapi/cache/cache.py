@@ -228,14 +228,16 @@ class Cache:
         then, and in tests, to start each test with an empty store.
 
         Values in the previous store stay there and are no longer read.
-        A value that is being computed while the store is set may be
-        stored in either.
+        A value that is being computed while the store is set may not be
+        stored.
 
         Raises:
             TypeError: If it is set to a class instead of an instance, to
                 something that is not a valid cache store, or to a store
-                without locks when a value in this cache is computed with
-                `lock=True`. The cache then keeps the store it had.
+                without locks once a lock has been asked for in this
+                cache: by a function decorated with `lock=True`, or by a
+                `get_or_set(lock=True)` call that has run. The cache then
+                keeps the store it had.
         """
         return self._backend.store
 

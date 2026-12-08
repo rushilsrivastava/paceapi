@@ -454,9 +454,9 @@ class Limiter:
     @store.setter
     def store(self, store: LimiterStore) -> None:
         a_store(store)
+        self._guard.count_in(store)  # first: a store it cannot take changes nothing
         self._store = store
         self._waits = self._may_wait()
-        self._guard.count_in(store)
 
     def _may_wait(self) -> bool:
         # A store in memory answers without waiting, so nothing can come between a

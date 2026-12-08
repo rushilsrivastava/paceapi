@@ -114,3 +114,25 @@ async def test_a_store_given_later_is_timed_unless_it_is_in_memory() -> None:
     limiter.store = MemoryStore()
     await limiter.hit("user:1", "5/minute")
     assert [event.store_seconds is None for event in seen.decisions] == [True, False, True]
+
+
+class NoTurnYet:
+    """A store whose queue cannot be asked for yet."""
+
+    def __init__(self) -> None:
+        self.apply = MemoryStore().apply
+
+    @property
+    def turn(self) -> object:
+        msg = "no pool yet"
+        raise RuntimeError(msg)
+
+
+async def test_a_store_that_cannot_be_taken_leaves_the_limiter_as_it_was() -> None:
+    limiter = Limiter()
+    before = limiter.store
+    assert (await limiter.hit("user:1", "1/minute")).allowed
+    with pytest.raises(RuntimeError, match="no pool yet"):
+        limiter.store = cast("LimiterStore", NoTurnYet())
+    assert limiter.store is before
+    assert not (await limiter.hit("user:1", "1/minute")).allowed  # and still counts in it

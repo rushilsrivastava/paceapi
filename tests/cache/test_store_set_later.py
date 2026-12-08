@@ -1,5 +1,6 @@
 """A cache given its store after it was made: at startup, and afresh in each test."""
 
+import logging
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -10,6 +11,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from paceapi import Cache, MemoryStore
+from paceapi.testing import FrozenClock
+from tests.cache.test_invalidation import WithoutSweep
 from tests.cache.test_lock import NoLocks
 
 if TYPE_CHECKING:
@@ -183,3 +186,44 @@ async def test_a_lock_that_was_refused_is_not_held_against_the_store_given_later
     another = cast("CacheStore", NoLocks())
     cache.store = another
     assert cache.store is another
+
+
+async def test_a_refresh_that_failed_is_not_held_against_the_store_given_later() -> None:
+    # A value whose refresh failed is left alone for a while. A test that gives the cache
+    # an empty store starts with nothing of the test before it, that included.
+    clock = FrozenClock()
+    cache = Cache(ttl=10, clock=clock)
+    calls: list[str] = []
+
+    @cache.namespace("report").cached("monthly", stale=100)
+    async def monthly() -> int:
+        calls.append("called")
+        if len(calls) == 2:
+            msg = "the database is down"
+            raise ConnectionError(msg)
+        return len(calls)
+
+    assert await monthly() == 1
+    clock.advance(20)
+    assert await monthly() == 1  # served stale, and the load behind it fails
+    await cache.drain()
+    assert len(calls) == 2
+    cache.store = MemoryStore()
+    assert await monthly() == 3
+    clock.advance(20)
+    assert await monthly() == 3  # served stale, and loaded again behind
+    await cache.drain()
+    assert len(calls) == 4
+
+
+async def test_a_store_given_later_that_removes_nothing_is_said_to_as_well(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A purge says once that its store cannot remove by prefix: once for each store.
+    cache = Cache(WithoutSweep(), ttl=60)
+    with caplog.at_level(logging.WARNING, logger="paceapi"):
+        assert await cache.purge() == 0
+        assert await cache.purge() == 0
+        cache.store = WithoutSweep()
+        assert await cache.purge() == 0
+    assert [record.levelname for record in caplog.records] == ["WARNING", "WARNING"]
