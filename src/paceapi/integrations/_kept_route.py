@@ -36,7 +36,7 @@ from paceapi.integrations._kept_responses import (
     without_a_body,
 )
 from paceapi.integrations._response_options import SAFE
-from paceapi.integrations._routes import route_scope
+from paceapi.integrations._routes import route_kept
 from paceapi.integrations._unkept import Refused, Unkept
 
 _NOT_MODIFIED: Final = 304
@@ -149,7 +149,7 @@ class KeptRoute:
             return None, Asking(None, None, None, "bypass")
         who = NOBODY if said.shared else said.caller(request)
         told = self._told_by(request, given, who)
-        where = target.place(self._resource, route_scope(request), told)
+        where = target.place(self._resource, route_kept(request), told)
         if wants.anew:
             # Read for the tokens alone: what is made now is kept under them.
             _, seen, _ = await target.backend.read(where)

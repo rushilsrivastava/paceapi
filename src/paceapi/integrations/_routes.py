@@ -1,10 +1,11 @@
-"""Naming the route a request matched, so each route keeps its own bucket."""
+"""Naming the route a request matched, so each route keeps its own bucket and responses."""
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Final, cast
 
 from starlette.requests import HTTPConnection
+from starlette.routing import Host, Match
 
 _PARAMETER: Final = re.compile(r"{(\w+)(?::\w+)?}")
 """A parameter in a path as it is declared, such as `{item_id}` or `{item_id:int}`."""
@@ -30,6 +31,37 @@ def route_scope(connection: HTTPConnection) -> str:
     if template is None:
         return f"{method} {scope.get('path', '')}"
     return f"{method} {_mount(scope, template)}{template}"
+
+
+def route_kept(connection: HTTPConnection) -> str:
+    """Name the route a request matched, for the responses that are kept for it.
+
+    The name [`route_scope`][paceapi.integrations._routes.route_scope] gives,
+    and two things more where that name is shared by routes that are not
+    one. A bucket shared too widely only counts together what could be
+    counted apart. A kept response shared too widely answers one route with
+    what another made.
+
+    - **Hosts:** Every `Host` route the request's host matches, as it was
+      declared. Two sites routed by their hosts each have a `/`.
+    - **Mounts:** The mount's path as it was requested, where a parameter
+      of it cannot be put back by name.
+
+    Args:
+        connection: The request.
+
+    Returns:
+        The same as `route_scope` for a route that no host tells apart and
+        whose mount is named, such as `"GET /v1/items/{item_id}"`. With a
+        host, `"GET //a.example.org/v1/items/{item_id}"`.
+    """
+    scope = connection.scope
+    method = scope.get("method", "WEBSOCKET")
+    hosts = "".join(f"//{host}" for host in sorted(_hosts(scope)))
+    template = _template(scope)
+    if template is None:
+        return f"{method} {hosts}{scope.get('path', '')}"
+    return f"{method} {hosts}{_mount(scope, template, lost=True)}{template}"
 
 
 def matched(scope: Mapping[str, object]) -> object:
@@ -73,17 +105,51 @@ def _template(scope: Mapping[str, object]) -> str | None:
     return None
 
 
-def _mount(scope: Mapping[str, object], template: str) -> str:
+def _hosts(scope: Mapping[str, object]) -> list[str]:
+    """The hosts, as declared, of every `Host` route that the request's host matches.
+
+    Starlette records the router a request came in by, and not the routes
+    it took from there. So every `Host` route under that router is asked,
+    whichever the request went through: a request's host matches the same
+    ones each time, and that is all a name has to do. The host as it was
+    declared is used, never the header: a caller cannot make new names.
+
+    A route is under the router if it is among its routes, or among the
+    `routes` of one that is. One inside an app that shows no `routes`, as
+    an ASGI wrapper of an app's own shows none, is not found.
+    """
+    found: list[str] = []
+    seen: set[int] = set()
+    left: list[object] = [getattr(scope.get("router"), "routes", None)]
+    while left:
+        routes = left.pop()
+        if not isinstance(routes, Iterable):
+            continue
+        for route in cast("Iterable[object]", routes):
+            if id(route) in seen:
+                continue  # an app that is mounted in itself comes round again
+            seen.add(id(route))
+            if isinstance(route, Host) and route.matches(dict(scope))[0] is not Match.NONE:
+                found.append(route.host)
+            within: object = getattr(route, "routes", None)
+            if within:
+                left.append(within)
+    return found
+
+
+def _mount(scope: Mapping[str, object], template: str, *, lost: bool = False) -> str:
     """Where the app that owns the route is mounted, with its parameters by name.
 
     The server reports the path that was matched, `/t/acme`, not the path that
     was declared, `/t/{tenant}`. So the values of the mount's parameters are
     put back as names. If one cannot be found the mount is left out: a bucket
-    shared too widely is better than one a caller can multiply.
+    shared too widely is better than one a caller can multiply. With `lost`,
+    it is given as it was matched instead, for what must not be shared.
     """
     root = scope.get("root_path")
     if not isinstance(root, str) or not root:
         return ""
+    matched_as = root
     params = scope.get("path_params")
     if isinstance(params, Mapping):
         own = set(_PARAMETER.findall(template))
@@ -93,5 +159,5 @@ def _mount(scope: Mapping[str, object], template: str) -> str:
             placed = rf"/{re.escape(str(value))}(?=/|$)"
             root, found = re.subn(placed, f"/{{{name}}}", root, count=1)
             if not found:
-                return ""
+                return matched_as if lost else ""
     return root
