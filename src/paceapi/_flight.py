@@ -1,6 +1,7 @@
 """Single-flight: one load at a time for each key, shared by everyone who asks meanwhile."""
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import final
@@ -20,6 +21,18 @@ class _Load[T]:
     def __init__(self, task: asyncio.Future[T]) -> None:
         self.task = task
         self.waiting: set[asyncio.Future[T | _Again]] = set()
+
+    async def stopped(self) -> None:
+        """Wait until the load is over, however often the caller is cancelled meanwhile.
+
+        A caller can be cancelled again while it waits: an anyio cancel
+        scope, which is how Starlette cancels a request, cancels a waiting
+        task on every turn of the loop. That is no reason to stop waiting,
+        and the cancellation the caller came here with is still raised.
+        """
+        while not self.task.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({self.task})
 
 
 @final
@@ -84,7 +97,7 @@ class Flight[K, T]:
                     self._leave(key, flying)
                     # What this caller does next may be to close what the load is
                     # using, so the load has stopped before it does.
-                    await asyncio.wait({flying.task})
+                    await flying.stopped()
             if not isinstance(got, _Again):
                 return got, began
 

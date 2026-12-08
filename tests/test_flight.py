@@ -5,6 +5,7 @@ import contextvars
 import gc
 import logging
 
+import anyio
 import pytest
 
 from paceapi._flight import Flight
@@ -157,6 +158,67 @@ async def test_a_load_has_stopped_before_the_caller_that_began_it_goes_on() -> N
     asking.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asking
+    assert order == ["the load has stopped", "its caller goes on"]
+    assert len(flight) == 0
+
+
+async def test_a_caller_cancelled_again_still_waits_for_its_load_to_stop() -> None:
+    # To be cancelled once more is no reason to go on: the load has still not stopped.
+    flight: Flight[str, object] = Flight()
+    order: list[str] = []
+    let_go = asyncio.Event()
+
+    async def load() -> object:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await let_go.wait()
+            order.append("the load has stopped")
+        return "never"
+
+    async def caller() -> object:
+        try:
+            return await flight.run("k", load)
+        finally:
+            order.append("its caller goes on")
+
+    asking = asyncio.create_task(caller())
+    await started()
+    for _ in range(3):
+        asking.cancel()
+        await started()
+    assert order == []
+    let_go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    assert order == ["the load has stopped", "its caller goes on"]
+    assert len(flight) == 0
+
+
+async def test_a_caller_cancelled_by_a_cancel_scope_waits_for_its_load_to_stop() -> None:
+    # Starlette cancels a request with an anyio cancel scope, which cancels a task again
+    # on every turn of the loop for as long as the task is waiting.
+    flight: Flight[str, object] = Flight()
+    order: list[str] = []
+
+    async def load() -> object:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.01)
+            order.append("the load has stopped")
+        return "never"
+
+    async def caller() -> None:
+        try:
+            await flight.run("k", load)
+        finally:
+            order.append("its caller goes on")
+
+    async with anyio.create_task_group() as requests:
+        requests.start_soon(caller)
+        await started()
+        requests.cancel_scope.cancel()
     assert order == ["the load has stopped", "its caller goes on"]
     assert len(flight) == 0
 
