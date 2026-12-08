@@ -182,8 +182,10 @@ async def test_the_memcached_example_app_works_end_to_end(
         return cast("tuple[emcache.Client, MemcachedStore]", await orig_make_store(host, port))
 
     monkeypatch.setattr(module, "make_store", test_make_store)
+    before = module.limiter.store, module.cache.store
     async with (
-        module.lifespan(module.app),
+        # The app's own, as a server enters it: not the function, which it might not be given.
+        module.app.router.lifespan_context(module.app),
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app=module.app), base_url="http://app"
         ) as http,
@@ -192,3 +194,6 @@ async def test_the_memcached_example_app_works_end_to_end(
         assert (reply.status_code, reply.json()) == (200, {"query": prefix})
         assert isinstance(module.limiter.store, MemcachedStore)
         assert module.cache.store is module.limiter.store
+    # Shutdown puts back what was there: neither is left with a store whose client is closed.
+    assert module.limiter.store is before[0]
+    assert module.cache.store is before[1]

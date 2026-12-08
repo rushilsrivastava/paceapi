@@ -139,6 +139,7 @@ A limiter is created when its module is imported, so that routes can be decorate
 - **Before it is set:** The limiter counts in the store it was created with, by default a `MemoryStore` of its own.
 - **When it is set:** The new store is called from the next request on. Counts in the previous store stay there and are no longer read, and its failures are forgotten. `fallback=` is unchanged.
 - **Refused values:** A class, or an object that is not a store, raises `TypeError`, and the limiter keeps the store it had.
+- **At shutdown:** Put the previous store back before closing the client, as the example does. The limiter outlives the app, as when a test starts the app more than once, and would otherwise keep a store whose client is closed.
 
 In tests, assign a new store to start with nothing counted: see [Testing](testing.md#a-fresh-store-for-each-test).
 

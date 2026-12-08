@@ -139,6 +139,7 @@ A cache is created when its module is imported, so that routes and functions can
 - **Before it is set:** The cache uses the store it was created with, by default a `MemoryStore` of its own.
 - **When it is set:** Values are read from and written to the new store from the next call on. Values in the previous store stay there and are no longer read.
 - **Refused values:** A class, or an object that is not a cache store, raises `TypeError`, and the cache keeps the store it had. So does a store without locks, once a function has been decorated with `lock=True` or `get_or_set(lock=True)` has been called.
+- **At shutdown:** Put the previous store back before closing the client, as the example does. The cache outlives the app, as when a test starts the app more than once, and would otherwise keep a store whose client is closed.
 
 ## Store errors
 
