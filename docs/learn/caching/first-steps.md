@@ -179,3 +179,9 @@ For deterministic TTL tests, inject [`FrozenClock`][paceapi.testing.FrozenClock]
 ```python
 --8<-- "tests/examples/test_cache_examples.py:clock"
 ```
+
+For a cache that is created when its module is imported, assign [`cache.clock`][paceapi.cache.cache.Cache.clock], with a new store:
+
+```python
+--8<-- "tests/examples/test_cache_examples.py:clock-later"
+```

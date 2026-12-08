@@ -4,6 +4,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from typing import final
 
+from paceapi._clocks import a_clock
 from paceapi._headers import names_of_headers
 from paceapi.cache._backend import Backend
 from paceapi.cache._checks import (
@@ -63,7 +64,8 @@ class Cache:
             namespace sets one. With none of the three, storing a value
             raises an error.
         clock: The time source. Pass one to control time in tests. By
-            default the store uses its own clock.
+            default the store uses its own clock. It can be set later, as
+            [`clock`][paceapi.cache.cache.Cache.clock].
         prefix: The prefix of every name this cache uses in the store.
             Two caches that share a store need different prefixes.
         serializer: The serializer that converts values to bytes and back.
@@ -194,6 +196,7 @@ class Cache:
         caller: Key | None = None,
     ) -> None:
         an_instance("store", store)
+        a_clock(clock)
         self._ttl = None if ttl is None else lifetime(ttl)
         self._jitter = fraction("jitter", jitter)
         self._release = None if release is None else named("release", release)
@@ -246,6 +249,29 @@ class Cache:
         an_instance("store", store)
         a_cache_store(store)
         self._backend.store = store
+
+    @property
+    def clock(self) -> Clock | None:
+        """The time source, or `None` when the store uses its own clock.
+
+        It can be set after the cache is created, as a test does to
+        control time in a cache that was created when its module was
+        imported.
+
+        Values in the store were written by the previous clock, so set a
+        new [`store`][paceapi.cache.cache.Cache.store] with it.
+
+        Raises:
+            TypeError: If it is set to a class instead of an instance, or
+                to something that has no `now`. The cache then keeps the
+                clock it had.
+        """
+        return self._backend.clock
+
+    @clock.setter
+    def clock(self, clock: Clock | None) -> None:
+        a_clock(clock)
+        self._backend.clock = clock
 
     @property
     def enabled(self) -> bool:

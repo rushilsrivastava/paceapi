@@ -74,18 +74,30 @@ class Guard:
             "timeout": seconds("store_timeout", timeout),
             "cooldown": seconds("store_cooldown", cooldown),
         }
-        self._clock = clock
         self._on_error: StoreErrorPolicy = on_error
         self._report = report
         self._tell = tell
+        self._store = store
+        self._fallback = fallback
+        self.keep_time_by(clock)
+
+    def keep_time_by(self, clock: Clock | None) -> None:
+        """Take the time for a rest from another clock, with nothing remembered of a store.
+
+        When a store was last asked is a time on the clock before, which
+        says nothing on this one.
+        """
+        self._clock = clock
+        fallback = self._fallback
         self._second = None if fallback is None else self._watched(fallback, fallback=True)
-        self.count_in(store)
+        self.count_in(self._store)
 
     def count_in(self, store: LimiterStore) -> None:
         """Count in another store from now on, with nothing remembered of the one before.
 
         The fallback stays, and what is known of it.
         """
+        self._store = store
         self._first = self._watched(store, fallback=False)
         # A store in memory is not timed, and a request that asks only such stores
         # needs nowhere of its own to note a time.
