@@ -68,13 +68,13 @@ paceapi.policies
 
 paceapi.cache.cache
   class Cache
-    __init__(self, store=…, *, ttl=…, clock=…, prefix=…, serializer=…, jitter=…, release=…, store_timeout=…, lock_ttl=…, lock_wait=…, enabled=…, observers=…, credentials=…, caller=…)
+    __init__(self, store=…, *, ttl=…, client_ttl=…, clock=…, prefix=…, serializer=…, jitter=…, release=…, store_timeout=…, lock_ttl=…, lock_wait=…, enabled=…, observers=…, credentials=…, caller=…)
     clock: a property, settable
     disabled(self)
     drain(self)
     enabled: a property, settable
     invalidate(self)
-    namespace(self, name, *, ttl=…, serializer=…, schema=…, jitter=…, persistent=…)
+    namespace(self, name, *, ttl=…, client_ttl=…, serializer=…, schema=…, jitter=…, persistent=…)
     purge(self)
     store: a property, settable
 

@@ -15,7 +15,7 @@ from paceapi.cache._http import Come, cache_status, vary
 from paceapi.cache.namespace import Namespace
 from paceapi.integrations._callers import scheme_headers, signed_in_user
 from paceapi.integrations._held import Held, saying
-from paceapi.integrations._kept_responses import all_of, refused
+from paceapi.integrations._kept_responses import HELD, all_of, refused
 from paceapi.integrations._response_options import a_resource, whole_bytes
 from paceapi.integrations._responses import route_of
 from paceapi.integrations._routes import route_scope
@@ -74,7 +74,8 @@ class ResponseCacheMiddleware:
       from the cache's, those headers are not among the ones this
       middleware tells responses apart by, and such a response is not
       cached here: list them in `vary`, or cache such a route in one
-      place only.
+      place only. A response this middleware buffers gets its `max-age`
+      here and not from its route, unless the route sets `client_ttl`.
     - **Per-caller caching with `entity`:** Each caller the key
       identifies has their own cached copies, sent with
       `Cache-Control: private`. The key alone then identifies the caller:
@@ -141,7 +142,9 @@ class ResponseCacheMiddleware:
             Each caller it identifies has their own cached copies, and a
             request it returns no key for is passed through to the app.
         client_ttl: Seconds the recipient of a response may cache it, sent
-            as `Cache-Control: max-age`.
+            as `Cache-Control: max-age`. Defaults to the namespace's, and
+            then to the cache's. With none of the three, a response is
+            sent with the seconds it has left in the cache.
         vary: Request headers the responses depend on.
         credentials: The request headers that carry a caller's
             credentials. Pass all of them: the list replaces the default,
@@ -230,7 +233,13 @@ class ResponseCacheMiddleware:
             await self._app(scope, receive, _marking(send, self._passed(asking.come)))
             return
 
+        # What is held here is told how long it is good for from here. A route behind
+        # this that keeps its own responses leaves that to whatever holds them.
+        further_out: object = scope.get(HELD)
+        scope[HELD] = True
+
         async def whole(response: Response) -> None:
+            scope[HELD] = further_out
             answer = await self._route.keep(asking, response, request, None, ())
             await self._telling(answer)(scope, receive, send)
 

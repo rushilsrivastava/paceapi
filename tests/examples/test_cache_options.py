@@ -467,7 +467,8 @@ def test_a_shared_route_keeps_one_response_for_every_caller_it_lets_in() -> None
         hers = client.get("/catalog", headers=GRACE)
         assert hers.json() == ["tea", "cups"]
         assert hers.headers["cache-status"].startswith(HIT)  # what Ada's request cached
-        assert hers.headers["cache-control"] == "private"  # no shared cache may store it
+        # No shared cache may store it.
+        assert hers.headers["cache-control"].startswith("private, max-age=")
         assert client.get("/catalog").status_code == 401
     assert db.reads == ["products"]
 
@@ -491,7 +492,7 @@ def test_a_cache_told_which_headers_say_who_is_calling_keeps_a_response_for_each
         assert client.get("/usage", headers=acme).json()["customer"] == "acme"
         theirs = client.get("/usage", headers=globex)
         assert theirs.json()["customer"] == "globex"  # not what was cached for acme
-        assert theirs.headers["cache-control"] == "private"
+        assert theirs.headers["cache-control"] == "private, max-age=60"
         assert theirs.headers["vary"] == "Authorization, Cookie, X-API-Key"
         assert client.get("/usage", headers=acme).headers["cache-status"].startswith(HIT)
     assert db.reads == ["usage of acme", "usage of globex"]
@@ -524,7 +525,7 @@ def test_a_cache_given_a_caller_key_keeps_one_response_for_each_user() -> None:
         assert client.get("/me", headers={"Authorization": "Bearer a1"}).json()["name"] == "User 1"
         again = client.get("/me", headers={"Authorization": "Bearer a2"})  # signed in again
         assert again.headers["cache-status"].startswith(HIT)
-        assert again.headers["cache-control"] == "private"
+        assert again.headers["cache-control"].startswith("private, max-age=")
         theirs = client.get("/me", headers={"Authorization": "Bearer g1"})
         assert theirs.json()["name"] == "User 2"  # not what was cached for user 1
         assert client.get("/me").status_code == 401
@@ -658,7 +659,7 @@ def test_a_user_starlette_authenticates_is_cached_a_response_of_their_own() -> N
         assert client.get("/usage", headers=ada).json()["customer"] == "ada"
         theirs = client.get("/usage", headers=grace)
         assert theirs.json()["customer"] == "grace"  # not what was cached for Ada
-        assert theirs.headers["cache-control"] == "private"
+        assert theirs.headers["cache-control"] == "private, max-age=60"
         assert client.get("/usage", headers=ada).headers["cache-status"].startswith(HIT)
     assert db.reads == ["usage of ada", "usage of grace"]
 
@@ -705,6 +706,47 @@ def test_a_ttl_on_a_route_comes_before_the_namespaces() -> None:
         clock.advance(1)
         assert client.get("/products/1/stock").json() == {"in_stock": 40}
     assert db.reads == ["stock of 1"] * 2  # loaded again, long before the namespace's hour
+
+
+def test_a_client_is_told_how_long_to_keep_a_response_by_the_cache_the_namespace_or_the_route() -> (
+    None
+):
+    clock, db, app = FrozenClock(), Database(), FastAPI()
+    cache = Cache(clock=clock, ttl=300)
+    # --8<-- [start:client-ttl]
+    pages = cache.namespace("page", ttl=300)
+    # A profile is invalidated when it changes, and a browser's copy would not be:
+    # browsers are told to check with the server every time.
+    users = cache.namespace("user", client_ttl=0)
+
+    # Sent with `Cache-Control: max-age=300`, and on a hit with what is left of the 300s.
+    @app.get("/products")
+    @pages.response()
+    async def products() -> list[str]:
+        return await db.products()
+
+    # Sent with `max-age=60` every time, however long the cached copy has left.
+    @app.get("/products/{product_id}/stock")
+    @pages.response(client_ttl=60)
+    async def stock(product_id: int) -> dict[str, int]:
+        return await db.stock_of(product_id)
+
+    # Sent with `max-age=0`, the namespace's.
+    @app.get("/users/{user_id}")
+    @users.response()
+    async def profile(user_id: int) -> dict[str, str]:
+        return await db.profile_of(user_id)
+
+    # --8<-- [end:client-ttl]
+    with TestClient(app) as client:
+        assert client.get("/products").headers["cache-control"] == "max-age=300"
+        assert client.get("/products/1/stock").headers["cache-control"] == "max-age=60"
+        assert client.get("/users/1").headers["cache-control"] == "max-age=0"
+        clock.advance(100)
+        assert client.get("/products").headers["cache-control"] == "max-age=200"
+        assert client.get("/products/1/stock").headers["cache-control"] == "max-age=60"
+        assert client.get("/users/1").headers["cache-control"] == "max-age=0"
+    assert db.reads == ["products", "stock of 1", "profile of 1"]
 
 
 def test_a_route_that_names_post_keeps_its_responses_by_what_its_key_reads() -> None:
@@ -866,7 +908,7 @@ def test_the_middleware_given_an_entity_keeps_responses_for_each_caller_it_names
         again = client.get("/usage", headers=acme)
         assert again.json()["customer"] == "acme"
         assert again.headers["cache-status"] == f"{HIT}; ttl=30"
-        assert again.headers["cache-control"] == "private"
+        assert again.headers["cache-control"] == "private, max-age=30"
         assert "X-API-Key" in again.headers["vary"]
         nobody = client.get("/usage")
         assert (nobody.status_code, nobody.headers["cache-status"]) == (401, BYPASSED)

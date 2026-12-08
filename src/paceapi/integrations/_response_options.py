@@ -13,19 +13,6 @@ SAFE: Final = frozenset({"GET", "HEAD"})
 """The methods whose response depends on nothing in a body."""
 
 
-def whole(client_ttl: object) -> float | None:
-    """Check how long a client may keep a response: `None`, or seconds from zero up."""
-    if client_ttl is None:
-        return None
-    if isinstance(client_ttl, bool) or not isinstance(client_ttl, (int, float)):
-        msg = f"client_ttl must be a number of seconds; got {client_ttl!r}."
-        raise TypeError(msg)
-    if not 0 <= client_ttl < float("inf"):
-        msg = f"client_ttl must be zero or more, and finite; got {client_ttl!r}."
-        raise ValueError(msg)
-    return float(client_ttl)
-
-
 def header_names(given: object) -> tuple[str, ...]:
     """Check the headers a response is said to depend on."""
     names = names_of_headers("vary", given)

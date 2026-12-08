@@ -96,6 +96,16 @@ def chosen(what: str, given: object, signature: inspect.Signature, owner: str) -
     raise TypeError(msg)
 
 
+def read_by(entity: Entity | None) -> tuple[str, ...]:
+    """The arguments an entity is worked out from, by name: none where there is no entity.
+
+    For an entity that [`chosen`][paceapi.cache._declared.chosen] has taken.
+    """
+    if entity is None:
+        return ()
+    return (entity,) if isinstance(entity, str) else tuple(unread(entity).parameters)
+
+
 def _an_id(name: str, annotation: object) -> None:
     """Refuse an argument named as the entity whose type could not be an entity's.
 

@@ -191,7 +191,7 @@ def test_a_blank_name_names_nobody() -> None:
     with TestClient(a_site(kept)) as client:
         made = [client.get("/page") for _ in range(2)]
         assert [each.json()["made"] for each in made] == [1, 1]
-        assert said(made[0]) == []  # for anyone: nobody was named
+        assert said(made[0]) == ["max-age=60"]  # for anyone: nobody was named
         assert client.get("/page", headers=STRANGER).headers["cache-status"] == BYPASSED
 
 

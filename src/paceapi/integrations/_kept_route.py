@@ -235,7 +235,10 @@ class KeptRoute:
             asking.where, self._codec.pack(kept), seen=asking.seen, ttl=life, must=False
         )
         mine = [pair for pair in mine if pair not in kept.headers]
-        return self._sent(kept, request, mine, asking.come, stored=stored, made=sending)
+        # What could not be kept here has no time left here: a client is not told to keep
+        # what an invalidation may have overtaken while it was being made.
+        left = life if stored else 0.0
+        return self._sent(kept, request, mine, asking.come, stored=stored, ttl=left, made=sending)
 
     def _to(self, request: Request) -> Said:
         """What the route says of its responses to one request, and whom its cache's key named."""
@@ -310,7 +313,7 @@ class KeptRoute:
             )
 
     def _dressed(
-        self, response: Response, request: Request, status: str, tag: str | None
+        self, response: Response, request: Request, status: str, tag: str | None, left: float = 0.0
     ) -> Response:
         """Put on a response what the route says of it, for the request it answers."""
         said = self._to(request)
@@ -328,7 +331,8 @@ class KeptRoute:
         # Known by the app's own user alone, a request carries no header a browser's cache
         # could tell from the next user's: what it stored, it could show to them.
         storable = said.shared or not signed or who.by_header
-        return dressed(response, said, status, tag, signed=signed, storable=storable)
+        told = left if said.timed(request, signed=signed) else None
+        return dressed(response, said, status, tag, signed=signed, storable=storable, left=told)
 
     def _told_by(self, request: Request, given: dict[str, object], who: Caller) -> str:
         """What tells one kept response of a route from another, in a few characters.
@@ -377,17 +381,20 @@ class KeptRoute:
                 kept: FastAPI sends it with a response it makes itself.
             come: How the response was come by.
             stored: Whether one that was made has been kept.
-            ttl: How long one that was kept has left.
+            ttl: How many seconds it has left here: one that was kept, of
+                its time; one made and kept just now, all of it; and one
+                that could not be kept, none.
             made: The response, if it was made just now.
         """
         status = cache_status(come, stored=stored, ttl=ttl)
         validators = request.headers.getlist("if-none-match")
         if request.method in SAFE and not_modified(validators, kept.etag):
             headers = without_a_body([*kept.headers, *mine])
-            return self._dressed(rebuilt(_NOT_MODIFIED, b"", headers), request, status, kept.etag)
+            unchanged = rebuilt(_NOT_MODIFIED, b"", headers)
+            return self._dressed(unchanged, request, status, kept.etag, ttl)
         if made is None:
             made = rebuilt(kept.status, kept.payload, [*kept.headers, *mine])
-        return self._dressed(made, request, status, kept.etag)
+        return self._dressed(made, request, status, kept.etag, ttl)
 
     def _passed_on(
         self, made: object, out: Response | None, request: Request, come: Come
@@ -420,4 +427,7 @@ class KeptRoute:
             credentials=(),
             shared=True,
             decided=True,
+            # For anyone, what tells them apart here is the address, which a client sees
+            # too. A caller's own are told apart by a key, which it does not.
+            picked_by=None if private else (),
         )

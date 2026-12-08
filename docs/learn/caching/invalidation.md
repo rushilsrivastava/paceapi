@@ -31,6 +31,8 @@ Attach [`@ns.invalidates`][paceapi.cache.namespace.Namespace.invalidates] to wri
 
 The wrapped function runs first; invalidation runs only if it succeeds without raising. Pass `entity=` to target an entity, and omit the resource name to invalidate the entire entity.
 
+Invalidation applies to the copy in the cache. A browser that already has a cached response keeps using it until its `max-age` runs out: set [`client_ttl=0`](responses.md#client-ttl) on responses that must not be served after they are invalidated.
+
 ## Invalidate after commit
 
 An invalidation is only correct once other requests can read the write. In apps where a `yield` dependency commits the database session *after* the endpoint returns, `@ns.invalidates` on the endpoint runs before the commit: a concurrent read in that gap misses, loads the pre-commit value, and caches it for the full TTL.
@@ -83,8 +85,8 @@ Each level (cache, namespace, entity, resource) stores a small random generation
 
 - **Redis failover / snapshot restore:** If an asynchronous replica promotes before receiving a token write (or Redis restores an older snapshot), previous tokens can reappear until entries expire. Keep TTLs short for sensitive data.
 - **Token eviction under `maxmemory`:** Evicting a token is fail-safe—a new random token is generated on next access, turning old entries into misses rather than stale hits.
-- **Process-local stores:** `MemoryStore` invalidations apply only to the current process; [`TieredStore`](first-steps.md#tiered-store-l1-memory-l2-redis) peer processes may serve L1 copies for up to `local_ttl` seconds; browser caches respect `client_ttl` until expiry.
+- **Process-local stores:** `MemoryStore` invalidations apply only to the current process; [`TieredStore`](first-steps.md#tiered-store-l1-memory-l2-redis) peer processes may serve L1 copies for up to `local_ttl` seconds; browsers reuse a response until its `max-age` expires, unless the route sets [`client_ttl=0`](responses.md#client-ttl).
 
 ## Incident recovery
 
-Call `await cache.invalidate()` during an incident: one write makes every entry previously cached under this cache's `prefix` a miss. Call it on an enabled cache, once for each prefix sharing the store: a [disabled cache](first-steps.md#testing) writes nothing to the store. Copies outside the store outlive it (see the [caveats](#durability-and-consistency-caveats) above): `TieredStore` peers serve L1 copies for up to `local_ttl` seconds, a `MemoryStore` is invalidated only in the calling process, and browsers reuse responses until `client_ttl` expires. For normal deployments, use [`release=` isolation](deploys.md) instead of invalidating.
+Call `await cache.invalidate()` during an incident: one write makes every entry previously cached under this cache's `prefix` a miss. Call it on an enabled cache, once for each prefix sharing the store: a [disabled cache](first-steps.md#testing) writes nothing to the store. Copies outside the store outlive it (see the [caveats](#durability-and-consistency-caveats) above): `TieredStore` peers serve L1 copies for up to `local_ttl` seconds, a `MemoryStore` is invalidated only in the calling process, and browsers reuse responses until their `max-age` expires. For normal deployments, use [`release=` isolation](deploys.md) instead of invalidating.

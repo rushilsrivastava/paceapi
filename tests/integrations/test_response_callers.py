@@ -233,7 +233,7 @@ def test_a_user_starlette_has_authenticated_is_kept_a_copy_of_their_own() -> Non
         hers = client.get("/me", headers=ada)
         assert hers.json() == {"secret_of": "ada", "made": 1}
         assert "hit" in hers.headers["cache-status"]
-        assert said(hers) == ["private"]
+        assert said(hers) == ["private", "max-age=60"]
         assert client.get("/me", headers=grace).json() == {"secret_of": "grace", "made": 2}
         assert client.get("/me", headers=ada).json() == {"secret_of": "ada", "made": 1}
         assert kept.watching.told == ["miss", "set", "hit", "miss", "set", "hit"]
