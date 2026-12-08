@@ -2,8 +2,12 @@ name: Canary
 
 # Runs the suite where pull requests do not: against upstream code that has
 # not been released yet, so a breaking change in Starlette is found here before
-# it reaches users, and on macOS and Windows. paceapi is pure Python, so those
-# two rarely differ from Linux and are not worth holding every pull request for.
+# it reaches users, and on macOS. paceapi is pure Python, so macOS rarely
+# differs from Linux and is not worth holding every pull request for.
+#
+# Not on Windows: emcache, which the Memcached store's tests need, publishes no
+# wheel or source distribution for it, so the test dependencies cannot be
+# installed there.
 on:
   schedule:
     - cron: "17 5 * * 1"
@@ -57,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest]
         python: ["3.12", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,6 +73,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install
         run: uv sync --no-default-groups --group test --upgrade
+      # GitHub's macOS runners have no Docker, so no servers run here and the
+      # stores' tests skip, as they do on a machine without `just services`.
       - name: Test
         run: uv run --no-sync pytest
 
