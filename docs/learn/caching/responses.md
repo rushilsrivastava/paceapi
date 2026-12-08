@@ -18,7 +18,7 @@ On plain Starlette endpoints without FastAPI dependencies, place any auth decora
 
 Response keys are derived from the HTTP request, not arbitrary endpoint parameters (so DB sessions or clients never pollute keys):
 
-- HTTP method and declared route template
+- HTTP method, declared route template, and the declared host of every `Host` route the request's host matches
 - Path parameters and normalized query parameters (order-independent)
 - Request headers listed in `vary=`
 - For a signed-in request, the values of the credential headers and the Starlette user's identity and scopes, unless the route is `shared=True`. For a caller that [`Cache(caller=)`](#one-copy-per-user) names, the name and the scopes instead
