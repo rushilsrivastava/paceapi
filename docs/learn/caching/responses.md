@@ -24,6 +24,8 @@ Response keys are derived from the HTTP request, not arbitrary endpoint paramete
 - For a signed-in request, the values of the credential headers and the Starlette user's identity and scopes, unless the route is `shared=True`. For a caller that [`Cache(caller=)`](#one-copy-per-user) names, the name and the scopes instead
 - Additional dependency values explicitly named via `key=`
 
+A `Host` route is found through the `routes` of the app's routers and mounts. One inside an ASGI wrapper of your own is not found: give the routes under it resource names of their own.
+
 `key=` takes the names of endpoint arguments, or a function of them:
 
 ```python

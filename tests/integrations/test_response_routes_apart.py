@@ -98,6 +98,40 @@ def test_mounts_whose_parameter_cannot_be_put_back_by_name_keep_their_own_respon
         assert client.get("/u/007/").json() == "u 2"
 
 
+def test_plain_routes_under_hosts_keep_their_own_responses() -> None:
+    kept = Kept()
+
+    def site(text: str) -> Router:
+        @kept.pages.response("home")
+        async def home(request: Request) -> JSONResponse:
+            kept.called()
+            return JSONResponse(text)
+
+        return Router(routes=[Route("/", home)])
+
+    app = Starlette(routes=[Host("a.example.org", site("a")), Host("b.example.org", site("b"))])
+    with TestClient(app) as client:
+        assert client.get("/", headers=A).json() == "a"
+        assert client.get("/", headers=B).json() == "b"
+        assert client.get("/", headers=A).json() == "a"
+    assert kept.calls == 2
+
+
+def test_an_app_that_is_mounted_in_itself_is_gone_through_once() -> None:
+    kept = Kept()
+
+    @kept.pages.response("x")
+    async def x(request: Request) -> JSONResponse:
+        return JSONResponse(kept.called())
+
+    app = Starlette(routes=[Route("/x", x)])
+    app.router.routes.append(Mount("/v1", app=app))
+    with TestClient(app) as client:
+        assert client.get("/x").json() == 1
+        assert client.get("/v1/x").json() == 2
+        assert client.get("/x").json() == 1
+
+
 def named(extra: dict[str, object]) -> tuple[str, str]:
     """What a request is named for its bucket, and for what is kept for it."""
     scope: dict[str, object] = {
@@ -152,3 +186,8 @@ def test_what_is_kept_is_named_by_each_host_and_by_a_mount_as_it_was_asked_for()
     )
     lost: dict[str, object] = {"route": route, "root_path": "/t/007", "path_params": {"n": 7}}
     assert named(lost) == ("GET /x", "GET /t/007/x")
+    # A router that records no route, as Starlette's did not once, still has its hosts.
+    assert named({"router": routed}) == (
+        "GET /requested",
+        "GET //a.example.org//{site}.example.org/requested",
+    )

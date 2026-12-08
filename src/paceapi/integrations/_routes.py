@@ -57,10 +57,10 @@ def route_kept(connection: HTTPConnection) -> str:
     """
     scope = connection.scope
     method = scope.get("method", "WEBSOCKET")
+    hosts = "".join(f"//{host}" for host in sorted(_hosts(scope)))
     template = _template(scope)
     if template is None:
-        return f"{method} {scope.get('path', '')}"
-    hosts = "".join(f"//{host}" for host in sorted(_hosts(scope)))
+        return f"{method} {hosts}{scope.get('path', '')}"
     return f"{method} {hosts}{_mount(scope, template, lost=True)}{template}"
 
 
@@ -113,14 +113,22 @@ def _hosts(scope: Mapping[str, object]) -> list[str]:
     whichever the request went through: a request's host matches the same
     ones each time, and that is all a name has to do. The host as it was
     declared is used, never the header: a caller cannot make new names.
+
+    A route is under the router if it is among its routes, or among the
+    `routes` of one that is. One inside an app that shows no `routes`, as
+    an ASGI wrapper of an app's own shows none, is not found.
     """
     found: list[str] = []
+    seen: set[int] = set()
     left: list[object] = [getattr(scope.get("router"), "routes", None)]
     while left:
         routes = left.pop()
         if not isinstance(routes, Iterable):
             continue
         for route in cast("Iterable[object]", routes):
+            if id(route) in seen:
+                continue  # an app that is mounted in itself comes round again
+            seen.add(id(route))
             if isinstance(route, Host) and route.matches(dict(scope))[0] is not Match.NONE:
                 found.append(route.host)
             within: object = getattr(route, "routes", None)
