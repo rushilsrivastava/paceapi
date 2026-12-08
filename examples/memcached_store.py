@@ -51,14 +51,18 @@ cache = Cache(ttl=300)
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     client, store = await make_store()
+    before = limiter.store, cache.store
     limiter.store = store
     cache.store = store
     try:
         yield
     finally:
+        # The limiter and the cache outlive the app, as when a test starts it again.
+        # Put back what they had, so that neither keeps a store whose client is closed.
+        limiter.store, cache.store = before
         await client.close()
 
 
-# --8<-- [end:startup]
-
+# create_app passes the lifespan on: FastAPI(lifespan=lifespan).
 app = create_app(limiter, cache, lifespan)
+# --8<-- [end:startup]
