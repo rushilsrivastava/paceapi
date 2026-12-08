@@ -99,6 +99,7 @@ class TestMemcachedStoreLocks(LockingStoreContract):
 async def test_memcached_store_has_no_sweep(memcached_client: emcache.Client) -> None:
     store = MemcachedStore(memcached_client)
     assert not hasattr(store, "sweep")
+    assert not hasattr(store, "sweep_if")
 
 
 async def test_binary_values_and_corrupt_entries_and_tokens_are_handled(

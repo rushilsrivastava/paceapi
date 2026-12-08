@@ -141,6 +141,22 @@ def keys_under(prefix: str, namespace: str | None = None, entity: str | None = N
     return f"{prefix}:c:{{{part(namespace)}:e={part(entity)}}}:"
 
 
+def of_another_release(key: str, release: str | None) -> bool:
+    """Whether a value's key says it is kept for a release other than this one.
+
+    A value kept for a release has `:r=<release>` straight after its hash
+    tag. No part holds a "}" or an "=" of its own, so the first "}" closes
+    the tag, and what follows it is never a resource that only looks like
+    a release. A value kept for no release, as a persistent namespace's
+    is, is no other release's. With no release to compare, every release
+    is another one.
+    """
+    after = key.partition("}")[2]
+    if not after.startswith(":r="):
+        return False
+    return release is None or after[3:].partition(":")[0] != part(release)
+
+
 def _home(namespace: str, entity: str | None, resource: str) -> tuple[str, str]:
     """The hash tag a resource's names carry, and what follows it.
 

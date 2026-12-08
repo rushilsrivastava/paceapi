@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from collections.abc import Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Final, cast, final
 
 from paceapi._flight import Flight
@@ -15,7 +15,7 @@ from paceapi.cache._told import Told
 from paceapi.clock import Clock
 from paceapi.keys import Key
 from paceapi.observe import CacheErrorSource, CacheObserver, CacheOperation, CacheOutcome
-from paceapi.stores.caching import CacheStore, SweepingStore
+from paceapi.stores.caching import CacheStore, SelectiveSweepingStore, SweepingStore
 
 if TYPE_CHECKING:
     from paceapi.cache._values import Unwritten
@@ -92,6 +92,8 @@ class Backend:
         self._not_refreshed: dict[str, float] = {}
         # Whether a purge has logged that this store removes nothing.
         self._said_nothing_is_removed = False
+        # Whether a purge of other releases has logged that this store removes none of them.
+        self._said_none_are_picked = False
         # What is running behind the calls that began it, held so that it is not dropped.
         self._behind: set[asyncio.Future[None] | asyncio.Future[Exception | None]] = set()
         self.locks: Locks = Locks(
@@ -110,7 +112,8 @@ class Backend:
         Set, it is the store asked from then on. What a call already under
         way goes on to ask, it asks of that one too. What was remembered
         of the one before is forgotten: which values were not to be
-        loaded again yet, and that a purge had said it removes nothing.
+        loaded again yet, and that a purge had said it removes nothing,
+        of everything or of other releases.
 
         Raises:
             TypeError: If it is set to a store that cannot hold a lock,
@@ -124,6 +127,7 @@ class Backend:
         self._store = store
         self._not_refreshed.clear()
         self._said_nothing_is_removed = False
+        self._said_none_are_picked = False
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:
         """Tell the observers what the cache did."""
@@ -283,6 +287,33 @@ class Backend:
             return 0
         try:
             return await cast("SweepingStore", self._store).sweep(prefix)
+        except Exception as error:
+            self.failed(about, "purge", error)
+            raise
+
+    async def sweep_if(self, prefix: str, gone: Callable[[str], bool], about: About) -> int:
+        """Remove the values under a prefix that are picked, if the store can.
+
+        A store without `sweep_if`, as `MemcachedStore` is, removes nothing:
+        the values expire on their own. That is logged the first time, and
+        not again for this cache.
+
+        Returns:
+            How many were removed.
+        """
+        if not callable(getattr(self._store, "sweep_if", None)):
+            if not self._said_none_are_picked:
+                self._said_none_are_picked = True
+                say(
+                    logging.WARNING,
+                    "This cache's store, %s, cannot remove some of the values under a prefix. "
+                    "purge_other_releases() removed nothing: what other releases kept expires "
+                    "by its TTL.",
+                    type(self._store).__name__,
+                )
+            return 0
+        try:
+            return await cast("SelectiveSweepingStore", self._store).sweep_if(prefix, gone)
         except Exception as error:
             self.failed(about, "purge", error)
             raise

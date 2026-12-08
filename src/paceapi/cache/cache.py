@@ -2,6 +2,7 @@
 
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from functools import partial
 from typing import final
 
 from paceapi._clocks import a_clock
@@ -18,7 +19,7 @@ from paceapi.cache._checks import (
     yes_or_no,
 )
 from paceapi.cache._handle import Handle
-from paceapi.cache._names import cache_token, keys_under
+from paceapi.cache._names import cache_token, keys_under, of_another_release
 from paceapi.cache._values import Keeping, for_clients, fraction, lifetime, seconds
 from paceapi.cache.namespace import Namespace
 from paceapi.cache.serializers import JSONSerializer, Serializer
@@ -104,8 +105,9 @@ class Cache:
             seconds. A read that exceeds it is a miss. A change that
             exceeds it raises `TimeoutError`, although the store may
             still have applied it. `None` waits for the store
-            indefinitely. The removal sweep of a purge is not timed; its
-            invalidation is.
+            indefinitely. The removal sweep of a purge, and of
+            `purge_other_releases()`, is not timed; a purge's invalidation
+            is.
         lock_ttl: For values computed with `lock=True`: seconds the
             store's lock is held before it expires on its own, in case
             the process that acquired it is gone. Set it longer than such
@@ -424,5 +426,38 @@ class Cache:
             self._backend.tell(_ALL, "skip")
             return 0
         removed = await self._backend.sweep(keys_under(self._backend.prefix), _ALL)
+        self._backend.tell(_ALL, "purge")
+        return removed
+
+    async def purge_other_releases(self) -> int:
+        """Remove every value that another release of your app cached.
+
+        With `release=`, a release reads only the values it cached itself,
+        and the values of a release that no longer runs stay in the store
+        until their TTL. This removes them now. The values of this cache's
+        own release stay, and so do those of `persistent=True` namespaces.
+        A value cached with no release, before the cache was given one, is
+        not told from those and stays as well. Nothing is invalidated.
+
+        Call it once a rollout has finished: a release that is still
+        running caches again what this removes. On a cache with no
+        `release`, every release is another one.
+
+        A store that cannot remove some of the values under a prefix, as
+        `MemcachedStore` cannot, removes nothing: the values expire by
+        their TTL. The cache logs a warning the first time.
+
+        Returns:
+            The number of values removed: 0 on a store that cannot remove
+            them, and while the cache is off.
+
+        Raises:
+            Exception: The store's error, if the removal failed.
+        """
+        if not self._backend.enabled:
+            self._backend.tell(_ALL, "skip")
+            return 0
+        another = partial(of_another_release, release=self._release)
+        removed = await self._backend.sweep_if(keys_under(self._backend.prefix), another, _ALL)
         self._backend.tell(_ALL, "purge")
         return removed

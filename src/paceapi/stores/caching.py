@@ -1,6 +1,6 @@
 """The contract between a cache and its store: values and the tokens they are written under."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol, final
 
@@ -146,6 +146,35 @@ class SweepingStore(Protocol):
 
         Args:
             prefix: The key prefix.
+
+        Returns:
+            The number of values removed.
+        """
+        ...
+
+
+class SelectiveSweepingStore(Protocol):
+    """A cache store that can remove some of the values whose keys start with a prefix.
+
+    [`Cache.purge_other_releases`][paceapi.cache.cache.Cache.purge_other_releases]
+    removes values with this. A store that cannot enumerate keys by prefix,
+    such as [`MemcachedStore`][paceapi.stores.memcached.MemcachedStore],
+    omits it: `purge_other_releases()` then removes nothing and returns 0,
+    and the cache logs one warning.
+    """
+
+    async def sweep_if(self, prefix: str, gone: Callable[[str], bool]) -> int:
+        """Remove every value whose key starts with a prefix and that `gone` picks.
+
+        A store with many values does this incrementally, as
+        [`sweep`][paceapi.stores.caching.SweepingStore.sweep] does.
+
+        Args:
+            prefix: The key prefix.
+            gone: Whether to remove the value under a key. It is given
+                each key exactly as `write` was given it, is asked only
+                about keys that start with the prefix, and may be asked
+                about one key more than once.
 
         Returns:
             The number of values removed.

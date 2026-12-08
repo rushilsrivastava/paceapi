@@ -4,7 +4,7 @@ import asyncio
 import heapq
 import time
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import final
 
 from paceapi.stores._memory_cache import CacheTable, LockTable
@@ -137,10 +137,20 @@ class MemoryStore:
         It scans the values that existed when it started, 1,000 at a time,
         and yields to the event loop between batches.
         """
+        return await self._sweep(prefix, None)
+
+    async def sweep_if(self, prefix: str, gone: Callable[[str], bool]) -> int:
+        """Remove every cached value whose key starts with `prefix` and that `gone` picks.
+
+        It scans as `sweep` does.
+        """
+        return await self._sweep(prefix, gone)
+
+    async def _sweep(self, prefix: str, gone: Callable[[str], bool] | None) -> int:
         keys = self._cached.keys()
         removed = 0
         for start in range(0, len(keys), _SWEEP_STEP):
-            removed += self._cached.remove_under(prefix, keys[start : start + _SWEEP_STEP])
+            removed += self._cached.remove_under(prefix, keys[start : start + _SWEEP_STEP], gone)
             await asyncio.sleep(0)
         return removed
 

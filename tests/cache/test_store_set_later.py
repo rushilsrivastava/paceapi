@@ -227,3 +227,15 @@ async def test_a_store_given_later_that_removes_nothing_is_said_to_as_well(
         cache.store = WithoutSweep()
         assert await cache.purge() == 0
     assert [record.levelname for record in caplog.records] == ["WARNING", "WARNING"]
+
+
+async def test_a_store_given_later_that_removes_no_other_release_is_said_to_as_well(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cache = Cache(WithoutSweep(), ttl=60, release="9c2e")
+    with caplog.at_level(logging.WARNING, logger="paceapi"):
+        assert await cache.purge_other_releases() == 0
+        assert await cache.purge_other_releases() == 0
+        cache.store = WithoutSweep()
+        assert await cache.purge_other_releases() == 0
+    assert [record.levelname for record in caplog.records] == ["WARNING", "WARNING"]

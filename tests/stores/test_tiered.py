@@ -2,16 +2,26 @@
 
 import asyncio
 import copy
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import cast
 
 import pytest
 
 from paceapi import Cache, Limiter, MemoryStore
-from paceapi.stores.caching import CacheStore, Entry, LockingStore, SweepingStore
+from paceapi.stores.caching import (
+    CacheStore,
+    Entry,
+    LockingStore,
+    SelectiveSweepingStore,
+    SweepingStore,
+)
 from paceapi.stores.tiered import TieredStore
 from paceapi.testing import FrozenClock
-from tests.stores.cache_conformance import CacheStoreContract, SweepingStoreContract
+from tests.stores.cache_conformance import (
+    CacheStoreContract,
+    SelectiveSweepingStoreContract,
+    SweepingStoreContract,
+)
 from tests.stores.lock_conformance import LockingStoreContract
 
 pytestmark = pytest.mark.anyio
@@ -60,6 +70,9 @@ class Behind:
     async def sweep(self, prefix: str) -> int:
         return await self.inner.sweep(prefix)
 
+    async def sweep_if(self, prefix: str, gone: Callable[[str], bool]) -> int:
+        return await self.inner.sweep_if(prefix, gone)
+
 
 async def kept(store: CacheStore, key: str = "c:a", value: bytes = b"one") -> tuple[str, ...]:
     """Keep a value as a cache does: read the tokens, then write under them."""
@@ -68,7 +81,7 @@ async def kept(store: CacheStore, key: str = "c:a", value: bytes = b"one") -> tu
     return seen
 
 
-class TestTieredStore(CacheStoreContract, SweepingStoreContract):
+class TestTieredStore(CacheStoreContract, SweepingStoreContract, SelectiveSweepingStoreContract):
     @pytest.fixture
     def store(self) -> TieredStore:
         self.behind = MemoryStore(max_cached=50)
@@ -205,6 +218,13 @@ async def test_whoever_changes_something_sees_the_change_at_once() -> None:
     assert await cast("SweepingStore", store).sweep("c:") == 2
     assert (await store.read("c:a", T, now=1000.0))[0] is None
     assert (await store.read("c:b", T, now=1000.0))[0] is None
+    # Swept in part: the copy of what was removed is not gone by either.
+    await kept(store, "c:a")
+    await kept(store, "c:b")
+    picking = cast("SelectiveSweepingStore", store)
+    assert await picking.sweep_if("c:", lambda key: key == "c:a") == 1
+    assert (await store.read("c:a", T, now=1000.0))[0] is None
+    assert (await store.read("c:b", T, now=1000.0))[0] is not None
 
 
 async def test_a_change_by_another_process_is_seen_when_the_copy_has_had_its_time() -> None:
@@ -387,12 +407,14 @@ class BehindWithoutSweep:
 async def test_sweep_is_the_store_behinds_and_a_store_with_none_gives_none() -> None:
     store = TieredStore(BehindWithoutSweep())
     assert not hasattr(store, "sweep")
+    assert not hasattr(store, "sweep_if")
     assert not hasattr(TieredStore.__new__(TieredStore), "sweep")
     cache = Cache(store, ttl=60)
     await cache.namespace("user").set("name", "Ada")
     assert await cache.namespace("user").get("name") == "Ada"
     assert await cache.purge() == 0
     assert await cache.namespace("user").get("name") is None
+    assert await cache.purge_other_releases() == 0
 
 
 def test_it_is_a_cache_store_and_not_a_limiters() -> None:

@@ -6,7 +6,7 @@ This module requires PyMongo 4.13 or newer, which the `mongodb` extra installs:
 
 import asyncio
 import weakref
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Final, cast, final
@@ -242,7 +242,13 @@ class _MongoBackend:
         return result.deleted_count == 1
 
     async def sweep_batch(
-        self, lower: str, upper: str | None, *, after: str | None, limit: int
+        self,
+        lower: str,
+        upper: str | None,
+        *,
+        after: str | None,
+        limit: int,
+        gone: Callable[[str], bool] | None = None,
     ) -> tuple[int, str | None]:
         bounds: dict[str, object] = {}
         if after is not None:
@@ -258,10 +264,12 @@ class _MongoBackend:
             .limit(limit)
         )
         ids = [cast("str", doc["_id"]) async for doc in cursor]
-        if not ids:
-            return 0, None
-        result = await self._cache.delete_many({"_id": {"$in": ids}}, collation=_SIMPLE_COLLATION)
         next_after = ids[-1] if len(ids) == limit else None
+        if gone is not None:
+            ids = [each for each in ids if gone(each)]
+        if not ids:
+            return 0, next_after
+        result = await self._cache.delete_many({"_id": {"$in": ids}}, collation=_SIMPLE_COLLATION)
         return result.deleted_count, next_after
 
     async def acquire_lock(
@@ -497,6 +505,11 @@ class MongoStore:
         """Remove every cached value whose key starts with `prefix`, in batches of 500."""
         async with self._room:
             return await self._cache.sweep(prefix)
+
+    async def sweep_if(self, prefix: str, gone: Callable[[str], bool]) -> int:
+        """Remove every cached value whose key starts with `prefix` and that `gone` picks."""
+        async with self._room:
+            return await self._cache.sweep(prefix, gone)
 
     async def acquire(self, name: str, *, ttl: float) -> str | None:
         """Acquire a cache lock, if no process holds it."""

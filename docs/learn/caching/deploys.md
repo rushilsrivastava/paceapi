@@ -24,6 +24,20 @@ Set `persistent=True` for data independent of application code (reference tables
 --8<-- "examples/cache_redis.py:namespaces"
 ```
 
+## Removing a previous release's entries
+
+A release that no longer runs leaves its entries in the store until their TTL, and no other release reads them. To free that memory sooner, call `purge_other_releases()` once the rollout has finished:
+
+```python
+--8<-- "examples/cache_redis.py:after-rollout"
+```
+
+It removes every entry cached for a release other than the cache's own. Entries of the current release and of `persistent=True` namespaces stay, and nothing is invalidated. Entries cached with no release, before the cache had `release=`, are indistinguishable from persistent ones and also stay until their TTL. On a cache with no `release=`, every release's entries are removed.
+
+Call it after the last process of the previous release has stopped: one that is still running caches again what this removes.
+
+On a store with no `sweep_if` (`MemcachedStore`, a `TieredStore` over one, or a store of your own that omits it), it removes nothing and returns 0. The cache logs one warning the first time, on the `paceapi` logger.
+
 ## Automatic model schema fingerprinting
 
 Typed values include a fingerprint of their Pydantic JSON schema. Adding, removing, or changing a model field automatically changes the fingerprint, so old entries safely miss and recompute without manual cache clears. (Untyped JSON values have no schema fingerprint. Neither do responses cached by `@ns.response`, which are stored as bytes: use `release=` or `schema=` for them.)
@@ -46,4 +60,4 @@ During a rolling deploy that does not change `release=`, workers on the old and 
 
 ## When to use `invalidate()` vs. `purge()`
 
-Neither is needed for deploys: use `release=` and `schema=` for code/format changes, `invalidate()` for bad-data incidents, and `purge()` to reclaim memory early (see [Invalidation](invalidation.md)).
+Neither is needed for deploys: use `release=` and `schema=` for code/format changes, `invalidate()` for bad-data incidents, and `purge()` to reclaim memory early (see [Invalidation](invalidation.md)). `purge()` removes every release's entries and those of persistent namespaces: after a deploy, [`purge_other_releases()`](#removing-a-previous-releases-entries) removes only what previous releases left.

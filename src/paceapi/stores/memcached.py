@@ -107,6 +107,7 @@ class MemcachedStore:
       Because Memcached cannot enumerate keys by prefix, `MemcachedStore` does
       not implement [`SweepingStore`][paceapi.stores.caching.SweepingStore]:
       `purge()` invalidates, returns 0, and the cache logs one warning.
+      `purge_other_releases()` removes nothing and returns 0.
     - **Atomic locks:** Implements
       [`LockingStore`][paceapi.stores.caching.LockingStore] using `add` and
       compare-and-swap release.

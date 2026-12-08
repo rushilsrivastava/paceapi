@@ -1,7 +1,7 @@
 """The cache's side of the memory store: values, their tokens, and how many of each to keep."""
 
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import final
 from uuid import uuid4
 
@@ -87,11 +87,18 @@ class CacheTable:
         """Every key there is a value under, as of now."""
         return list(self._values)
 
-    def remove_under(self, prefix: str, keys: Sequence[str]) -> int:
-        """Remove those of `keys` that start with `prefix` and are still there, and count them."""
+    def remove_under(
+        self, prefix: str, keys: Sequence[str], gone: Callable[[str], bool] | None = None
+    ) -> int:
+        """Remove those of `keys` that start with `prefix` and are still there, and count them.
+
+        With `gone`, only those of them that it picks.
+        """
         removed = 0
         for key in keys:
-            if key.startswith(prefix) and self._values.pop(key, None) is not None:
+            if not key.startswith(prefix) or (gone is not None and not gone(key)):
+                continue
+            if self._values.pop(key, None) is not None:
                 removed += 1
         return removed
 

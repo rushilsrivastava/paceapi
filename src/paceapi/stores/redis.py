@@ -347,6 +347,11 @@ class RedisStore:
         async with self._room:
             return await self._cached.sweep(prefix)
 
+    async def sweep_if(self, prefix: str, gone: Callable[[str], bool]) -> int:
+        """Remove every cached value whose key starts with `prefix` and that `gone` picks."""
+        async with self._room:
+            return await self._cached.sweep(prefix, gone)
+
     async def apply(
         self, buckets: Sequence[Bucket], *, cost: int, force: bool, now: float | None = None
     ) -> list[Decision]:
