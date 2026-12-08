@@ -114,7 +114,7 @@ Use [`MemcachedStore`][paceapi.stores.memcached.MemcachedStore] (`pip install "p
 
 emcache creates its client in a running event loop, so [set the store at startup](#setting-the-store-at-startup).
 
-Because `paceapi` invalidates via O(1) generation tokens, `invalidate()` works at every level (cache, namespace, entity, and resource). Memcached cannot enumerate keys by prefix, so `purge()` invalidates, removes nothing, and returns 0: the values expire by their TTL. The cache logs one warning the first time; call `invalidate()` instead.
+Because `paceapi` invalidates via O(1) generation tokens, `invalidate()` works at every level (cache, namespace, entity, and resource). Memcached cannot enumerate keys by prefix, so `purge()` invalidates, removes nothing, and returns 0: the values expire by their TTL. The cache logs one warning the first time; call `invalidate()` instead. `purge_other_releases()` removes nothing either.
 
 ### Tiered store (L1 memory + L2 Redis)
 

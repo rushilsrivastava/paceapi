@@ -47,7 +47,7 @@ Give each app that shares a Redis instance its own `prefix`:
 - **Sentinel and replicas:** Untested. A limiter writes on every check, so always point it at the primary: replica reads lag, and replica writes fail.
 - **Async clients only:** `RedisStore` raises `TypeError` at construction for a URL string or a synchronous `redis.Redis` client.
 - **Shared connection pools:** Because `RedisStore` uses up to half of `max_connections`, either use a dedicated client or `redis.asyncio.BlockingConnectionPool` if your app can saturate the other half.
-- **Minimum Redis ACL commands:** A limiter needs `EVAL`, `EVALSHA`, `GET`, `MGET`, `SET`, `DEL`, and `TIME`. A cache on the same store also needs `HSET`, `HMGET`, `PEXPIRE`, and `PTTL`, plus `SCAN` and `UNLINK` for `purge()`. A `redis.asyncio.RedisCluster` client also needs `CLUSTER` and `COMMAND` to initialize.
+- **Minimum Redis ACL commands:** A limiter needs `EVAL`, `EVALSHA`, `GET`, `MGET`, `SET`, `DEL`, and `TIME`. A cache on the same store also needs `HSET`, `HMGET`, `PEXPIRE`, and `PTTL`, plus `SCAN` and `UNLINK` for `purge()` and `purge_other_releases()`. A `redis.asyncio.RedisCluster` client also needs `CLUSTER` and `COMMAND` to initialize.
 
 ### Memory limits (`maxmemory-policy`)
 

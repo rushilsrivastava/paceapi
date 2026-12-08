@@ -105,8 +105,9 @@ class Cache:
             seconds. A read that exceeds it is a miss. A change that
             exceeds it raises `TimeoutError`, although the store may
             still have applied it. `None` waits for the store
-            indefinitely. The removal sweep of a purge is not timed; its
-            invalidation is.
+            indefinitely. The removal sweep of a purge, and of
+            `purge_other_releases()`, is not timed; a purge's invalidation
+            is.
         lock_ttl: For values computed with `lock=True`: seconds the
             store's lock is held before it expires on its own, in case
             the process that acquired it is gone. Set it longer than such
@@ -435,7 +436,8 @@ class Cache:
         and the values of a release that no longer runs stay in the store
         until their TTL. This removes them now. The values of this cache's
         own release stay, and so do those of `persistent=True` namespaces.
-        Nothing is invalidated.
+        A value cached with no release, before the cache was given one, is
+        not told from those and stays as well. Nothing is invalidated.
 
         Call it once a rollout has finished: a release that is still
         running caches again what this removes. On a cache with no

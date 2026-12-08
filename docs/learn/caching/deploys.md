@@ -26,17 +26,17 @@ Set `persistent=True` for data independent of application code (reference tables
 
 ## Removing a previous release's entries
 
-Entries cached by a release that no longer runs are never read again, and stay in the store until their TTL. To free that memory sooner, call `purge_other_releases()` once the rollout has finished:
+A release that no longer runs leaves its entries in the store until their TTL, and no other release reads them. To free that memory sooner, call `purge_other_releases()` once the rollout has finished:
 
 ```python
 --8<-- "examples/cache_redis.py:after-rollout"
 ```
 
-It removes every entry cached for a release other than the cache's own. Entries of the current release and of `persistent=True` namespaces stay, and nothing is invalidated. On a cache with no `release=`, every release's entries are removed.
+It removes every entry cached for a release other than the cache's own. Entries of the current release and of `persistent=True` namespaces stay, and nothing is invalidated. Entries cached with no release, before the cache had `release=`, are indistinguishable from persistent ones and also stay until their TTL. On a cache with no `release=`, every release's entries are removed.
 
 Call it after the last process of the previous release has stopped: one that is still running caches again what this removes.
 
-On a store that cannot remove values by prefix (`MemcachedStore`, or a `TieredStore` over one), it removes nothing and returns 0. The cache logs one warning the first time, on the `paceapi` logger.
+On a store with no `sweep_if` (`MemcachedStore`, a `TieredStore` over one, or a store of your own that omits it), it removes nothing and returns 0. The cache logs one warning the first time, on the `paceapi` logger.
 
 ## Automatic model schema fingerprinting
 

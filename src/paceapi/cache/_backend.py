@@ -112,7 +112,8 @@ class Backend:
         Set, it is the store asked from then on. What a call already under
         way goes on to ask, it asks of that one too. What was remembered
         of the one before is forgotten: which values were not to be
-        loaded again yet, and that a purge had said it removes nothing.
+        loaded again yet, and that a purge had said it removes nothing,
+        of everything or of other releases.
 
         Raises:
             TypeError: If it is set to a store that cannot hold a lock,
@@ -126,6 +127,7 @@ class Backend:
         self._store = store
         self._not_refreshed.clear()
         self._said_nothing_is_removed = False
+        self._said_none_are_picked = False
 
     def tell(self, about: About, outcome: CacheOutcome) -> None:
         """Tell the observers what the cache did."""

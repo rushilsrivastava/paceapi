@@ -171,9 +171,10 @@ class SelectiveSweepingStore(Protocol):
 
         Args:
             prefix: The key prefix.
-            gone: Whether to remove the value under a key. It is asked
-                only about keys that start with the prefix, and may be
-                asked about one key more than once.
+            gone: Whether to remove the value under a key. It is given
+                each key exactly as `write` was given it, is asked only
+                about keys that start with the prefix, and may be asked
+                about one key more than once.
 
         Returns:
             The number of values removed.
