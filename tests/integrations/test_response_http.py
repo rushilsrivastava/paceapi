@@ -102,14 +102,14 @@ def test_a_client_that_has_what_was_just_made_is_told_so_as_well() -> None:
     assert kept.calls == 2
 
 
-def test_a_client_is_told_what_it_may_keep_only_as_far_as_the_route_says() -> None:
+def test_a_client_is_told_how_long_it_may_keep_a_response_and_whose_it_is() -> None:
     kept = Kept(BY_HEADER)
     with TestClient(counting(kept)) as client:
-        assert "cache-control" not in client.get("/count").headers
-        assert "cache-control" not in client.get("/count").headers
+        assert client.get("/count").headers["cache-control"] == "max-age=60"
+        assert client.get("/count").headers["cache-control"] == "max-age=60"
         # Whoever says who they are is sent what is theirs alone, and is told so.
-        assert client.get("/count", headers=ADA).headers["cache-control"] == "private"
-        assert client.get("/count", headers=ADA).headers["cache-control"] == "private"
+        assert client.get("/count", headers=ADA).headers["cache-control"] == "private, max-age=60"
+        assert client.get("/count", headers=ADA).headers["cache-control"] == "private, max-age=60"
     with TestClient(counting(Kept(BY_HEADER), client_ttl=30)) as client:
         assert client.get("/count").headers["cache-control"] == "max-age=30"
         assert client.get("/count", headers=ADA).headers["cache-control"] == "private, max-age=30"

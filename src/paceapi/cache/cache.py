@@ -19,7 +19,7 @@ from paceapi.cache._checks import (
 )
 from paceapi.cache._handle import Handle
 from paceapi.cache._names import cache_token, keys_under
-from paceapi.cache._values import Keeping, fraction, lifetime, seconds
+from paceapi.cache._values import Keeping, for_clients, fraction, lifetime, seconds
 from paceapi.cache.namespace import Namespace
 from paceapi.cache.serializers import JSONSerializer, Serializer
 from paceapi.clock import Clock
@@ -63,6 +63,13 @@ class Cache:
         ttl: The TTL in seconds for a value when neither the call nor the
             namespace sets one. With none of the three, storing a value
             raises an error.
+        client_ttl: Seconds a client may cache a response that
+            [`Namespace.response`][paceapi.cache.namespace.Namespace.response]
+            or `ResponseCacheMiddleware` caches, sent as
+            `Cache-Control: max-age`, when neither the route nor the
+            namespace sets one. With none of the three, a response is
+            sent with the seconds it has left in this cache. Pass `0` to
+            have clients revalidate every time.
         clock: The time source. Pass one to control time in tests. By
             default the store uses its own clock. It can be set later, as
             [`clock`][paceapi.cache.cache.Cache.clock].
@@ -171,10 +178,11 @@ class Cache:
             nor a list of header names, `caller` is not a key, can
             identify a caller by client address alone or is
             `authenticated_user`, or an argument has the wrong type.
-        ValueError: If a duration is not greater than zero and finite, the
-            prefix or the release is empty, the jitter is not at least 0
-            and less than 1, or `credentials` holds something that could
-            not be a header's name.
+        ValueError: If a duration is not greater than zero and finite,
+            `client_ttl` is less than zero or not finite, the prefix or
+            the release is empty, the jitter is not at least 0 and less
+            than 1, or `credentials` holds something that could not be a
+            header's name.
     """
 
     def __init__(  # noqa: PLR0913 - each option is independent and all but the store keyword-only
@@ -182,6 +190,7 @@ class Cache:
         store: CacheStore | None = None,
         *,
         ttl: float | None = None,
+        client_ttl: float | None = None,
         clock: Clock | None = None,
         prefix: str = "pace",
         serializer: Serializer | None = None,
@@ -198,6 +207,7 @@ class Cache:
         an_instance("store", store)
         a_clock(clock)
         self._ttl = None if ttl is None else lifetime(ttl)
+        self._client_ttl = for_clients(client_ttl)
         self._jitter = fraction("jitter", jitter)
         self._release = None if release is None else named("release", release)
         timeout = None if store_timeout is None else seconds("store_timeout", store_timeout)
@@ -314,6 +324,7 @@ class Cache:
         name: str,
         *,
         ttl: float | None = None,
+        client_ttl: float | None = None,
         serializer: Serializer | None = None,
         schema: int = 1,
         jitter: float | None = None,
@@ -328,6 +339,9 @@ class Cache:
             name: The namespace's name, such as `"user"`.
             ttl: The TTL in seconds for this namespace's values when the
                 call sets none. Defaults to the cache's.
+            client_ttl: Seconds a client may cache a response of this
+                namespace, sent as `Cache-Control: max-age`, when the
+                route sets none. Defaults to the cache's.
             serializer: The serializer that converts this namespace's
                 values to bytes and back. Defaults to the cache's.
             schema: A version number to raise when the meaning of this
@@ -344,12 +358,12 @@ class Cache:
                 are worth more than a cold start on every deploy.
 
         Raises:
-            TypeError: If the name is not a string, the TTL is not a
-                number, the serializer is not a serializer, or the schema
-                number is not an integer.
+            TypeError: If the name is not a string, the TTL or
+                `client_ttl` is not a number, the serializer is not a
+                serializer, or the schema number is not an integer.
             ValueError: If the name is empty, the TTL is not greater than
-                zero and finite, or the jitter is not at least 0 and less
-                than 1.
+                zero and finite, `client_ttl` is less than zero or not
+                finite, or the jitter is not at least 0 and less than 1.
         """
         chosen = self._serializer if serializer is None else serializer
         a_serializer(chosen)
@@ -359,6 +373,7 @@ class Cache:
             whole("schema", schema),
             self._jitter if jitter is None else fraction("jitter", jitter),
             None if yes_or_no("persistent", persistent) else self._release,
+            self._client_ttl if client_ttl is None else for_clients(client_ttl),
         )
         return Namespace(Handle(self._backend, named("namespace", name), None, how))
 

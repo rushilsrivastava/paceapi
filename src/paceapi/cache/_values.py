@@ -79,6 +79,8 @@ class Keeping:
             be made may be kept the less for.
         release: The release of the app that the values are kept for, or
             `None` if they are kept for every release.
+        client_ttl: How many seconds a client may keep a response, when a
+            route does not say, or `None` for as long as it is kept here.
     """
 
     ttl: float | None
@@ -86,6 +88,7 @@ class Keeping:
     schema: int
     jitter: float
     release: str | None
+    client_ttl: float | None = None
 
     def codec(self, kind: type[object] | None) -> Codec:
         """Get what writes and reads values declared with a type, or with none."""
@@ -134,6 +137,24 @@ def fraction(what: str, value: object) -> float:
         msg = f"{what} must be at least 0 and less than 1; got {value!r}."
         raise ValueError(msg)
     return float(value)
+
+
+def for_clients(client_ttl: object) -> float | None:
+    """Check how long a client may keep a response: `None`, or seconds from zero up.
+
+    Raises:
+        TypeError: If it is neither `None` nor a number.
+        ValueError: If it is less than zero, or not finite.
+    """
+    if client_ttl is None:
+        return None
+    if isinstance(client_ttl, bool) or not isinstance(client_ttl, (int, float)):
+        msg = f"client_ttl must be a number of seconds; got {client_ttl!r}."
+        raise TypeError(msg)
+    if not 0 <= client_ttl < float("inf"):
+        msg = f"client_ttl must be zero or more, and finite; got {client_ttl!r}."
+        raise ValueError(msg)
+    return float(client_ttl)
 
 
 def lifetime(ttl: object) -> float:

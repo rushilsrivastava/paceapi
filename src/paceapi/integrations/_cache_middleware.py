@@ -141,7 +141,9 @@ class ResponseCacheMiddleware:
             Each caller it identifies has their own cached copies, and a
             request it returns no key for is passed through to the app.
         client_ttl: Seconds the recipient of a response may cache it, sent
-            as `Cache-Control: max-age`.
+            as `Cache-Control: max-age`. Defaults to the namespace's, and
+            then to the cache's. With none of the three, a response is
+            sent with the seconds it has left in the cache.
         vary: Request headers the responses depend on.
         credentials: The request headers that carry a caller's
             credentials. Pass all of them: the list replaces the default,

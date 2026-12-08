@@ -163,8 +163,8 @@ PATHS = (
 
 
 def shown(response: Any) -> tuple[int, bytes, list[tuple[str, str]]]:  # noqa: ANN401 - either client's
-    """What a client is sent, apart from what the cache says of how it came by it."""
-    ours = ("etag", "cache-status")
+    """What a client is sent, apart from what the cache says of it and of how it came by it."""
+    ours = ("etag", "cache-status", "cache-control")
     headers = sorted((name, value) for name, value in response.headers.items() if name not in ours)
     return response.status_code, response.content, headers
 
@@ -178,7 +178,8 @@ def test_a_returned_value_is_sent_as_fastapi_sends_it_and_kept_so(path: str) -> 
     kept, bare, cached = Kept(), FastAPI(), FastAPI()
     calls: Counter[str] = Counter()
     routes(bare, as_it_is, Counter())
-    # Shared, so that nothing is added to what FastAPI sends but the tag and the status.
+    # Shared, so that nothing is added to what FastAPI sends but the tag, the status and
+    # how long the response may be kept.
     routes(cached, lambda name: kept.pages.response(name, shared=True), calls)
 
     with TestClient(bare) as theirs, TestClient(cached) as ours:
@@ -188,6 +189,7 @@ def test_a_returned_value_is_sent_as_fastapi_sends_it_and_kept_so(path: str) -> 
     assert shown(again) == expected
     assert made.headers["cache-status"] == STORED
     assert again.headers["cache-status"].startswith(HIT)
+    assert made.headers["cache-control"] == again.headers["cache-control"] == "max-age=60"
     # Strong: these very bytes are sent each time.
     assert made.headers["etag"] == again.headers["etag"]
     assert made.headers["etag"].startswith('"')

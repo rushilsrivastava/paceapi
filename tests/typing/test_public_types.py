@@ -226,9 +226,9 @@ async def test_the_memory_store_keeps_a_caches_values_as_well() -> None:
 
 @pytest.mark.anyio
 async def test_a_cache_has_the_documented_types() -> None:
-    cache = Cache(MemoryStore(), ttl=60, clock=FrozenClock(), prefix="types")
+    cache = Cache(MemoryStore(), ttl=60, client_ttl=0, clock=FrozenClock(), prefix="types")
     assert_type(cache, Cache)
-    users = cache.namespace("user", ttl=30)
+    users = cache.namespace("user", ttl=30, client_ttl=30.0)
     assert_type(users, Namespace)
     assert_type(users.entity(42), Namespace)
     assert_type(users.entity("42"), Namespace)

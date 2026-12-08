@@ -74,10 +74,10 @@ def create_app(cache: Cache, db: Database) -> FastAPI:
 
     # --8<-- [start:per_user]
     # Was: @cache(expire=300, namespace="saved", key_builder=a_builder_that_read_the_user)
-    # `client_ttl` is for the browser, which does not hear of what is cleared here: leave
-    # it out where a user must see their own change at once.
+    # A browser that has a copy does not hear of what is cleared here. `client_ttl=0` has
+    # it ask every time, so that a user sees their own change at once.
     @app.get("/me/saved")
-    @users.response("saved", entity=user_id, client_ttl=30)
+    @users.response("saved", entity=user_id, client_ttl=0)
     async def saved(user: CurrentUser) -> list[Article]:
         return await db.saved_by(user.id)
 

@@ -186,11 +186,24 @@ Responses are cached for the namespace's TTL unless the route passes `ttl=`:
 --8<-- "tests/examples/test_cache_options.py:response-ttl"
 ```
 
+## Client TTL
+
+A cached response tells the browser, and any CDN in between, to keep it for as long as the cache will: `Cache-Control: max-age` is the seconds the response has left in the cache. `client_ttl=` replaces that with a fixed number of seconds. Set it on the `Cache`, on a namespace or on a route; the route's value overrides the namespace's, which overrides the cache's:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:client-ttl"
+```
+
+- **Invalidation does not reach a client's copy:** A browser or CDN that has a response reuses it until `max-age` runs out, whatever is invalidated on the server. Where a caller must see a change at once, set `client_ttl=0`.
+- **`client_ttl=0`:** Sends `max-age=0`. The client asks again every time, and is answered with `304 Not Modified` and no body while its copy is current.
+- **For every route:** `Cache(client_ttl=0)` sets it for the whole app.
+- **A `Cache-Control` set by the endpoint:** Is sent as it is, and `client_ttl` does not apply.
+
 ## HTTP headers
 
 - **`ETag`:** Generated from content; matching `If-None-Match` requests receive `304 Not Modified` with an empty body.
-- **`Cache-Control`:** `client_ttl=` sets `max-age` independently of the server `ttl=`. Responses to signed-in requests add `private`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for signed-in requests. A signed-in request that carries no credential header is sent `private, no-store`, added to the endpoint's own `Cache-Control` if it set one, unless the route is `shared=True`: a browser's cache could not tell that caller from the next.
-    - Server invalidations cannot purge browser caches; only set `client_ttl=` to staleness you can tolerate.
+- **`Cache-Control`:** A cached response is sent with `max-age` set to the seconds it has left in the cache, so a browser's or a CDN's copy expires when the cache's does. `client_ttl=` sets a fixed `max-age` instead: see [Client TTL](#client-ttl). Responses to signed-in requests add `private`. A `Cache-Control` set by the endpoint is preserved, with `private` added and `public` removed for signed-in requests. A signed-in request that carries no credential header is sent `private, no-store`, added to the endpoint's own `Cache-Control` if it set one, unless the route is `shared=True`: a browser's cache could not tell that caller from the next.
+    - A response that is not cached is sent without `max-age`. One that could not be stored, because the store failed or an invalidation arrived while the endpoint ran, is sent `max-age=0`.
 - **`Vary`:** Appends `vary=` headers to any existing `Vary` header, plus the credential headers on routes without `shared=True` and on any response to a signed-in request.
 - **`Cache-Status`** ([RFC 9211](https://www.rfc-editor.org/rfc/rfc9211)):
 

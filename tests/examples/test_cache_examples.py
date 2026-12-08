@@ -127,7 +127,7 @@ def test_from_fastapi_cache_keeps_what_the_app_kept_before() -> None:
         # A route kept for each user, and cleared for one by their own write.
         mine = client.get("/me/saved", headers=ada)
         assert mine.json() == []
-        assert mine.headers["cache-control"] == "private, max-age=30"
+        assert mine.headers["cache-control"] == "private, max-age=0"
         # A browser keeps it for them alone.
         assert mine.headers["vary"] == "Authorization, Cookie"
         assert client.get("/me/saved", headers=grace).json() == []

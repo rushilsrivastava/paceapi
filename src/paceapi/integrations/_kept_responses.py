@@ -7,7 +7,7 @@ from typing import Final, cast, final
 from starlette.requests import HTTPConnection
 from starlette.responses import Response
 
-from paceapi.cache._http import directives, etag, is_private, members, vary
+from paceapi.cache._http import cache_control, directives, etag, is_private, members, vary
 from paceapi.cache._kept import Kept
 from paceapi.integrations._callers import NOBODY, Caller, caller, scheme_headers
 from paceapi.integrations._unkept import Refused
@@ -22,8 +22,9 @@ class Said:
     """What a route says of its responses, to the clients and caches they pass.
 
     Attributes:
-        cache_control: The `Cache-Control` of a response that is kept, if
-            nothing else has given it one.
+        client_ttl: How many seconds a client may keep a response that is
+            kept, if nothing else has said, or `None` for as long as it
+            is kept here.
         private: Whether every response is for one caller, whatever its
             request carries.
         varying: The request headers the responses depend on.
@@ -50,7 +51,7 @@ class Said:
             for one request at a time.
     """
 
-    cache_control: str | None
+    client_ttl: float | None
     _: KW_ONLY
     private: bool
     varying: tuple[str, ...]
@@ -249,8 +250,8 @@ def says_public(response: Response) -> bool:
     return "public" in directives(all_of(headers_of(response), "cache-control"))
 
 
-def _control(
-    controls: Sequence[str], said: Said, *, kept: bool, signed: bool, storable: bool
+def _control(  # noqa: PLR0913 - what is known of one response, each a thing of its own
+    controls: Sequence[str], said: Said, *, kept: bool, signed: bool, storable: bool, left: float
 ) -> str | None:
     """The `Cache-Control` a response is sent with, or `None` to leave it as it is.
 
@@ -260,14 +261,18 @@ def _control(
         kept: Whether the response is kept here.
         signed: Whether its request said who it was from.
         storable: Whether whoever receives it may store it.
+        left: How many seconds a kept response has left here.
     """
     if not controls:
         if not storable:
             return "private, no-store"
-        ours = said.cache_control if kept else None
-        if said.private or signed:
-            return "private" if ours is None else f"private, {ours}"
-        return ours
+        for_one = said.private or signed
+        if not kept:
+            return "private" if for_one else None
+        # Told nothing, a client keeps it as long as it is kept here and no longer: what
+        # is sent to it a while later is said to have that much less time.
+        time = max(0.0, left) if said.client_ttl is None else said.client_ttl
+        return cache_control(private=for_one, client_ttl=time)
     if signed:
         stand = [
             member
@@ -292,9 +297,12 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
     *,
     signed: bool = False,
     storable: bool = True,
+    left: float = 0.0,
 ) -> Response:
     """Put on a response what the route says of it, and how this cache came by it.
 
+    A response that is kept, and has no `Cache-Control`, is said to be
+    good for as long as it has left here, or for the time the route says.
     A `Cache-Control` that is there already stands. One sent to a signed
     request has `private` added if it does not say so, and `public` taken
     out: a cache between here and the caller does not ask who a request
@@ -318,10 +326,16 @@ def dressed(  # noqa: PLR0913 - what is said of one response, each a thing of it
             response for one caller whose request carries nothing a cache
             further on could tell from the next caller's: given no length
             of time, a browser may still store it and guess one.
+        left: How many seconds a kept response has left here.
     """
     have = headers_of(response)
     control = _control(
-        all_of(have, "cache-control"), said, kept=tag is not None, signed=signed, storable=storable
+        all_of(have, "cache-control"),
+        said,
+        kept=tag is not None,
+        signed=signed,
+        storable=storable,
+        left=left,
     )
     if control is not None:
         response.headers["cache-control"] = control

@@ -16,7 +16,7 @@ from paceapi.cache._checks import yes_or_no
 from paceapi.cache._declared import Entity, Key, chosen, keyed, one_entity
 from paceapi.cache._decorators import AsyncFunction, EndpointDecorator
 from paceapi.cache._handle import Handle
-from paceapi.cache._http import cache_control
+from paceapi.cache._values import for_clients
 from paceapi.integrations._caller_key import CallerKey
 from paceapi.integrations._kept_responses import Said
 from paceapi.integrations._kept_route import KeptRoute
@@ -27,7 +27,6 @@ from paceapi.integrations._response_options import (
     header_names,
     methods_kept,
     named_after,
-    whole,
 )
 
 _ROUTE: Final = "__pace_route__"
@@ -58,8 +57,9 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
     one_entity(handle, entity)
     varying, allowed = header_names(vary), methods_kept(methods, key)
     told = handle.backend.credentials
+    own = for_clients(client_ttl)
     said = Said(
-        cache_control(private=False, client_ttl=whole(client_ttl)),
+        handle.how.client_ttl if own is None else own,
         private=False,
         varying=varying,
         allowed=allowed,

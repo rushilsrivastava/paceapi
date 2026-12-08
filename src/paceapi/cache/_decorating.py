@@ -228,7 +228,14 @@ class Decorating:
             ttl: The TTL in seconds for a response. Defaults to the
                 namespace's.
             client_ttl: Seconds the recipient of a response may cache it,
-                sent as `Cache-Control: max-age`. Independent of `ttl`.
+                sent as `Cache-Control: max-age`. Defaults to the
+                namespace's, and then to the cache's. With none of the
+                three, a response is sent with the seconds it has left in
+                this cache, so that the recipient's copy expires when
+                this one does. A recipient that has a copy does not see
+                an invalidation: pass `0`, which has it revalidate every
+                time, where a response must not be served after it is
+                invalidated.
                 A signed-in request that carries no credential header
                 is sent `Cache-Control: private, no-store` instead,
                 unless the route is `shared=True`: a browser's cache
