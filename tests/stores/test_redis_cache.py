@@ -7,6 +7,7 @@ from typing import cast
 
 import pytest
 from redis.asyncio import Redis, RedisCluster
+from redis.exceptions import RedisError
 
 from paceapi.stores._redis_cache import RedisCache, reads_as
 from paceapi.stores.caching import CacheStore, LockingStore
@@ -264,6 +265,10 @@ async def test_a_burst_of_calls_waits_for_room_in_the_clients_pool(prefix: str) 
     # cache's have to stand in it too.
     client = Redis.from_url(address("redis8", SERVERS["redis8"]), max_connections=4)  # pyright: ignore[reportUnknownMemberType]
     try:
+        try:
+            await client.get("paceapi:is-anyone-there")
+        except (RedisError, OSError):
+            pytest.skip("redis8 is not running; start it with `just services`")
         store = RedisStore(client)
         key, token = f"{{{prefix}}}:c:a", f"{{{prefix}}}:t"
         await store.write(key, b"value", tokens=[token], seen=None, ttl=60.0, now=None)

@@ -1,12 +1,37 @@
 """The benchmark scripts run, so that the numbers in the docs can be reproduced."""
 
+import asyncio
 import subprocess
 import sys
 from pathlib import Path
 
-from tests.stores.servers import SERVERS, address
+import pytest
+from redis.exceptions import RedisError
+
+from tests.stores.servers import SERVERS, address, connect
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+async def answers(server: str) -> bool:
+    client = connect(server)
+    try:
+        await client.get("paceapi:is-anyone-there")
+    except (RedisError, OSError):
+        return False
+    finally:
+        await client.aclose()
+    return True
+
+
+@pytest.fixture
+def redis_url() -> str:
+    """The Redis the benchmarks measure. One that is not running skips the test."""
+    server = next(iter(SERVERS))
+    if not asyncio.run(answers(server)):
+        pytest.skip(f"{server} is not running; start it with `just services`")
+    return address(server, SERVERS[server])
+
 
 CASES = [
     "hit, memory, fixed window",
@@ -20,15 +45,14 @@ CASES = [
 ]
 
 
-def test_the_benchmark_measures_every_case_it_publishes() -> None:
-    server = next(iter(SERVERS))
+def test_the_benchmark_measures_every_case_it_publishes(redis_url: str) -> None:
     done = subprocess.run(  # noqa: S603 - our own interpreter, running our own script
         [
             sys.executable,
             str(ROOT / "benchmarks" / "limits.py"),
             "--quick",
             "--redis",
-            address(server, SERVERS[server]),
+            redis_url,
         ],
         capture_output=True,
         text=True,
@@ -93,9 +117,8 @@ def measured(done: subprocess.CompletedProcess[str]) -> dict[str, float]:
     return {label.strip(): float(cell) for label, cell in rows[1:]}  # but for the heading
 
 
-def test_the_cache_benchmark_measures_every_case_it_publishes() -> None:
-    server = next(iter(SERVERS))
-    done = ran("cache.py", "--redis", address(server, SERVERS[server]))
+def test_the_cache_benchmark_measures_every_case_it_publishes(redis_url: str) -> None:
+    done = ran("cache.py", "--redis", redis_url)
     assert done.returncode == 0, done.stderr
     took = measured(done)
     assert list(took) == [
