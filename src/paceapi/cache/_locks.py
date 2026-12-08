@@ -36,6 +36,8 @@ class Locks:
         spawn: Callable[[Coroutine[object, object, None]], None],
     ) -> None:
         self._store = store
+        # Whether a lock has been asked for here, which another store must then have.
+        self._asked = False
         self._ttl = ttl
         self.longest_wait = longest_wait
         self._timeout = timeout
@@ -48,13 +50,19 @@ class Locks:
         Raises:
             TypeError: If the store cannot hold a lock.
         """
-        if not (hasattr(self._store, "acquire") and hasattr(self._store, "release")):
-            msg = (
-                f"{type(self._store).__name__} cannot hold a lock, so a value cannot be made "
-                "once across processes in it: leave lock= out, or use a store that has "
-                "acquire and release, as MemoryStore and RedisStore have."
-            )
-            raise TypeError(msg)
+        _must_lock(self._store)
+        self._asked = True
+
+    def keep_in(self, store: CacheStore) -> None:
+        """Ask another store for locks from now on.
+
+        Raises:
+            TypeError: If a lock has been asked for here, and that store
+                cannot hold one.
+        """
+        if self._asked:
+            _must_lock(store)
+        self._store = store
 
     async def acquire(self, about: About, name: str) -> str | None:
         """Take the lock a value is made under.
@@ -111,3 +119,13 @@ class Locks:
     @property
     def _locking(self) -> LockingStore:
         return cast("LockingStore", self._store)
+
+
+def _must_lock(store: CacheStore) -> None:
+    if not (hasattr(store, "acquire") and hasattr(store, "release")):
+        msg = (
+            f"{type(store).__name__} cannot hold a lock, so a value cannot be made "
+            "once across processes in it: leave lock= out, or use a store that has "
+            "acquire and release, as MemoryStore and RedisStore have."
+        )
+        raise TypeError(msg)

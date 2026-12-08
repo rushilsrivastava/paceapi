@@ -1,7 +1,7 @@
 """Keep rate-limit counts and cached values in Memcached, shared across processes."""
 
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 import emcache
 from fastapi import Depends, FastAPI
@@ -9,8 +9,11 @@ from fastapi import Depends, FastAPI
 from paceapi import Cache, Limiter
 from paceapi.stores.memcached import MemcachedStore
 
+type Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
 
-def _register_routes(application: FastAPI, limiter: Limiter, cache: Cache) -> None:
+
+def create_app(limiter: Limiter, cache: Cache, lifespan: Lifespan | None = None) -> FastAPI:
+    application = FastAPI(lifespan=lifespan)
     items = cache.namespace("items", ttl=60)
 
     @application.get("/search", dependencies=[Depends(limiter.limit("5/minute"))])
@@ -20,10 +23,6 @@ def _register_routes(application: FastAPI, limiter: Limiter, cache: Cache) -> No
 
         return await items.get_or_set(f"query:{q}", load, type=dict[str, str])
 
-
-def create_app(limiter: Limiter, cache: Cache) -> FastAPI:
-    application = FastAPI()
-    _register_routes(application, limiter, cache)
     return application
 
 
@@ -42,18 +41,24 @@ async def make_store(
 # --8<-- [end:store]
 
 
+# --8<-- [start:startup]
+# Routes are decorated with these when the module is imported. emcache creates its
+# client in a running event loop, so they get their store when the app starts.
+limiter = Limiter()
+cache = Cache(ttl=300)
+
+
 @asynccontextmanager
-async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
+async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     client, store = await make_store()
-    before = list(application.router.routes)
-    _register_routes(application, Limiter(store), Cache(store, ttl=300))
-    application.openapi_schema = None
+    limiter.store = store
+    cache.store = store
     try:
         yield
     finally:
-        application.router.routes[:] = before
-        application.openapi_schema = None
         await client.close()
 
 
-app = FastAPI(lifespan=lifespan)
+# --8<-- [end:startup]
+
+app = create_app(limiter, cache, lifespan)

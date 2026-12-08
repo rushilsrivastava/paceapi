@@ -27,18 +27,10 @@ def check_options(
     checker never saw.
     """
     for name, value in (("store", store), ("fallback", fallback), ("algorithm", algorithm)):
-        if isinstance(value, type):
-            msg = f"{name} must be an instance, not a class; write {value.__name__}()."
-            raise TypeError(msg)
+        _an_instance(name, value)
     for name, value in (("store", store), ("fallback", fallback)):
-        # Left to the first request, a missing `apply` would be a store error, and a store
-        # error lets the request through.
-        if value is not None and not callable(getattr(value, "apply", None)):
-            msg = (
-                f"{name} must be a limiter's store, as MemoryStore and RedisStore are; "
-                f"{type(value).__name__} has no apply."
-            )
-            raise TypeError(msg)
+        if value is not None:
+            _counts(name, value)
     if on_store_error not in _POLICIES:
         msg = f"on_store_error must be 'allow', 'deny' or 'raise', not {on_store_error!r}."
         raise ValueError(msg)
@@ -54,6 +46,33 @@ def check_options(
                     "synchronously and would never run. Make it a plain method."
                 )
                 raise TypeError(msg)
+
+
+def a_store(store: object) -> None:
+    """Refuse, as the store a limiter is given later, what could not count for it.
+
+    Raises:
+        TypeError: If it is a class, or has no `apply`.
+    """
+    _an_instance("store", store)
+    _counts("store", store)
+
+
+def _an_instance(name: str, value: object) -> None:
+    if isinstance(value, type):
+        msg = f"{name} must be an instance, not a class; write {value.__name__}()."
+        raise TypeError(msg)
+
+
+def _counts(name: str, value: object) -> None:
+    # Left to the first request, a missing `apply` would be a store error, and a store
+    # error lets the request through.
+    if not callable(getattr(value, "apply", None)):
+        msg = (
+            f"{name} must be a limiter's store, as MemoryStore and RedisStore are; "
+            f"{type(value).__name__} has no apply."
+        )
+        raise TypeError(msg)
 
 
 def check_kinds(algorithm: object, header_style: object) -> None:

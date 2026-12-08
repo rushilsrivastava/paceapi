@@ -101,6 +101,24 @@ class Backend:
             spawn=self.spawn,
         )
 
+    @property
+    def store(self) -> CacheStore:
+        """The store that is asked.
+
+        Set, it is the store asked from then on. What a call already under
+        way goes on to ask, it asks of that one too.
+
+        Raises:
+            TypeError: If it is set to a store that cannot hold a lock,
+                and a lock has been asked for in this cache.
+        """
+        return self._store
+
+    @store.setter
+    def store(self, store: CacheStore) -> None:
+        self.locks.keep_in(store)
+        self._store = store
+
     def tell(self, about: About, outcome: CacheOutcome) -> None:
         """Tell the observers what the cache did."""
         self._told.did(about, outcome)
