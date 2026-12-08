@@ -346,7 +346,7 @@ class KeptRoute:
         endpoint's arguments, and nothing else of them: a session or a
         client among them never reaches the key.
         """
-        read = query_asked(request)
+        read = query_asked(request, self.hidden.added)
         asked = request.query_params.multi_items()
         if read is not None:
             # What no one declares is handed to no one: it asks for nothing else.

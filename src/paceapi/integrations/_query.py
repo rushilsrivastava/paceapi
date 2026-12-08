@@ -25,10 +25,6 @@ from fastapi.openapi.models import APIKey, APIKeyIn
 from fastapi.security.base import SecurityBase
 from pydantic import BaseModel
 
-from paceapi.integrations._caller_key import CALLER
-from paceapi.integrations._hidden import REQUEST
-from paceapi.integrations._request_keys import checks_only
-
 # What FastAPI records of an endpoint or a dependency, under the names it records it.
 _RECORDED = (
     "call",
@@ -40,7 +36,7 @@ _RECORDED = (
 )
 
 
-def query_read(dependant: object, provider: object) -> frozenset[str] | None:
+def query_read(dependant: object, provider: object, added: frozenset[str]) -> frozenset[str] | None:
     """The query parameters that a route's endpoint and its dependencies read.
 
     Args:
@@ -48,7 +44,14 @@ def query_read(dependant: object, provider: object) -> frozenset[str] | None:
             its routers' and the app's, and whatever those depend on.
         provider: What holds the route's `dependency_overrides`, which is
             the app, or `None`. What an app put in a dependency's place
-            is what runs, and what is read.
+            is what runs, and what is read. The endpoint is not a
+            dependency: FastAPI calls it whatever was put in its place.
+        added: The names of the parameters that the wrapper of the
+            endpoint added to what the endpoint takes: the request, where
+            the endpoint asks for none, and the caller key its cache was
+            given. What those read is not the endpoint's to read. A
+            parameter of the app's own under one of these names is none
+            of them: the wrapper added no parameter of that name.
 
     Returns:
         The parameters' names, as a request gives them. `None` where any
@@ -63,40 +66,50 @@ def query_read(dependant: object, provider: object) -> frozenset[str] | None:
         cast("Mapping[object, object]", put) if isinstance(put, Mapping) else {}
     )
     names: set[str] = set()
-    left: list[object] = [dependant]
+    # Each with the names the wrapper may have added it under: the endpoint's own
+    # parameters and dependencies have them, and nothing further down has.
+    left: list[tuple[object, frozenset[str]]] = [(dependant, added)]
     while left:
-        each = left.pop()
+        each, mine = left.pop()
         if not all(hasattr(each, name) for name in _RECORDED):
             return None
         call: object = getattr(each, "call", None)
-        if each is not dependant and _own(each, call):
-            continue
-        if overrides and call in overrides:
-            call = overrides[call]
-            if not isinstance(call, SecurityBase):
-                each = get_dependant(path="", call=cast("Callable[..., object]", call))
+        if each is not dependant:
+            if _own(each, call, mine):
+                continue
+            if overrides and call in overrides:
+                call = overrides[call]
+                if not isinstance(call, SecurityBase):
+                    # With the route's path, a parameter that is in it is not taken for the query's.
+                    path: object = getattr(each, "path", None)
+                    each = get_dependant(
+                        path=path if isinstance(path, str) else "",
+                        call=cast("Callable[..., object]", call),
+                    )
         if isinstance(call, SecurityBase):
             if not str(type(call).__module__).startswith("fastapi."):
                 return None
             names.update(_in_query(call))
             continue
-        read = _read_by(each)
+        read = _read_by(each, mine if each is dependant else frozenset())
         if read is None:
             return None
         names.update(read)
-        left.extend(cast("list[object]", getattr(each, "dependencies", [])))
+        below = mine if each is dependant else frozenset[str]()
+        left.extend(
+            (under, below) for under in cast("list[object]", getattr(each, "dependencies", []))
+        )
     return frozenset(names)
 
 
-def _own(each: object, call: object) -> bool:
-    """Whether a dependency is one paceapi asked for, or a limit that hands nothing on.
+def _own(each: object, call: object, added: frozenset[str]) -> bool:
+    """Whether a dependency is one the wrapper asked for, or a limit that hands nothing on.
 
-    The caller key a cache was given is asked for under a name of
-    paceapi's, with a check before it where it takes a request, and a
-    limit is an object of paceapi's. Each may take the request, and what
-    it reads is not what the endpoint makes: who a caller is tells
-    responses apart by itself, and a check or a limit refuses or lets
-    through.
+    The caller key a cache was given is a parameter the wrapper added,
+    with a check before it where it takes a request, and a limit is an
+    object of paceapi's. Each may take the request, and what it reads is
+    not what the endpoint makes: who a caller is tells responses apart by
+    itself, and a check or a limit refuses or lets through.
 
     That is so of an object of paceapi's only while nothing is handed what
     it returns, as nothing is of one listed in `dependencies=[...]`. A key
@@ -104,7 +117,7 @@ def _own(each: object, call: object) -> bool:
     endpoint makes, and is read as any dependency of the app's own is.
     """
     name: object = getattr(each, "name", None)
-    if name == CALLER or checks_only(call):
+    if name in added:
         return True
     return name is None and str(type(call).__module__).startswith("paceapi.")
 
@@ -115,14 +128,14 @@ def _in_query(scheme: SecurityBase) -> tuple[str, ...]:
     return (model.name,) if isinstance(model, APIKey) and model.in_ == APIKeyIn.query else ()
 
 
-def _read_by(each: object) -> set[str] | None:
+def _read_by(each: object, added: frozenset[str]) -> set[str] | None:
     """The query parameters one endpoint or dependency declares, or `None` for any of them."""
     taken = (
         getattr(each, "request_param_name", None),
         getattr(each, "http_connection_param_name", None),
     )
     # The request the wrapper of an endpoint asks for is not the endpoint's to read.
-    if any(name is not None and name != REQUEST for name in taken):
+    if any(name is not None and name not in added for name in taken):
         return None
     names: set[str] = set()
     for field in cast("list[object]", getattr(each, "query_params", [])):

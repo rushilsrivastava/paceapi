@@ -64,13 +64,16 @@ def route_kept(connection: HTTPConnection) -> str:
     return f"{method} {hosts}{_mount(scope, template, lost=True)}{template}"
 
 
-def query_asked(connection: HTTPConnection) -> frozenset[str] | None:
+def query_asked(connection: HTTPConnection, added: frozenset[str]) -> frozenset[str] | None:
     """The query parameters the route a request matched reads, or `None` for any of them.
 
     A route of FastAPI's hands its endpoint and its dependencies the
     parameters they declare, and those are the ones. Any other route, and
     a request that has matched none yet, as in a middleware on its way
     in, may read the whole query.
+
+    What the wrapper of the endpoint added to what the endpoint takes,
+    `added`, is not the endpoint's to read.
     """
     route = matched(connection.scope)
     dependant: object = getattr(route, "dependant", None)
@@ -78,7 +81,8 @@ def query_asked(connection: HTTPConnection) -> frozenset[str] | None:
         return None
     from paceapi.integrations._query import query_read  # noqa: PLC0415 - needs FastAPI
 
-    return query_read(dependant, getattr(route, "dependency_overrides_provider", None))
+    provider: object = getattr(route, "dependency_overrides_provider", None)
+    return query_read(dependant, provider, added)
 
 
 def matched(scope: Mapping[str, object]) -> object:

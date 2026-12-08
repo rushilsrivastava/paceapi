@@ -77,7 +77,6 @@ def test_a_parameter_given_more_than_once_is_told_by_every_value_in_order() -> N
     @app.get("/tagged")
     @kept.pages.response()
     async def tagged(tag: Annotated[list[str], Query()]) -> list[str]:
-        kept.called()
         return tag
 
     with TestClient(app) as client:
@@ -220,15 +219,15 @@ def test_a_key_of_paceapis_that_the_endpoint_is_handed_is_read_as_any_dependency
         assert client.get("/hello?api_key=grace").json() == "hello grace"
 
 
-class Unplaced:
-    """A dependency of a class that names no module, as one made by `exec` may be."""
-
-    def __call__(self, n: int = 0) -> int:
-        return n
-
-
 def test_a_dependency_of_a_class_that_names_no_module_is_read_as_any_other_is() -> None:
     kept, app = Kept(), FastAPI()
+
+    class Unplaced:
+        """A dependency of a class that names no module, as one made by `exec` may be."""
+
+        def __call__(self, n: int = 0) -> int:
+            return n
+
     Unplaced.__module__ = cast("str", None)
 
     @app.get("/unplaced", dependencies=[Depends(Unplaced())])
@@ -282,8 +281,8 @@ def recorded(*, without: str = "", **changed: object) -> SimpleNamespace:
 def test_a_route_that_is_not_recorded_as_expected_is_told_by_the_whole_query(
     record: SimpleNamespace,
 ) -> None:
-    assert query_read(recorded(), None) == frozenset({"q"})
-    assert query_read(record, None) is None
+    assert query_read(recorded(), None, frozenset()) == frozenset({"q"})
+    assert query_read(record, None, frozenset()) is None
 
 
 class Filters(BaseModel):
@@ -313,7 +312,6 @@ def test_a_name_a_parameter_is_also_read_under_counts_and_one_that_is_not_text_i
     @app.get("/named")
     @kept.pages.response()
     async def named(size: Annotated[int, Query(validation_alias="pageSize")] = 10) -> int:
-        kept.called()
         return size
 
     @app.get("/either")
@@ -351,6 +349,87 @@ def test_what_an_app_put_in_place_of_a_dependency_is_what_is_read() -> None:
         app.dependency_overrides[paging] = reading
         assert client.get("/items?n=1").json() == [1, 1]
         assert client.get("/items?n=2").json() == [1, 2]
+
+
+def test_an_endpoint_that_is_a_dependency_elsewhere_still_reads_what_it_declares() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/items")
+    @kept.pages.response()
+    async def items(q: str = "") -> str:
+        return q
+
+    def nothing() -> str:
+        return ""
+
+    # FastAPI calls what was put in its place where it is a dependency, never as the endpoint.
+    app.dependency_overrides[items] = nothing
+    with TestClient(app) as client:
+        assert client.get("/items?q=a").json() == "a"
+        assert client.get("/items?q=b").json() == "b"
+
+
+def sorted_by(_pace_request: Request) -> str | None:
+    return _pace_request.query_params.get("sort")
+
+
+def paged_to(page: int = 1) -> int:
+    return page
+
+
+def test_a_name_of_paceapis_on_a_parameter_of_the_apps_own_is_no_more_than_a_name() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/raw")
+    @kept.pages.response()
+    async def raw_page(_pace_request: Request) -> str | None:
+        return _pace_request.query_params.get("sort")
+
+    @app.get("/sorted")
+    @kept.pages.response()
+    async def sorted_page(sort: Annotated[str | None, Depends(sorted_by)]) -> str | None:
+        return sort
+
+    @app.get("/paged")
+    @kept.pages.response()
+    async def paged(_pace_caller: Annotated[int, Depends(paged_to)]) -> int:
+        return _pace_caller
+
+    def further(_pace_caller: Annotated[int, Depends(paged_to)]) -> int:
+        return _pace_caller
+
+    @app.get("/further")
+    @kept.pages.response()
+    async def paged_further(page: Annotated[int, Depends(further)]) -> int:
+        return page
+
+    with TestClient(app) as client:
+        for path in ("/raw", "/sorted"):
+            assert [client.get(f"{path}?sort={by}").json() for by in "ab"] == ["a", "b"]
+        for path in ("/paged", "/further"):
+            assert [client.get(f"{path}?page={n}").json() for n in (1, 2)] == [1, 2]
+
+
+def test_a_path_parameter_of_what_is_put_in_place_of_a_dependency_is_not_of_the_query() -> None:
+    kept, app = Kept(), FastAPI()
+
+    def original() -> str:
+        return "original"
+
+    def other(item_id: str, q: str = "a") -> str:
+        return f"{item_id}:{q}"
+
+    @app.get("/items/{item_id}")
+    @kept.pages.response()
+    async def item(item_id: str, made: Annotated[str, Depends(original)]) -> str:
+        return f"{item_id} {made}"
+
+    app.dependency_overrides[original] = other
+    with TestClient(app) as client:
+        assert client.get("/items/42?q=x").json() == "42 42:x"
+        assert client.get("/items/42?q=y").json() == "42 42:y"
+        # FastAPI hands `other` the 42 of the path, whatever the query calls an item_id.
+        assert kept_for(client, "/items/42?q=x&item_id=1") == [True]
 
 
 def test_a_scheme_put_in_place_of_a_dependency_reads_what_it_says_it_reads() -> None:
