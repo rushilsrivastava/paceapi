@@ -42,6 +42,7 @@ paceapi.ratelimit.limiter
   CostSource: a type
   class Limiter
     __init__(self, store=…, *, algorithm=…, clock=…, prefix=…, enabled=…, on_store_error=…, observers=…, header_style=…, store_timeout=…, store_cooldown=…, fallback=…)
+    clock: a property, settable
     disabled(self)
     enabled: a property, settable
     header_style: an attribute
@@ -68,6 +69,7 @@ paceapi.policies
 paceapi.cache.cache
   class Cache
     __init__(self, store=…, *, ttl=…, clock=…, prefix=…, serializer=…, jitter=…, release=…, store_timeout=…, lock_ttl=…, lock_wait=…, enabled=…, observers=…, credentials=…, caller=…)
+    clock: a property, settable
     disabled(self)
     drain(self)
     enabled: a property, settable

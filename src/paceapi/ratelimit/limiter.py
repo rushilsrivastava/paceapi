@@ -6,6 +6,7 @@ from typing import Final, final
 
 from starlette.responses import Response
 
+from paceapi._clocks import a_clock
 from paceapi.clock import Clock
 from paceapi.keys import Key, client_ip
 from paceapi.observe import DecisionEvent, LimiterObserver
@@ -72,6 +73,8 @@ class Limiter:
         algorithm: The algorithm that turns counts into decisions. Defaults
             to [`SlidingWindow`][paceapi.ratelimit.algorithms.SlidingWindow].
         clock: The time source. By default the store uses its own clock.
+            It can be set later, as
+            [`clock`][paceapi.ratelimit.limiter.Limiter.clock].
         prefix: The prefix of every storage key, which separates this
             limiter's keys from anything else in the same store.
         enabled: Whether limits are enforced. When false, every call is
@@ -104,11 +107,11 @@ class Limiter:
             `Retry-After` on a denial.
 
     Raises:
-        TypeError: If `store`, `fallback` or `algorithm` is a class instead
-            of an instance, or is not a store or an algorithm at all,
-            `header_style` is neither a header style nor `None`, an
-            observer's methods are async, a timeout is not a number, or
-            `enabled` is not `True` or `False`.
+        TypeError: If `store`, `fallback`, `algorithm` or `clock` is a class
+            instead of an instance, or is not a store, an algorithm or a
+            clock at all, `header_style` is neither a header style nor
+            `None`, an observer's methods are async, a timeout is not a
+            number, or `enabled` is not `True` or `False`.
         ValueError: If `on_store_error` is not one of the three policies,
             or a timeout is not greater than zero and finite.
 
@@ -133,6 +136,7 @@ class Limiter:
     ) -> None:
         check_options(store, fallback, algorithm, on_store_error, observers)
         check_kinds(algorithm, header_style)
+        a_clock(clock)
         self._on = yes_or_no(enabled)
         self._blocks = 0
         self.header_style: Final[HeaderStyle | None] = header_style
@@ -457,6 +461,33 @@ class Limiter:
         self._guard.count_in(store)  # first: a store it cannot take changes nothing
         self._store = store
         self._waits = self._may_wait()
+
+    @property
+    def clock(self) -> Clock | None:
+        """The time source, or `None` when the store uses its own clock.
+
+        It can be set after the limiter is created, as a test does to
+        control time in a limiter that was created when its module was
+        imported.
+
+        Counts in the store were made by the previous clock, so set a new
+        [`store`][paceapi.ratelimit.limiter.Limiter.store] with it. The
+        failures of the store and of the `fallback` are forgotten: each
+        is called on the next request. The `fallback` cannot be set
+        later, so what it counted by the previous clock stays in it.
+
+        Raises:
+            TypeError: If it is set to a class instead of an instance, or
+                to something that has no `now`. The limiter then keeps
+                the clock it had.
+        """
+        return self._clock
+
+    @clock.setter
+    def clock(self, clock: Clock | None) -> None:
+        a_clock(clock)
+        self._guard.keep_time_by(clock)
+        self._clock = clock
 
     def _may_wait(self) -> bool:
         # A store in memory answers without waiting, so nothing can come between a

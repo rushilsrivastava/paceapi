@@ -50,6 +50,8 @@ class Backend:
             or `None` if the cache was told of none.
         caller: The key that says who a request is from, or `None` if
             the cache was given none.
+        clock: Where the time handed to the store comes from, or `None`
+            for the store's own.
         flight: What makes a missing value be loaded once for everyone who
             asks for it at the same moment.
         locks: The store's locks, for values made once across processes.
@@ -79,7 +81,7 @@ class Backend:
         )
         self.switch: Switch = Switch(on=enabled)
         self._timeout = timeout
-        self._clock = clock
+        self.clock: Clock | None = clock
         self.prefix = prefix
         # The clock is looked up each time it is read, so that it is this module's.
         self._told = Told(observers, lambda: monotonic())  # noqa: PLW0108 - looked up when called
@@ -354,4 +356,4 @@ class Backend:
         self._told.not_loaded(where.about, error, _RETRY_REFRESH, what)
 
     def _now(self) -> float | None:
-        return None if self._clock is None else self._clock.now()
+        return None if self.clock is None else self.clock.now()

@@ -8,6 +8,7 @@ import asyncio
 import importlib.util
 import logging
 import math
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -978,6 +979,29 @@ def test_the_allowance_comes_back_in_time() -> None:
 
 
 # --8<-- [end:clock]
+
+
+# --8<-- [start:clock-later]
+@pytest.fixture
+def clock() -> Iterator[FrozenClock]:
+    frozen = FrozenClock()
+    per_user.limiter.clock = frozen
+    per_user.limiter.store = MemoryStore()  # nothing counted by another clock
+    yield frozen
+    per_user.limiter.clock = None
+    per_user.limiter.store = MemoryStore()
+
+
+def test_the_allowance_of_the_apps_own_limiter_comes_back_in_time(clock: FrozenClock) -> None:
+    with TestClient(per_user.app) as client:
+        replies = [client.get("/me/reports", headers=ALICE) for _ in range(4)]
+        assert [reply.status_code for reply in replies] == [200, 200, 200, 429]
+
+        clock.advance(int(replies[-1].headers["retry-after"]))
+        assert client.get("/me/reports", headers=ALICE).status_code == 200
+
+
+# --8<-- [end:clock-later]
 
 
 # --8<-- [start:override]

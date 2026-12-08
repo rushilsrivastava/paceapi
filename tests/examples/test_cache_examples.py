@@ -1,5 +1,7 @@
 """The examples the cache's Learn pages show, each run as the page says it behaves."""
 
+from collections.abc import Iterator
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -214,3 +216,26 @@ def test_a_profile_is_loaded_again_when_its_time_is_up() -> None:
 
 
 # --8<-- [end:clock]
+
+
+# --8<-- [start:clock-later]
+@pytest.fixture
+def clock() -> Iterator[FrozenClock]:
+    frozen = FrozenClock()
+    basics.cache.clock = frozen
+    basics.cache.store = MemoryStore()  # nothing cached by another clock
+    yield frozen
+    basics.cache.clock = None
+    basics.cache.store = MemoryStore()
+
+
+def test_the_apps_own_cache_loads_a_profile_again_when_its_time_is_up(clock: FrozenClock) -> None:
+    before = len(basics.LOADS)
+    with TestClient(basics.app) as client:
+        client.get("/users/1")
+        clock.advance(600)
+        client.get("/users/1")
+    assert len(basics.LOADS) == before + 2
+
+
+# --8<-- [end:clock-later]

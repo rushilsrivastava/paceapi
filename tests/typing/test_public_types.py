@@ -876,6 +876,18 @@ def test_a_store_can_be_given_after_a_cache_or_a_limiter_is_made() -> None:
     assert limiter.store is store
 
 
+def test_a_clock_can_be_given_after_a_cache_or_a_limiter_is_made() -> None:
+    cache, limiter, clock = Cache(ttl=60), Limiter(), FrozenClock()
+    assert_type(cache.clock, Clock | None)
+    assert_type(limiter.clock, Clock | None)
+    cache.clock = clock
+    limiter.clock = clock
+    assert limiter.clock is clock
+    cache.clock = None
+    limiter.clock = None
+    assert cache.clock is None
+
+
 def test_a_middleware_that_keeps_responses_takes_a_namespace() -> None:
     pages = Cache(ttl=60).namespace("pages")
 

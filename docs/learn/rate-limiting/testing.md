@@ -49,6 +49,14 @@ Two patterns keep tests fast and isolated:
 - **Use an app factory (`create_app(limiter)`):** Pass a fresh `Limiter(clock=FrozenClock())` per test so tests never share state.
 - **Advance by `Retry-After`:** Advancing the clock by `int(response.headers["retry-after"])` works identically across all three algorithms.
 
+A limiter that is created when its module is imported cannot be passed a clock by the test. Assign [`limiter.clock`][paceapi.ratelimit.limiter.Limiter.clock] instead, with a new store, because counts in the old one were made by another clock:
+
+```python
+--8<-- "tests/examples/test_examples.py:clock-later"
+```
+
+Assigning `None` returns the limiter to the store's own clock. `cache.clock` does the same for a `Cache`.
+
 ## Overriding auth dependencies
 
 Because keys are normal FastAPI dependencies, `app.dependency_overrides` works seamlessly for auth and key dependencies:
