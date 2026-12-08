@@ -209,6 +209,10 @@ class Failing:
         self._check("sweep")
         return await self.inner.sweep(prefix)
 
+    async def sweep_if(self, prefix: str, gone: Callable[[str], bool]) -> int:
+        self._check("sweep_if")
+        return await self.inner.sweep_if(prefix, gone)
+
 
 def failures(recorder: Recorder) -> list[tuple[str | None, str | None, str | None, str, str]]:
     return [(e.namespace, e.entity, e.resource, e.operation, str(e.error)) for e in recorder.errors]

@@ -6,7 +6,7 @@ expects it.
 """
 
 import math
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Final, Protocol, final
 from uuid import uuid4
 
@@ -143,11 +143,14 @@ class RedisCache:
     async def replace(self, token: str) -> None:
         await self._server.command("SET", token, uuid4().hex, "PX", self._life)
 
-    async def sweep(self, prefix: str) -> int:
+    async def sweep(self, prefix: str, gone: Callable[[str], bool] | None = None) -> int:
         removed = 0
         batch: list[str] = []
         async for found in self._server.scan(_escaped(prefix) + "*", _BATCH):
-            batch.append(text(found))
+            key = text(found)
+            if gone is not None and not gone(key):
+                continue
+            batch.append(key)
             if len(batch) == _BATCH:
                 removed += await self._unlink(batch)
                 batch = []

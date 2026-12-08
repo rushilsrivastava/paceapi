@@ -76,6 +76,7 @@ paceapi.cache.cache
     invalidate(self)
     namespace(self, name, *, ttl=…, client_ttl=…, serializer=…, schema=…, jitter=…, persistent=…)
     purge(self)
+    purge_other_releases(self)
     store: a property, settable
 
 paceapi.cache.namespace
@@ -274,6 +275,8 @@ paceapi.stores.caching
     acquire(self, name, *, ttl)
     release(self, name, held)
   RENEW_WITH_SEEN: str
+  class SelectiveSweepingStore
+    sweep_if(self, prefix, gone)
   class SweepingStore
     sweep(self, prefix)
 
@@ -287,6 +290,7 @@ paceapi.stores.memory
     remove(self, key, *, renew=…)
     replace(self, token)
     sweep(self, prefix)
+    sweep_if(self, prefix, gone)
     write(self, key, value, *, tokens, seen=…, ttl, now=…, renew=…)
 
 paceapi.stores.redis
@@ -299,6 +303,7 @@ paceapi.stores.redis
     remove(self, key, *, renew=…)
     replace(self, token)
     sweep(self, prefix)
+    sweep_if(self, prefix, gone)
     turn(self, buckets)
     write(self, key, value, *, tokens, seen=…, ttl, now=…, renew=…)
 
@@ -313,6 +318,7 @@ paceapi.stores.mongodb
     remove(self, key, *, renew=…)
     replace(self, token)
     sweep(self, prefix)
+    sweep_if(self, prefix, gone)
     turn(self, buckets)
     write(self, key, value, *, tokens, seen=…, ttl, now=…, renew=…)
 

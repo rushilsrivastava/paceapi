@@ -12,7 +12,11 @@ from pymongo.collation import Collation
 from paceapi.stores._mongo_ops import MongoCache
 from paceapi.stores.caching import CacheStore, LockingStore
 from paceapi.stores.mongodb import MongoStore
-from tests.stores.cache_conformance import CacheStoreContract, SweepingStoreContract
+from tests.stores.cache_conformance import (
+    CacheStoreContract,
+    SelectiveSweepingStoreContract,
+    SweepingStoreContract,
+)
 from tests.stores.lock_conformance import LockingStoreContract
 
 if TYPE_CHECKING:
@@ -21,7 +25,9 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 
-class TestMongoStoreCache(CacheStoreContract, SweepingStoreContract):
+class TestMongoStoreCache(
+    CacheStoreContract, SweepingStoreContract, SelectiveSweepingStoreContract
+):
     @pytest.fixture
     def store(self, mongo_db: AsyncDatabase[dict[str, object]]) -> MongoStore:
         self.db = mongo_db
@@ -50,6 +56,23 @@ async def test_a_sweep_removes_thousands_and_handles_regex_metacharacters(
     assert await store.sweep("c:use[r].*:") == 1
     assert await store.sweep("") == 3  # remaining entries under empty prefix
     assert await store.sweep("\U0010ffff") == 0
+
+
+async def test_a_sweep_of_what_is_picked_goes_on_past_a_batch_with_nothing_picked_in_it(
+    mongo_db: AsyncDatabase[dict[str, object]],
+) -> None:
+    store = MongoStore(mongo_db)
+    for number in range(1203):
+        await store.write(f"c:user:{number:04}", b"v", tokens=["t"], seen=None, ttl=60.0, now=None)
+
+    def late_or_even(key: str) -> bool:
+        number = int(key.rpartition(":")[2])
+        return number >= 1000 or (number >= 500 and number % 2 == 0)
+
+    # Nothing in the first batch of 500 is picked, half of the second is, and all the rest.
+    assert await store.sweep_if("c:user:", late_or_even) == 453
+    assert await store.sweep_if("c:user:", late_or_even) == 0
+    assert await store.sweep("c:user:") == 750
 
 
 async def test_sweep_completes_even_when_concurrent_deletes_shorten_a_full_batch(

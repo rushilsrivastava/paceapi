@@ -296,6 +296,13 @@ def test_cache_redis_keeps_each_releases_values_apart_and_a_persistent_namespace
         assert before.get("/countries/NZ").json() == "New Zealand"
         assert after.get("/countries/NZ").json() == "New Zealand"
         assert module.LOADS == ["greeting for 1", "greeting for 1", "country NZ"]
+        # The rollout is over, and the new release removes what the old one left behind.
+        assert after.post("/admin/purge-other-releases").json() == {"removed": 1}
+        assert after.get("/users/1/greeting").json() == "Kia ora, user 1"
+        assert after.get("/countries/NZ").json() == "New Zealand"
+        assert len(module.LOADS) == 3  # its own, and what every release shares, are still there
+        assert before.get("/users/1/greeting").json() == "Hello, user 1"
+        assert module.LOADS[3:] == ["greeting for 1"]  # the old one's had to be made again
 
 
 def test_cache_lock_builds_a_report_once_for_two_processes() -> None:

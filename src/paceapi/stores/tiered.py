@@ -3,10 +3,10 @@
 import math
 import time
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Final, NamedTuple, cast, final
 
-from paceapi.stores.caching import CacheStore, Entry, SweepingStore
+from paceapi.stores.caching import CacheStore, Entry, SelectiveSweepingStore, SweepingStore
 
 _METHODS: Final = ("read", "write", "remove", "replace")
 """What a cache's store has to have."""
@@ -110,11 +110,11 @@ class TieredStore:
     else:
 
         def __getattr__(self, name: str) -> object:
-            """Delegate `acquire`, `release` and `sweep` to the backing store, if it has them."""
+            """Delegate locks and sweeps to the backing store, if it has them."""
             if name in {"acquire", "release"}:
                 return cast("object", getattr(self._store, name))
-            if name == "sweep" and callable(getattr(self._store, "sweep", None)):
-                return self._sweep
+            if name in {"sweep", "sweep_if"} and callable(getattr(self._store, name, None)):
+                return self._sweep if name == "sweep" else self._sweep_if
             raise AttributeError(name)
 
     async def read(
@@ -188,10 +188,19 @@ class TieredStore:
 
     async def _sweep(self, prefix: str) -> int:
         """Remove every value under a prefix from the backing store, and every local copy."""
+        return await self._sweeping_with(cast("SweepingStore", self._store).sweep(prefix))
+
+    async def _sweep_if(self, prefix: str, gone: Callable[[str], bool]) -> int:
+        """Remove the values under a prefix that `gone` picks, and every local copy."""
+        behind = cast("SelectiveSweepingStore", self._store)
+        return await self._sweeping_with(behind.sweep_if(prefix, gone))
+
+    async def _sweeping_with(self, sweep: Awaitable[int]) -> int:
+        """Let the backing store sweep, with no local copy kept from before it or during it."""
         self._swept()
         self._sweeping += 1
         try:
-            return await cast("SweepingStore", self._store).sweep(prefix)
+            return await sweep
         finally:
             self._sweeping -= 1
             self._swept()

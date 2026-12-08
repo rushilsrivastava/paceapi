@@ -11,7 +11,11 @@ from redis.asyncio import Redis, RedisCluster
 from paceapi.stores._redis_cache import RedisCache, reads_as
 from paceapi.stores.caching import CacheStore, LockingStore
 from paceapi.stores.redis import RedisStore
-from tests.stores.cache_conformance import CacheStoreContract, SweepingStoreContract
+from tests.stores.cache_conformance import (
+    CacheStoreContract,
+    SelectiveSweepingStoreContract,
+    SweepingStoreContract,
+)
 from tests.stores.conftest import decoding
 from tests.stores.lock_conformance import LockingStoreContract
 from tests.stores.servers import (
@@ -25,7 +29,7 @@ from tests.stores.servers import (
 pytestmark = pytest.mark.anyio
 
 
-class TestRedisStore(CacheStoreContract, SweepingStoreContract):
+class TestRedisStore(CacheStoreContract, SweepingStoreContract, SelectiveSweepingStoreContract):
     @pytest.fixture
     def store(self, redis_client: Redis, prefix: str) -> CacheStore:
         return PrefixedCache(RedisStore(redis_client), prefix, redis_client)
@@ -34,7 +38,9 @@ class TestRedisStore(CacheStoreContract, SweepingStoreContract):
         await cast("PrefixedCache", store).forget(token)
 
 
-class TestRedisStoreOnACluster(CacheStoreContract, SweepingStoreContract):
+class TestRedisStoreOnACluster(
+    CacheStoreContract, SweepingStoreContract, SelectiveSweepingStoreContract
+):
     @pytest.fixture
     def store(self, cluster_client: RedisCluster, prefix: str) -> CacheStore:
         return PrefixedCache(RedisStore(cluster_client), prefix, cluster_client)
@@ -86,6 +92,24 @@ async def test_a_sweep_removes_thousands_under_a_prefix_and_nothing_else(
     assert await store.sweep(f"{{{prefix}}}:c:") == 2
     assert await redis_client.exists(token) == 1  # which a sweep of values leaves alone
     assert await store.sweep(f"{{{prefix}}}:x:") == 1
+
+
+async def test_a_sweep_of_what_is_picked_removes_it_in_batches_and_leaves_the_rest(
+    redis_client: Redis, prefix: str
+) -> None:
+    store = RedisStore(redis_client)
+    token = f"{{{prefix}}}:t"
+    for number in range(1203):
+        await store.write(
+            f"{{{prefix}}}:c:user:{number}", b"v", tokens=[token], seen=None, ttl=60.0, now=None
+        )
+
+    def odd(key: str) -> bool:
+        return int(key.rpartition(":")[2]) % 2 == 1
+
+    assert await store.sweep_if(f"{{{prefix}}}:c:user:", odd) == 601
+    assert await store.sweep_if(f"{{{prefix}}}:c:user:", odd) == 0
+    assert await store.sweep(f"{{{prefix}}}:c:user:") == 602
 
 
 async def test_on_a_cluster_tokens_in_other_slots_are_read_and_checked_all_the_same(

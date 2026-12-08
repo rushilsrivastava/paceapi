@@ -8,7 +8,7 @@ from typing import cast
 
 import pytest
 
-from paceapi.stores.caching import CacheStore, Entry, SweepingStore
+from paceapi.stores.caching import CacheStore, Entry, SelectiveSweepingStore, SweepingStore
 
 TOKENS = ["t", "t:user", "t:user:42"]
 
@@ -258,3 +258,35 @@ class SweepingStoreContract:
             name for name in names if (await store.read(name, ["t"], now=1000.0))[0] is not None
         ]
         assert left == ["c:users:1:a", "c:team:1:a", "x:c:user:1:a"]
+
+
+class SelectiveSweepingStoreContract:
+    """What a cache store that can sweep some of the values under a prefix must do."""
+
+    pytestmark = pytest.mark.anyio
+
+    async def test_a_sweep_removes_what_is_picked_under_a_prefix_and_nothing_else(
+        self, store: CacheStore
+    ) -> None:
+        picking = cast("SelectiveSweepingStore", store)
+        names = ("c:user:1:a", "c:user:1:b", "c:user:2:a", "c:users:1:b", "x:c:user:1:b")
+        for name in names:
+            await store.write(name, b"value", tokens=["t"], seen=None, ttl=60.0, now=1000.0)
+        asked: set[str] = set()
+
+        def ends_in_b(key: str) -> bool:
+            asked.add(key)
+            return key.endswith(":b")
+
+        assert await picking.sweep_if("c:user:", ends_in_b) == 1
+        assert asked == {
+            "c:user:1:a",
+            "c:user:1:b",
+            "c:user:2:a",
+        }  # and no key that is not under it
+        assert await picking.sweep_if("c:user:", ends_in_b) == 0
+        left = [
+            name for name in names if (await store.read(name, ["t"], now=1000.0))[0] is not None
+        ]
+        assert left == ["c:user:1:a", "c:user:2:a", "c:users:1:b", "x:c:user:1:b"]
+        assert await picking.sweep_if("c:", lambda key: True) == 3

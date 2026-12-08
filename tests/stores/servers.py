@@ -14,7 +14,13 @@ from urllib.parse import urlsplit
 from redis.asyncio import Redis, RedisCluster
 
 from paceapi.rates import Rate
-from paceapi.stores.caching import CacheStore, Entry, LockingStore, SweepingStore
+from paceapi.stores.caching import (
+    CacheStore,
+    Entry,
+    LockingStore,
+    SelectiveSweepingStore,
+    SweepingStore,
+)
 from paceapi.stores.limiting import Algorithm, Bucket, BucketState, Decision, LimiterStore
 
 SERVERS = {
@@ -193,6 +199,12 @@ class PrefixedCache:
 
     async def sweep(self, prefix: str) -> int:
         return await cast("SweepingStore", self._inner).sweep(self.key(prefix))
+
+    async def sweep_if(self, prefix: str, gone: Callable[[str], bool]) -> int:
+        mine = len(self.key(""))  # a key is asked about as the test named it
+        return await cast("SelectiveSweepingStore", self._inner).sweep_if(
+            self.key(prefix), lambda key: gone(key[mine:])
+        )
 
 
 class PrefixedLocks:

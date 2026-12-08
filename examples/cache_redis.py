@@ -40,6 +40,14 @@ def create_app(cache: Cache, greeting: str = "Hello") -> FastAPI:
 
         return await countries.get_or_set(code, look_up, type=str)
 
+    # --8<-- [start:after-rollout]
+    @app.post("/admin/purge-other-releases")
+    async def purge_other_releases() -> dict[str, int]:
+        # What the release before this one cached is never read again, and stays in the
+        # store until its time is up. Once every process runs this release, this removes it.
+        return {"removed": await cache.purge_other_releases()}
+
+    # --8<-- [end:after-rollout]
     return app
 
 

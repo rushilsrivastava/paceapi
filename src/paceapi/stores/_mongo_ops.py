@@ -9,7 +9,7 @@ import logging
 import math
 import random
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Final, Protocol, cast, final
 from uuid import uuid4
@@ -122,9 +122,18 @@ class MongoBackend(Protocol):
         ...
 
     async def sweep_batch(
-        self, lower: str, upper: str | None, *, after: str | None, limit: int
+        self,
+        lower: str,
+        upper: str | None,
+        *,
+        after: str | None,
+        limit: int,
+        gone: Callable[[str], bool] | None = None,
     ) -> tuple[int, str | None]:
-        """Delete up to `limit` cache entries after `after` in `[lower, upper)`."""
+        """Delete up to `limit` cache entries after `after` in `[lower, upper)`.
+
+        With `gone`, of those `limit` entries only the ones it picks.
+        """
         ...
 
     async def acquire_lock(
@@ -320,14 +329,14 @@ class MongoCache:
         expire_at = utc_after(time.time(), self._token_ttl)
         await self._backend.replace_token(token, uuid4().hex, expire_at)
 
-    async def sweep(self, prefix: str) -> int:
+    async def sweep(self, prefix: str, gone: Callable[[str], bool] | None = None) -> int:
         await self._backend.prepare()
         upper = prefix_upper(prefix)
         removed = 0
         after: str | None = None
         while True:
             deleted, after = await self._backend.sweep_batch(
-                prefix, upper, after=after, limit=_SWEEP_BATCH
+                prefix, upper, after=after, limit=_SWEEP_BATCH, gone=gone
             )
             removed += deleted
             if after is None:
