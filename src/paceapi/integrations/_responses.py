@@ -12,7 +12,7 @@ from typing import Final, cast
 
 from paceapi._headers import CREDENTIALS
 from paceapi._signatures import evaluated
-from paceapi.cache._checks import named, yes_or_no
+from paceapi.cache._checks import yes_or_no
 from paceapi.cache._declared import Entity, Key, chosen, keyed, one_entity
 from paceapi.cache._decorators import AsyncFunction, EndpointDecorator
 from paceapi.cache._handle import Handle
@@ -22,9 +22,11 @@ from paceapi.integrations._kept_responses import Said
 from paceapi.integrations._kept_route import KeptRoute
 from paceapi.integrations._response_options import (
     a_function,
+    a_resource,
     an_endpoint,
     header_names,
     methods_kept,
+    named_after,
     whole,
 )
 
@@ -34,7 +36,7 @@ _ROUTE: Final = "__pace_route__"
 
 def response(  # noqa: PLR0913 - each option is independent and keyword-only
     handle: Handle,
-    resource: str,
+    resource: str | None,
     *,
     entity: Entity | None,
     key: Key | None,
@@ -52,7 +54,7 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
         ValueError: If `client_ttl` is less than zero, `vary` names `*`,
             or `methods` names nothing.
     """
-    named("resource", resource)
+    given = None if resource is None else a_resource(resource)
     one_entity(handle, entity)
     varying, allowed = header_names(vary), methods_kept(methods, key)
     told = handle.backend.credentials
@@ -68,14 +70,14 @@ def response(  # noqa: PLR0913 - each option is independent and keyword-only
     # One response for everyone is nobody's own: who a request is from is not asked.
     asks = None if said.shared else handle.backend.caller
 
-    def decorate(given: object) -> AsyncFunction[..., object]:
-        endpoint = a_function(given)
+    def decorate(decorated: object) -> AsyncFunction[..., object]:
+        endpoint = a_function(decorated)
         owner: str = getattr(endpoint, "__name__", type(endpoint).__name__)
         own = evaluated(endpoint)
         an_endpoint(endpoint, own, owner)
         route = KeptRoute(
             handle,
-            resource,
+            named_after(endpoint) if given is None else given,
             endpoint,
             own,
             owner,

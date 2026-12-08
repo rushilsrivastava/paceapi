@@ -118,7 +118,7 @@ class Decorating:
 
     def response(  # noqa: PLR0913 - each option is independent and keyword-only
         self,
-        resource: str,
+        resource: str | None = None,
         *,
         entity: decorators.Entity | None = None,
         key: decorators.Key | None = None,
@@ -208,6 +208,13 @@ class Decorating:
         Args:
             resource: The resource the responses are stored under, for
                 [`invalidate`][paceapi.cache.namespace.Namespace.invalidate].
+                Defaults to the endpoint's name: `@users.response()` on
+                `async def preferences` stores them under `"preferences"`.
+                Renaming the endpoint then renames the resource. Two
+                endpoints with the same name in one namespace share a
+                resource, and are invalidated together. Their responses
+                are cached separately when their routes differ, because
+                the declared route is part of the cache key.
             entity: The entity the response is about, so that it can be
                 invalidated with that entity: the name of an endpoint
                 parameter, or a callable over endpoint parameters, as for
@@ -240,11 +247,14 @@ class Decorating:
 
         Raises:
             TypeError: If an option has the wrong type, no TTL is set
-                anywhere, `methods` lists a method with a body and there
-                is no `key`, `entity` names a parameter annotated with a
-                type that cannot be an entity (an entity is a `str`, an
-                `int` or a `UUID`), or the endpoint is a generator
-                function or a WebSocket endpoint.
+                anywhere, no `resource` is given and the endpoint has no
+                name of its own (a lambda, a `functools.partial`, a
+                method of a class-based view),
+                `methods` lists a method with a body and there is no
+                `key`, `entity` names a parameter annotated with a type
+                that cannot be an entity (an entity is a `str`, an `int`
+                or a `UUID`), or the endpoint is a generator function or
+                a WebSocket endpoint.
             ValueError: If a duration is out of range, `vary` lists `*` or
                 a value that is not a valid header name, or `methods` is
                 empty.
