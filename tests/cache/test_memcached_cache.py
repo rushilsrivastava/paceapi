@@ -184,7 +184,8 @@ async def test_the_memcached_example_app_works_end_to_end(
     monkeypatch.setattr(module, "make_store", test_make_store)
     before = module.limiter.store, module.cache.store
     async with (
-        module.lifespan(module.app),
+        # The app's own, as a server enters it: not the function, which it might not be given.
+        module.app.router.lifespan_context(module.app),
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app=module.app), base_url="http://app"
         ) as http,
