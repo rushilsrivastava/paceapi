@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.4.0](https://github.com/rushilsrivastava/paceapi/compare/v0.3.0...v0.4.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* send max-age with cached responses by default ([#116](https://github.com/rushilsrivastava/paceapi/issues/116))
+
+### Features
+
+* cache a route under its endpoint's name by default ([#108](https://github.com/rushilsrivastava/paceapi/issues/108)) ([c776500](https://github.com/rushilsrivastava/paceapi/commit/c776500d5e259bcc2ae4d4d90b948ba75f28a61207019deed2bb3dcd0deb138e))
+* send max-age with cached responses by default ([#116](https://github.com/rushilsrivastava/paceapi/issues/116)) ([7597db6](https://github.com/rushilsrivastava/paceapi/commit/7597db6653ef82ba9eb589777b8cb2ca384f22205e1124ad6880145b62281d82))
+* set a limiter's or cache's clock after it is created ([#109](https://github.com/rushilsrivastava/paceapi/issues/109)) ([3c92dfd](https://github.com/rushilsrivastava/paceapi/commit/3c92dfd6dbf91be959470d14a92794b277d8c9e8072d791029f324e3ec53370b))
+
+
+### Documentation
+
+* put the previous store back at shutdown in the startup example ([#111](https://github.com/rushilsrivastava/paceapi/issues/111)) ([ffef162](https://github.com/rushilsrivastava/paceapi/commit/ffef162f2ee2fa6bfbe41fade30069b7d8f15017470ad28123d0fd1895746999))
+
 ## [0.3.0](https://github.com/rushilsrivastava/paceapi/compare/v0.2.1...v0.3.0) (2026-12-08)
 
 
