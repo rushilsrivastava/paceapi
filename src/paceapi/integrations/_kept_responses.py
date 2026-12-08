@@ -92,19 +92,28 @@ class Said:
         unnamed = tuple(name for name in scheme_headers(request) if name not in told)
         return replace(self, unnamed=unnamed) if unnamed else self
 
-    def timed(self, request: HTTPConnection) -> bool:
+    def timed(self, request: HTTPConnection, *, signed: bool) -> bool:
         """Whether a client is told how long to keep a response to a request, untold.
 
-        A cache further on tells responses apart by the URL and by the
-        headers in `Vary`. Told a time for a response that something else
-        tells apart here, it would send one caller what was made for
-        another. An entity read from the path is in the URL. A `key=` is
-        not known to be, nor is an entity read from anything else. And a
-        response that is held further out is told a time there.
+        A response for one caller is kept by that caller's own cache and
+        by no other. One for anyone may be kept by a cache many callers
+        share, which tells responses apart by the URL and by the headers
+        in `Vary`. Told a time for a response that something else tells
+        apart here, it would send one caller what was made for another.
+        An entity read from the path is in the URL. A `key=` is not known
+        to be, nor is an entity read from anything else. And a response
+        that is held further out is told a time there.
+
+        Args:
+            request: The request.
+            signed: Whether the request said who it was from.
         """
-        if self.picked_by is None or request.scope.get(HELD):
+        if request.scope.get(HELD):
             return False
-        return all(name in request.path_params for name in self.picked_by)
+        if self.private or signed:
+            return True
+        seen = self.picked_by
+        return seen is not None and all(name in request.path_params for name in seen)
 
     def caller(self, request: HTTPConnection) -> Caller:
         """Who a request is from, unless that was seen to before the route."""

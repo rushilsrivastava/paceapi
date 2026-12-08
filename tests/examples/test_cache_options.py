@@ -908,7 +908,7 @@ def test_the_middleware_given_an_entity_keeps_responses_for_each_caller_it_names
         again = client.get("/usage", headers=acme)
         assert again.json()["customer"] == "acme"
         assert again.headers["cache-status"] == f"{HIT}; ttl=30"
-        assert again.headers["cache-control"] == "private"
+        assert again.headers["cache-control"] == "private, max-age=30"
         assert "X-API-Key" in again.headers["vary"]
         nobody = client.get("/usage")
         assert (nobody.status_code, nobody.headers["cache-status"]) == (401, BYPASSED)

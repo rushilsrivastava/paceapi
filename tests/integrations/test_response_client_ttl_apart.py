@@ -1,4 +1,4 @@
-"""Where a client is told no time untold: its cache could not tell the responses apart."""
+"""Where a client is told no time untold: a cache many share could not tell responses apart."""
 
 from typing import Annotated
 
@@ -13,7 +13,7 @@ from starlette.routing import Route
 from paceapi import Cache
 from paceapi.integrations.starlette import ResponseCacheMiddleware
 from paceapi.keys import RequestHeader
-from tests.integrations.responses import ADA, BY_HEADER, STORED, Kept
+from tests.integrations.responses import ADA, BY_HEADER, GRACE, STORED, CurrentUser, Kept, user_id
 
 A, B = {"Tenant": "a"}, {"Tenant": "b"}
 HIT = "paceapi; hit"
@@ -55,13 +55,36 @@ def test_a_route_with_a_key_tells_a_client_no_time_of_its_own() -> None:
         assert client.get("/settings", headers=B).json() == "settings of b"
 
 
-def test_a_signed_request_to_such_a_route_is_told_whose_the_response_is_and_no_time() -> None:
+def test_a_signed_request_to_such_a_route_is_told_a_time_for_its_caller_alone_keeps_it() -> None:
     kept = Kept(BY_HEADER)
     with TestClient(keyed(kept.cache)) as client:
-        assert client.get("/settings", headers={**ADA, **A}).headers["cache-control"] == "private"
+        hers = client.get("/settings", headers={**ADA, **A})
+        # No cache that many callers share may keep it: only her own, which is hers alone.
+        assert hers.headers["cache-control"] == "private, max-age=60"
+        kept.clock.advance(20)
         again = client.get("/settings", headers={**ADA, **A})
         assert again.headers["cache-status"].startswith(HIT)
-        assert again.headers["cache-control"] == "private"
+        assert again.headers["cache-control"] == "private, max-age=40"
+        assert "cache-control" not in client.get("/settings", headers=A).headers  # for anyone
+
+
+def test_a_callers_own_response_is_told_a_time_whatever_its_entity_is_read_from() -> None:
+    kept, app = Kept(BY_HEADER), FastAPI()
+
+    @app.get("/me")
+    @kept.users.response("profile", entity=user_id)
+    async def profile(user: CurrentUser) -> str:
+        return f"{user.name} {kept.called()}"
+
+    with TestClient(app) as client:
+        assert client.get("/me", headers=ADA).headers["cache-control"] == "private, max-age=60"
+        kept.clock.advance(15)
+        assert client.get("/me", headers=ADA).headers["cache-control"] == "private, max-age=45"
+        theirs = client.get("/me", headers=GRACE)
+        assert (theirs.json(), theirs.headers["cache-control"]) == (
+            "Grace 2",
+            "private, max-age=60",
+        )
 
 
 def test_a_time_that_is_given_is_told_whatever_tells_the_responses_apart() -> None:
@@ -144,17 +167,17 @@ def site(kept: Kept, *, client_ttl: float | None = None) -> Starlette:
     return Starlette(routes=[Route("/usage", usage)], middleware=[kept_by])
 
 
-def test_the_middleware_tells_no_time_for_what_its_key_tells_apart() -> None:
+def test_the_middleware_tells_a_time_for_what_is_one_callers_own() -> None:
     acme, globex = {"X-API-Key": "acme"}, {"X-API-Key": "globex"}
     kept = Kept()
     with TestClient(site(kept)) as client:
         made = client.get("/usage", headers=acme)
         assert made.headers["cache-status"] == STORED
-        # `Vary` need not name what the key reads: a client's cache is not left to guess.
-        assert made.headers["cache-control"] == "private"
+        assert made.headers["cache-control"] == "private, max-age=60"
+        kept.clock.advance(20)
         again = client.get("/usage", headers=acme)
         assert again.headers["cache-status"].startswith(HIT)
-        assert again.headers["cache-control"] == "private"
+        assert again.headers["cache-control"] == "private, max-age=40"
         assert client.get("/usage", headers=globex).text == "usage of globex 2"
     with TestClient(site(Kept(), client_ttl=30)) as client:
         assert client.get("/usage", headers=acme).headers["cache-control"] == "private, max-age=30"

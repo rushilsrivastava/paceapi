@@ -232,12 +232,12 @@ class Decorating:
                 namespace's, and then to the cache's. With none of the
                 three, a response is sent with the seconds it has left in
                 this cache, so that the recipient's copy expires when
-                this one does. That default is for a route whose
-                responses a recipient's cache can tell apart, by the URL
-                and the headers in `Vary`: a route with `key`, or with an
-                `entity` worked out from anything but path parameters, is
-                sent no `max-age` unless `client_ttl` is set, here, on
-                the namespace or on the cache.
+                this one does. A response that is not `private` is sent
+                no `max-age` by default on a route with `key`, or with an
+                `entity` worked out from anything but path parameters: a
+                cache that callers share tells responses apart by the URL
+                and the headers in `Vary` alone. Set `client_ttl`, here,
+                on the namespace or on the cache, to send one.
                 A recipient that has a copy does not see
                 an invalidation: pass `0`, which has it revalidate every
                 time, where a response must not be served after it is

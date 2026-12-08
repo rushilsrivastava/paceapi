@@ -255,7 +255,7 @@ def test_cache_middleware_keeps_what_is_for_anyone_in_front_and_what_is_someones
         hers = client.get("/basket", headers=ada)
         assert hers.json() == ["tea"]
         assert hers.headers["cache-status"] == "paceapi; hit; ttl=60, paceapi; fwd=bypass"
-        assert hers.headers["cache-control"] == "private"
+        assert hers.headers["cache-control"] == "private, max-age=60"
         assert client.get("/basket").status_code == 401
         assert db.reads.count("basket of ada") == 1
 
