@@ -36,6 +36,8 @@ class Hidden:
 
     Attributes:
         signature: What the wrapper says it takes.
+        added: The names of the parameters it takes that the endpoint
+            does not.
     """
 
     def __init__(
@@ -57,6 +59,7 @@ class Hidden:
         rest = [each for each in parameters if each.kind is inspect.Parameter.VAR_KEYWORD]
         first = [each for each in parameters if each.kind is not inspect.Parameter.VAR_KEYWORD]
         self.signature: inspect.Signature = own.replace(parameters=[*first, *added, *also, *rest])
+        self.added: frozenset[str] = frozenset(each.name for each in (*added, *also))
 
     def taken(
         self, args: Sequence[object], kwargs: dict[str, object]
