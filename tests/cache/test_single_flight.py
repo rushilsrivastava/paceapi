@@ -116,21 +116,50 @@ async def test_a_load_that_fails_fails_for_everyone_and_keeps_nothing() -> None:
     assert await users.get_or_set("profile", load) == {"load": 2, "name": "Ada"}
 
 
-async def test_the_first_caller_being_cancelled_leaves_the_others_the_value_and_it_is_kept() -> (
-    None
-):
+async def test_a_caller_being_cancelled_leaves_the_others_the_value_and_it_is_kept() -> None:
     users = Cache(clock=FrozenClock(), ttl=60).namespace("user")
     load = Loader()
     first = asyncio.create_task(users.get_or_set("profile", load))
     await started()
     others = [asyncio.create_task(users.get_or_set("profile", load)) for _ in range(2)]
     await started()
-    first.cancel()
+    others[0].cancel()
     await started()
     load.go.set()
-    assert await asyncio.gather(*others) == [{"load": 1, "name": "Ada"}] * 2
+    assert list(await asyncio.gather(first, others[1])) == [{"load": 1, "name": "Ada"}] * 2
     assert await users.get("profile") == {"load": 1, "name": "Ada"}
     assert load.begun == 1
+
+
+async def test_a_value_is_not_made_with_what_belonged_to_a_caller_that_has_gone() -> None:
+    # A request's database session is closed when the request is over. What was being
+    # loaded with it stops there, and whoever is waiting loads with their own.
+    users = Cache(clock=FrozenClock(), ttl=60).namespace("user")
+    begun, go = asyncio.Event(), asyncio.Event()
+    closed: list[str] = []
+
+    async def asking(name: str) -> object:
+        async def load() -> object:
+            begun.set()
+            await go.wait()
+            return {"with": name, "closed": name in closed}
+
+        try:
+            return await users.get_or_set("profile", load)
+        finally:
+            closed.append(name)  # as a dependency closes a session when its request is over
+
+    first = asyncio.create_task(asking("the first"))
+    await begun.wait()
+    others = [asyncio.create_task(asking(name)) for name in ("the second", "the third")]
+    await started()
+    first.cancel()
+    await started()
+    go.set()
+    one, other = await asyncio.gather(*others)
+    assert one == other
+    assert one in ({"with": "the second", "closed": False}, {"with": "the third", "closed": False})
+    assert await users.get("profile") == one
 
 
 async def test_when_every_caller_is_cancelled_nothing_is_loaded_or_kept() -> None:

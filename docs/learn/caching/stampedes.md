@@ -6,7 +6,7 @@ Prevent thundering herds on cache misses and serve warm responses without blocki
 
 `get_or_set` and `@ns.cached` coalesce concurrent misses for the same key within a process into a single loader execution. If the store cannot be read, or the cache is disabled, every caller runs the loader itself. `@ns.response` and `ResponseCacheMiddleware` are not single-flight: see [Response caching and stampedes](#response-caching-and-stampedes).
 
-The loader runs in a detached task so one caller disconnecting does not abort peers; it is only cancelled if *all* waiters disconnect. If the loader raises, nothing is cached and the exception propagates to all waiters.
+The loader that runs is the first caller's, in a task of its own. If that caller is cancelled (its client disconnects, a deadline fires), the loader is cancelled with it, and the caller does not continue until the loader has stopped. One of the waiting callers then runs its own loader for the rest. On a miss, a loader therefore never runs past the request it came from, and can use that request's resources, such as a database session. A waiting caller that is cancelled leaves the loader running for the others. If the loader raises, nothing is cached and the exception propagates to all waiters.
 
 ## Best-effort cross-process locks (`lock=True`)
 
