@@ -39,8 +39,9 @@ The first argument is the resource the responses are cached under: the name that
 ```
 
 - **Renaming the endpoint renames the resource:** Pass the resource explicitly on a route that is invalidated by name, or change the `invalidate` calls with the rename.
-- **Same name, same resource:** Two endpoints with the same name in one namespace are invalidated together. Their responses stay separate, because the route is part of the cache key.
-- **Endpoints without a name:** A lambda or a `functools.partial` has to be given a resource. Without one, decoration raises `TypeError`.
+- **Same name, same resource:** Two endpoints with the same name in one namespace are invalidated together. Their responses are cached separately when their routes differ, because the declared route is part of the cache key.
+- **The name is the function's `__name__`:** An endpoint wrapped by a decorator that does not use `functools.wraps` has the wrapper's name. Pass the resource explicitly there.
+- **Endpoints without a name of their own:** A lambda, a `functools.partial` and a method of a class-based view (every view's is `get`) have to be given a resource. Without one, decoration raises `TypeError`.
 - **Parentheses are required:** `@ns.response` without them raises `TypeError` at decoration time.
 
 `@ns.cached` and `ResponseCacheMiddleware` always take a resource.

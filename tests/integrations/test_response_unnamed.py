@@ -7,6 +7,9 @@ from typing import cast
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.endpoints import HTTPEndpoint
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse
 
 from tests.integrations.responses import Kept
 
@@ -99,6 +102,45 @@ def test_an_endpoint_with_no_name_of_its_own_has_to_be_given_a_resource(
     kept.pages.response("named")(nameless)  # given one, it is decorated as before
 
 
+class _Users(HTTPEndpoint):
+    async def get(self, request: Request) -> PlainTextResponse:
+        return PlainTextResponse("users")
+
+
+def test_a_method_has_to_be_given_a_resource_for_every_view_has_one_of_its_name() -> None:
+    kept = Kept()
+    with pytest.raises(TypeError, match=r"_Users\.get is a method.*Give response\(\) a resource"):
+        kept.pages.response()(_Users.get)
+    kept.pages.response("users")(_Users.get)  # given one, it is decorated as before
+
+
+def test_a_function_inside_a_method_is_named_as_any_other() -> None:
+    kept, app = Kept(), FastAPI()
+
+    class Routes:
+        def add(self) -> None:
+            @app.get("/inside")
+            @kept.pages.response()
+            async def inside() -> int:
+                return kept.called()
+
+    Routes().add()
+    with TestClient(app) as client:
+        assert client.get("/inside").json() == 1
+        assert client.get("/inside").json() == 1
+
+
+def test_an_endpoint_whose_name_is_blank_is_refused_when_it_is_decorated() -> None:
+    kept = Kept()
+
+    async def item() -> int:
+        return 1
+
+    item.__name__ = " "
+    with pytest.raises(ValueError, match="resource must not be empty"):
+        kept.pages.response()(item)
+
+
 def test_the_decorator_written_without_its_parentheses_says_how_to_write_it() -> None:
     kept = Kept()
 
@@ -107,6 +149,19 @@ def test_the_decorator_written_without_its_parentheses_says_how_to_write_it() ->
 
     with pytest.raises(TypeError, match=r"given the endpoint item\(\) itself.*@.*\.response\(\)"):
         kept.pages.response(cast("str", item))  # what @pages.response comes to
+
+
+def test_an_endpoint_with_no_name_given_as_the_resource_is_called_by_its_kind() -> None:
+    kept = Kept()
+    with pytest.raises(TypeError, match=r"given the endpoint partial\(\) itself"):
+        kept.pages.response(cast("str", functools.partial(_plain, 1)))
+
+
+def test_a_class_given_as_the_resource_is_not_told_to_add_parentheses() -> None:
+    kept = Kept()
+    # With them it would be refused again: response() does not go on a class.
+    with pytest.raises(TypeError, match="resource must be text; got <class"):
+        kept.pages.response(cast("str", _Users))
 
 
 def test_a_resource_that_is_not_text_is_still_refused() -> None:

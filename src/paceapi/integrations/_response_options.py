@@ -82,9 +82,11 @@ def a_resource(resource: object) -> str:
     Raises:
         TypeError: If it is not text. The endpoint itself is what the
             decorator comes to when it is written without its parentheses.
+            A class is told only that it is not text: with the
+            parentheses it would be refused again, as no function.
         ValueError: If it is empty or blank.
     """
-    if callable(resource):
+    if callable(resource) and not inspect.isclass(resource):
         name: str = getattr(resource, "__name__", type(resource).__name__)
         msg = (
             f"response() was given the endpoint {name}() itself, where a resource goes. "
@@ -98,13 +100,22 @@ def named_after(endpoint: object) -> str:
     """The resource of a route that was given none: the name of its endpoint.
 
     Raises:
-        TypeError: If the endpoint has no name of its own.
+        TypeError: If the endpoint has no name of its own, or is a method,
+            whose name every other view of its kind has as well.
     """
     name: object = getattr(endpoint, "__name__", None)
     if not isinstance(name, str) or name == "<lambda>":
         msg = (
             f"{endpoint!r} has no name of its own to keep its responses under, as a lambda "
             "and a functools.partial have not. Give response() a resource."
+        )
+        raise TypeError(msg)
+    qualified: str = getattr(endpoint, "__qualname__", name)
+    inside = qualified.rpartition(".")[0]
+    if inside and not inside.endswith("<locals>"):
+        msg = (
+            f"{qualified} is a method, and every view of its kind has one of that name: "
+            "their responses would all be kept as one resource. Give response() a resource."
         )
         raise TypeError(msg)
     return named("resource", name)

@@ -823,6 +823,9 @@ async def test_a_route_whose_responses_are_kept_takes_what_its_endpoint_took() -
     with pytest.raises(TypeError, match="settings was called without a request"):
         assert_type(await settings(1), _Profile)
     assert callable(users.response())
+    # Written without its parentheses, the decorator is given the endpoint as the resource.
+    with pytest.raises(TypeError, match="with its parentheses"):
+        users.response(settings)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
     assert_type(Cache(ttl=60, credentials=["Authorization", "X-API-Key"]), Cache)
     # Naming none leaves signed-in requests uncached: that is the default.
     assert_type(Cache(ttl=60, credentials=None), Cache)

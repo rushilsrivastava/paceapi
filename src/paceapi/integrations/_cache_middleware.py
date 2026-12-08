@@ -16,7 +16,7 @@ from paceapi.cache.namespace import Namespace
 from paceapi.integrations._callers import scheme_headers, signed_in_user
 from paceapi.integrations._held import Held, saying
 from paceapi.integrations._kept_responses import all_of, refused
-from paceapi.integrations._response_options import whole_bytes
+from paceapi.integrations._response_options import a_resource, whole_bytes
 from paceapi.integrations._responses import route_of
 from paceapi.integrations._routes import route_scope
 from paceapi.keys import Key, address_alone, not_read, resolve, takes_connection
@@ -183,7 +183,9 @@ class ResponseCacheMiddleware:
         # Checked here and by itself: text is a sequence of letters, each a name.
         varying = names_of_headers("vary", vary)
         kept = _a_namespace(namespace).response(
-            resource,
+            # Checked here: left out, it would be taken from an endpoint, and the
+            # middleware has none of the app's to take it from.
+            a_resource(resource),
             entity=None if entity is None else "whose",
             key=_asked_for,
             ttl=ttl,

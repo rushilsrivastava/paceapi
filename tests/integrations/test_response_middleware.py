@@ -380,6 +380,8 @@ def test_with_a_key_what_is_kept_is_invalidated_for_one_caller_or_for_all() -> N
         # And what is said to be wrong is what was given, not the credentials beside it.
         ({"vary": ["Accept Language"]}, r"vary must be .* names; got \['Accept Language'\]"),
         ({"resource": ""}, "resource"),
+        # The middleware has no endpoint of the app's to name its responses after.
+        ({"resource": None}, "resource must be text; got None"),
     ],
 )
 def test_options_that_make_no_sense_are_refused_when_the_app_is_built(
