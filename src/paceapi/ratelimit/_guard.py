@@ -97,8 +97,9 @@ class Guard:
 
         The fallback stays, and what is known of it.
         """
-        self._store = store
         self._first = self._watched(store, fallback=False)
+        # Only now: a store that could not be watched is not the one a later clock is given.
+        self._store = store
         # A store in memory is not timed, and a request that asks only such stores
         # needs nowhere of its own to note a time.
         self._timed = self._first.timed or (self._second is not None and self._second.timed)

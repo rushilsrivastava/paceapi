@@ -1,6 +1,7 @@
 """A limiter given its clock after it was made, as a test gives one made at import."""
 
 import re
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -11,6 +12,7 @@ from tests.ratelimit.failing import Switchable, failing, hit, left_alone
 
 if TYPE_CHECKING:
     from paceapi.clock import Clock
+    from paceapi.stores.limiting import LimiterStore
 
 pytestmark = pytest.mark.anyio
 
@@ -53,8 +55,9 @@ NOT_A_CLOCK = "clock must be a clock, as FrozenClock is; "
     ("given", "says"),
     [
         (FrozenClock, "clock must be an instance, not a class; write FrozenClock()."),
-        (object(), f"{NOT_A_CLOCK}object has no now."),
-        (0.0, f"{NOT_A_CLOCK}float has no now."),
+        (object(), f"{NOT_A_CLOCK}object has no now() to call."),
+        (0.0, f"{NOT_A_CLOCK}float has no now() to call."),
+        (SimpleNamespace(now=5.0), f"{NOT_A_CLOCK}SimpleNamespace has no now() to call."),
     ],
 )
 async def test_a_limiter_refuses_to_be_given_what_is_not_a_clock(given: object, says: str) -> None:
@@ -104,3 +107,52 @@ async def test_the_fallback_is_kept_and_timed_by_the_clock_given_later() -> None
     (third,) = await hit(limiter, 1, "1/minute")
     assert third.allowed
     assert down.calls >= 1
+
+
+async def test_a_clock_given_after_a_store_counts_in_that_store() -> None:
+    limiter, store = Limiter(), Switchable()
+    limiter.store = store
+    limiter.clock = FrozenClock()
+    await hit(limiter, 1)
+    assert store.calls == 1
+
+
+async def test_what_the_fallback_did_by_the_last_clock_is_not_held_against_it() -> None:
+    fallback = Switchable()
+    fallback.down = True
+    limiter, _, _, _ = failing(fallback=fallback)
+    await left_alone(limiter)
+    asked = fallback.calls
+    await hit(limiter, 1)
+    assert fallback.calls == asked  # resting, as the store before it is
+    limiter.clock = FrozenClock()
+    await hit(limiter, 1)
+    assert fallback.calls == asked + 1  # asked at once: its rest was by another clock
+
+
+class NoTurnYet(Switchable):
+    """A store that cannot say whether its calls wait in line until its client is made."""
+
+    ready = False
+
+    @property
+    def turn(self) -> object:
+        if not self.ready:
+            msg = "no pool yet"
+            raise RuntimeError(msg)
+        raise AttributeError  # and its calls do not wait in line, once it can say
+
+
+async def test_a_store_that_was_refused_is_not_asked_when_a_clock_is_given() -> None:
+    limiter = Limiter()
+    before, refused = limiter.store, NoTurnYet()
+    with pytest.raises(RuntimeError, match="no pool yet"):
+        limiter.store = cast("LimiterStore", refused)
+    clock = FrozenClock()
+    limiter.clock = clock  # the refused store is not asked again whether its calls wait
+    assert limiter.clock is clock
+    refused.ready = True
+    limiter.clock = FrozenClock()
+    await hit(limiter, 1)
+    assert limiter.store is before
+    assert refused.calls == 0  # nor counted in, now that it could be

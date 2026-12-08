@@ -7,7 +7,7 @@ def a_clock(clock: object) -> None:
     `None` is no clock, and is taken: the store then uses its own.
 
     Raises:
-        TypeError: If it is a class, or has no `now`.
+        TypeError: If it is a class, or has no `now` to call.
     """
     if clock is None:
         return
@@ -15,5 +15,6 @@ def a_clock(clock: object) -> None:
         msg = f"clock must be an instance, not a class; write {clock.__name__}()."
         raise TypeError(msg)
     if not callable(getattr(clock, "now", None)):
-        msg = f"clock must be a clock, as FrozenClock is; {type(clock).__name__} has no now."
+        has = type(clock).__name__
+        msg = f"clock must be a clock, as FrozenClock is; {has} has no now() to call."
         raise TypeError(msg)

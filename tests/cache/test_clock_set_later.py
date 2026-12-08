@@ -1,6 +1,7 @@
 """A cache given its clock after it was made, as a test gives one made at import."""
 
 import re
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -55,8 +56,9 @@ NOT_A_CLOCK = "clock must be a clock, as FrozenClock is; "
     ("given", "says"),
     [
         (FrozenClock, "clock must be an instance, not a class; write FrozenClock()."),
-        (object(), f"{NOT_A_CLOCK}object has no now."),
-        (0.0, f"{NOT_A_CLOCK}float has no now."),
+        (object(), f"{NOT_A_CLOCK}object has no now() to call."),
+        (0.0, f"{NOT_A_CLOCK}float has no now() to call."),
+        (SimpleNamespace(now=5.0), f"{NOT_A_CLOCK}SimpleNamespace has no now() to call."),
     ],
 )
 async def test_a_cache_refuses_to_be_given_what_is_not_a_clock(given: object, says: str) -> None:

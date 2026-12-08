@@ -107,11 +107,11 @@ class Limiter:
             `Retry-After` on a denial.
 
     Raises:
-        TypeError: If `store`, `fallback` or `algorithm` is a class instead
-            of an instance, or is not a store or an algorithm at all,
-            `header_style` is neither a header style nor `None`, an
-            observer's methods are async, a timeout is not a number, or
-            `enabled` is not `True` or `False`.
+        TypeError: If `store`, `fallback`, `algorithm` or `clock` is a class
+            instead of an instance, or is not a store, an algorithm or a
+            clock at all, `header_style` is neither a header style nor
+            `None`, an observer's methods are async, a timeout is not a
+            number, or `enabled` is not `True` or `False`.
         ValueError: If `on_store_error` is not one of the three policies,
             or a timeout is not greater than zero and finite.
 
@@ -473,7 +473,8 @@ class Limiter:
         Counts in the store were made by the previous clock, so set a new
         [`store`][paceapi.ratelimit.limiter.Limiter.store] with it. The
         failures of the store and of the `fallback` are forgotten: each
-        is called on the next request.
+        is called on the next request. The `fallback` cannot be set
+        later, so what it counted by the previous clock stays in it.
 
         Raises:
             TypeError: If it is set to a class instead of an instance, or
@@ -485,8 +486,8 @@ class Limiter:
     @clock.setter
     def clock(self, clock: Clock | None) -> None:
         a_clock(clock)
-        self._clock = clock
         self._guard.keep_time_by(clock)
+        self._clock = clock
 
     def _may_wait(self) -> bool:
         # A store in memory answers without waiting, so nothing can come between a
