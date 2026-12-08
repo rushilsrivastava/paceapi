@@ -422,6 +422,32 @@ def test_a_response_key_tells_apart_what_the_path_and_the_query_do_not() -> None
     assert db.reads == ["shipping to NZ", "shipping to PT"]
 
 
+def test_a_route_given_no_resource_is_cached_under_its_endpoints_name() -> None:
+    db, app = Database(), FastAPI()
+    pages = Cache().namespace("page", ttl=60)
+
+    # --8<-- [start:response-unnamed]
+    # No resource is given, so the responses are cached under "products", the
+    # endpoint's name.
+    @app.get("/products")
+    @pages.response()
+    async def products() -> list[str]:
+        return await db.products()
+
+    @app.post("/products/restock")
+    @pages.invalidates("products")
+    async def restock() -> None:
+        """Changes what `products` returns, so what was cached of it is invalidated."""
+
+    # --8<-- [end:response-unnamed]
+    with TestClient(app) as client:
+        assert client.get("/products").json() == ["tea", "cups"]
+        assert client.get("/products").headers["cache-status"].startswith(HIT)
+        client.post("/products/restock")
+        assert client.get("/products").headers["cache-status"] == "paceapi; fwd=miss; stored"
+    assert db.reads == ["products", "products"]
+
+
 def test_a_shared_route_keeps_one_response_for_every_caller_it_lets_in() -> None:
     db, app = Database(), FastAPI()
     pages = Cache().namespace("page", ttl=60)

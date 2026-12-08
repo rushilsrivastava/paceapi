@@ -30,6 +30,21 @@ Response keys are derived from the HTTP request, not arbitrary endpoint paramete
 --8<-- "tests/examples/test_cache_options.py:response-key"
 ```
 
+## Resource names
+
+The first argument is the resource the responses are cached under: the name that `ns.invalidate("name")` and `@ns.invalidates("name")` take. Without it, the resource is the endpoint's name:
+
+```python
+--8<-- "tests/examples/test_cache_options.py:response-unnamed"
+```
+
+- **Renaming the endpoint renames the resource:** Pass the resource explicitly on a route that is invalidated by name, or change the `invalidate` calls with the rename.
+- **Same name, same resource:** Two endpoints with the same name in one namespace are invalidated together. Their responses stay separate, because the route is part of the cache key.
+- **Endpoints without a name:** A lambda or a `functools.partial` has to be given a resource. Without one, decoration raises `TypeError`.
+- **Parentheses are required:** `@ns.response` without them raises `TypeError` at decoration time.
+
+`@ns.cached` and `ResponseCacheMiddleware` always take a resource.
+
 ## Per-caller and shared responses
 
 A cached response is never sent to a caller it was not made for. A request is signed in when it carries a credential header (`Authorization` or `Cookie`, unless the cache names others) or when Starlette's `AuthenticationMiddleware` has authenticated it. On a FastAPI route, a header that one of the route's [security schemes](#fastapi-security-schemes) reads is a credential header too.
