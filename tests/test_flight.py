@@ -5,6 +5,7 @@ import contextvars
 import gc
 import logging
 
+import anyio
 import pytest
 
 from paceapi._flight import Flight
@@ -95,13 +96,169 @@ async def test_a_caller_that_is_cancelled_leaves_the_others_their_result() -> No
     await started()
     others = [asyncio.create_task(flight.run("k", load)) for _ in range(2)]
     await started()
-    first.cancel()  # the one that began the load
+    others[0].cancel()  # one that is waiting for a load another caller began
     await started()
     assert load.cancelled == 0
     load.go.set()
-    assert await asyncio.gather(*others) == [("loaded", False)] * 2
+    assert await first == ("loaded", True)
+    assert await others[1] == ("loaded", False)
+    with pytest.raises(asyncio.CancelledError):
+        await others[0]
+
+
+async def test_a_load_goes_with_the_caller_that_began_it() -> None:
+    # What a caller loads with may be its own and gone when it is: a database session
+    # that is closed when its request is over. Whoever is still waiting loads again,
+    # with what is theirs.
+    flight: Flight[str, object] = Flight()
+    gone, theirs = Loader("the first caller's"), [Loader("another's"), Loader("another's")]
+    first = asyncio.create_task(flight.run("k", gone))
+    await started()
+    others = [asyncio.create_task(flight.run("k", load)) for load in theirs]
+    await started()
+    first.cancel()
+    await started()
+    assert gone.cancelled == 1
+    assert sorted(load.begun for load in theirs) == [0, 1]  # one of them loads, for both
+    assert len(flight) == 1
+    for load in theirs:
+        load.go.set()
+    results = await asyncio.gather(*others)
+    assert [value for value, _ in results] == ["another's"] * 2
+    assert sorted(began for _, began in results) == [False, True]
     with pytest.raises(asyncio.CancelledError):
         await first
+    await started()
+    assert len(flight) == 0
+
+
+async def test_a_load_has_stopped_before_the_caller_that_began_it_goes_on() -> None:
+    # What the caller does next may be to close what the load was using. A load takes a
+    # moment to stop: a query is told to, a transaction is rolled back.
+    flight: Flight[str, object] = Flight()
+    order: list[str] = []
+
+    async def load() -> object:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            order.append("the load has stopped")
+        return "never"
+
+    async def caller() -> object:
+        try:
+            return await flight.run("k", load)
+        finally:
+            order.append("its caller goes on")
+
+    asking = asyncio.create_task(caller())
+    await started()
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    assert order == ["the load has stopped", "its caller goes on"]
+    assert len(flight) == 0
+
+
+async def test_a_caller_cancelled_again_still_waits_for_its_load_to_stop() -> None:
+    # To be cancelled once more is no reason to go on: the load has still not stopped.
+    flight: Flight[str, object] = Flight()
+    order: list[str] = []
+    let_go = asyncio.Event()
+
+    async def load() -> object:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await let_go.wait()
+            order.append("the load has stopped")
+        return "never"
+
+    async def caller() -> object:
+        try:
+            return await flight.run("k", load)
+        finally:
+            order.append("its caller goes on")
+
+    asking = asyncio.create_task(caller())
+    await started()
+    for _ in range(3):
+        asking.cancel()
+        await started()
+    assert order == []
+    let_go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    assert order == ["the load has stopped", "its caller goes on"]
+    assert len(flight) == 0
+
+
+async def test_a_caller_cancelled_by_a_cancel_scope_waits_for_its_load_to_stop() -> None:
+    # Starlette cancels a request with an anyio cancel scope, which cancels a task again
+    # on every turn of the loop for as long as the task is waiting.
+    flight: Flight[str, object] = Flight()
+    order: list[str] = []
+
+    async def load() -> object:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.01)
+            order.append("the load has stopped")
+        return "never"
+
+    async def caller() -> None:
+        try:
+            await flight.run("k", load)
+        finally:
+            order.append("its caller goes on")
+
+    async with anyio.create_task_group() as requests:
+        requests.start_soon(caller)
+        await started()
+        requests.cancel_scope.cancel()
+    assert order == ["the load has stopped", "its caller goes on"]
+    assert len(flight) == 0
+
+
+async def test_whoever_was_waiting_does_not_wait_for_the_load_that_was_left_to_stop() -> None:
+    # Told to stop, a load can take a while to. Those who were waiting for it are with
+    # the one that one of them began, and so is whoever asks in the meantime.
+    flight: Flight[str, object] = Flight()
+    winding_up, let_go = asyncio.Event(), asyncio.Event()
+
+    async def slow_to_stop() -> object:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            winding_up.set()
+            await asyncio.shield(let_go.wait())
+        return "never"
+
+    theirs = Loader("another's")
+    first = asyncio.create_task(flight.run("k", slow_to_stop))
+    await started()
+    others = [asyncio.create_task(flight.run("k", theirs)) for _ in range(2)]
+    await started()
+    first.cancel()
+    await asyncio.wait_for(winding_up.wait(), 5)
+    await started()
+    assert theirs.begun == 1
+    assert len(flight) == 1
+    late = asyncio.create_task(flight.run("k", theirs))
+    await started()
+    theirs.go.set()
+    results = await asyncio.wait_for(asyncio.gather(*others, late), 5)
+    assert [value for value, _ in results] == ["another's"] * 3
+    assert theirs.begun == 1
+    assert not first.done()  # the caller that began it is there until it has stopped
+    let_go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await started()
+    assert len(flight) == 0
 
 
 async def test_when_everyone_is_cancelled_the_load_is_cancelled_too() -> None:
@@ -111,9 +268,11 @@ async def test_when_everyone_is_cancelled_the_load_is_cancelled_too() -> None:
     await started()
     for task in asking:
         task.cancel()
-    await asyncio.gather(*asking, return_exceptions=True)
+    ended = await asyncio.gather(*asking, return_exceptions=True)
+    assert [type(end) for end in ended] == [asyncio.CancelledError] * 3
     await started()
     assert load.cancelled == 1
+    assert load.begun == 1  # and nobody who was cancelled loads again
     assert len(flight) == 0
     load.go.set()
     assert await flight.run("k", load) == ("loaded", True)  # and the key is free again
