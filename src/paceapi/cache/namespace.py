@@ -165,10 +165,12 @@ class Namespace(Decorating):
                 moment: the others wait and receive its result. Callers
                 whose reads an invalidation lands between may each call
                 it. If the store cannot be read, or the cache is
-                disabled, each caller calls it itself. It runs
-                in its own task, which is cancelled when no caller is
-                still waiting for it. If it raises, nothing is stored and
-                the error propagates to every caller that waited.
+                disabled, each caller calls it itself. It runs in its
+                own task for the first of those callers. If that caller
+                is cancelled, the task is cancelled with it, and one of
+                the callers still waiting calls `make` again. If it
+                raises, nothing is stored and the error propagates to
+                every caller that waited.
             ttl: The TTL in seconds for a value that was computed.
             type: The type `make` returns, which the value is stored and
                 returned as.
