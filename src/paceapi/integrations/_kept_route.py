@@ -36,7 +36,7 @@ from paceapi.integrations._kept_responses import (
     without_a_body,
 )
 from paceapi.integrations._response_options import SAFE
-from paceapi.integrations._routes import route_kept
+from paceapi.integrations._routes import query_asked, route_kept
 from paceapi.integrations._unkept import Refused, Unkept
 
 _NOT_MODIFIED: Final = 304
@@ -337,17 +337,23 @@ class KeptRoute:
     def _told_by(self, request: Request, given: dict[str, object], who: Caller) -> str:
         """What tells one kept response of a route from another, in a few characters.
 
-        The request's path parameters, its query with the names in order,
-        and the headers the route says its response depends on. Unless the
+        The request's path parameters, what the route reads of its query
+        with the names in order, and the headers the route says its
+        response depends on. Unless the
         route's responses are shared, also who the request is from: each
         caller's are kept apart, and so are those of requests that are
         from nobody. Then what `key=` picks from the
         endpoint's arguments, and nothing else of them: a session or a
         client among them never reaches the key.
         """
+        read = query_asked(request)
+        asked = request.query_params.multi_items()
+        if read is not None:
+            # What no one declares is handed to no one: it asks for nothing else.
+            asked = [pair for pair in asked if pair[0] in read]
         told: list[object] = [
             sorted((name, str(value)) for name, value in request.path_params.items()),
-            sorted(request.query_params.multi_items(), key=lambda pair: pair[0]),
+            sorted(asked, key=lambda pair: pair[0]),
             [request.headers.getlist(name) for name in self._said.varying],
             None if self._said.shared else who.apart,
         ]

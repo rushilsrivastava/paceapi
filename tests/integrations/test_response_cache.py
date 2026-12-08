@@ -1,7 +1,9 @@
 """A route's response, kept by `@ns.response`: what is kept, for whom, and under what."""
 
+from typing import Annotated
+
 import pytest
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Query
 from fastapi.testclient import TestClient
 
 from paceapi.observe import CacheEvent
@@ -187,7 +189,11 @@ def test_a_response_is_told_by_its_route_its_path_and_its_query() -> None:
 
     @router.get("/items/{item_id}")
     @kept.pages.response("item")
-    async def item(item_id: int, q: str | None = None, tag: list[str] | None = None) -> int:
+    async def item(
+        item_id: int,
+        q: str | None = None,
+        tag: Annotated[list[str] | None, Query()] = None,
+    ) -> int:
         return kept.called()
 
     @router.get("/other/{item_id}")

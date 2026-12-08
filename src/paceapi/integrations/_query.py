@@ -1,0 +1,121 @@
+"""Which of a request's query parameters a FastAPI route reads.
+
+FastAPI hands an endpoint and its dependencies the query parameters they
+declare, and nothing else of the query. A parameter that none of them
+declares cannot change what the endpoint makes, so a response is not kept
+again for each value of it: `?utm_source=mail` on a route that declares no
+such parameter asks for the response that is kept already.
+
+That holds while nothing takes the request itself. An endpoint or a
+dependency that does may read any of the query, and then the whole query
+tells one response from another, as it does for a route that is not
+FastAPI's.
+
+This module needs FastAPI. Nothing in paceapi imports it until a request
+has matched a route of FastAPI's.
+"""
+
+from collections.abc import Callable, Mapping
+from typing import cast, get_args
+
+from fastapi.dependencies.utils import get_dependant
+from fastapi.openapi.models import APIKey, APIKeyIn
+from fastapi.security.base import SecurityBase
+from pydantic import BaseModel
+
+from paceapi.integrations._caller_key import CALLER
+from paceapi.integrations._hidden import REQUEST
+
+
+def query_read(dependant: object, provider: object) -> frozenset[str] | None:
+    """The query parameters that a route's endpoint and its dependencies read.
+
+    Args:
+        dependant: What FastAPI made of the route's dependencies: its own,
+            its routers' and the app's, and whatever those depend on.
+        provider: What holds the route's `dependency_overrides`, which is
+            the app, or `None`. What an app put in a dependency's place
+            is what runs, and what is read.
+
+    Returns:
+        The parameters' names, as a request gives them. `None` where any
+        of the query may be read: the endpoint or a dependency takes the
+        request or the connection, a security scheme is of a class that
+        is not FastAPI's, or a parameter is a model or is read under names
+        that cannot be told here.
+    """
+    put: object = getattr(provider, "dependency_overrides", None)
+    overrides: Mapping[object, object] = (
+        cast("Mapping[object, object]", put) if isinstance(put, Mapping) else {}
+    )
+    names: set[str] = set()
+    left: list[object] = [dependant]
+    while left:
+        each = left.pop()
+        call: object = getattr(each, "call", None)
+        if each is not dependant and _own(each, call):
+            continue
+        if overrides and call in overrides:
+            call = overrides[call]
+            if not isinstance(call, SecurityBase):
+                each = get_dependant(path="", call=cast("Callable[..., object]", call))
+        if isinstance(call, SecurityBase):
+            if not type(call).__module__.startswith("fastapi."):
+                return None
+            names.update(_in_query(call))
+            continue
+        read = _read_by(each)
+        if read is None:
+            return None
+        names.update(read)
+        left.extend(cast("list[object]", getattr(each, "dependencies", [])))
+    return frozenset(names)
+
+
+def _own(each: object, call: object) -> bool:
+    """Whether a dependency is one paceapi asked for, or one of its own classes.
+
+    The caller key a cache was given is asked for under a name of
+    paceapi's, and a limit is an object of paceapi's. Either may take the
+    request, and what it reads is not what the endpoint makes: who a
+    caller is tells responses apart by itself, and a limit refuses or
+    lets through.
+    """
+    return getattr(each, "name", None) == CALLER or type(call).__module__.startswith("paceapi.")
+
+
+def _in_query(scheme: SecurityBase) -> tuple[str, ...]:
+    """The query parameter one of FastAPI's schemes reads: only a key that is in the query."""
+    model: object = getattr(scheme, "model", None)
+    return (model.name,) if isinstance(model, APIKey) and model.in_ == APIKeyIn.query else ()
+
+
+def _read_by(each: object) -> set[str] | None:
+    """The query parameters one endpoint or dependency declares, or `None` for any of them."""
+    taken = (
+        getattr(each, "request_param_name", None),
+        getattr(each, "http_connection_param_name", None),
+    )
+    # The request the wrapper of an endpoint asks for is not the endpoint's to read.
+    if any(name is not None and name != REQUEST for name in taken):
+        return None
+    names: set[str] = set()
+    for field in cast("list[object]", getattr(each, "query_params", [])):
+        info: object = getattr(field, "field_info", None)
+        if _holds_model(getattr(info, "annotation", None)):
+            # A model may allow parameters it does not name, or read them before it checks.
+            return None
+        also: object = getattr(info, "validation_alias", None)
+        if also is not None and not isinstance(also, str):
+            return None
+        names.update(
+            name for name in (getattr(field, "alias", None), also) if isinstance(name, str)
+        )
+    return names
+
+
+def _holds_model(annotation: object) -> bool:
+    """Whether a parameter's type is a model, or has one in it, as `Filters | None` has."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return True
+    return any(_holds_model(each) for each in get_args(annotation))

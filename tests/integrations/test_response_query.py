@@ -1,0 +1,285 @@
+"""What of a request's query tells one kept response from another: what the route reads of it."""
+
+from collections.abc import Callable
+from typing import Annotated
+
+import pytest
+from fastapi import Depends, FastAPI, Header, Query, Request, Security
+from fastapi.security import APIKeyQuery, HTTPBearer
+from fastapi.security.base import SecurityBase
+from fastapi.testclient import TestClient
+from pydantic import AliasChoices, BaseModel
+from starlette.applications import Starlette
+from starlette.requests import HTTPConnection
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from paceapi import Limiter
+from tests.integrations.responses import STORED, Kept
+
+HIT = "paceapi; hit"
+
+
+def paging(page: int = 1, per: Annotated[int, Query(alias="perPage")] = 10) -> tuple[int, int]:
+    return page, per
+
+
+Paging = Annotated[tuple[int, int], Depends(paging)]
+
+
+def kept_for(client: TestClient, *asked: str) -> list[bool]:
+    """Whether each of some requests, in turn, was answered with what was kept already."""
+    return [client.get(path).headers["cache-status"].startswith(HIT) for path in asked]
+
+
+def test_a_parameter_the_route_does_not_declare_makes_no_new_response() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/products")
+    @kept.pages.response()
+    async def products(page: int = 1) -> dict[str, int]:
+        return {"page": page, "made": kept.called()}
+
+    with TestClient(app) as client:
+        first = client.get("/products")
+        assert first.headers["cache-status"] == STORED
+        for junk in ("?utm_source=a", "?utm_source=b&x=1", "?x=2"):
+            again = client.get(f"/products{junk}")
+            assert again.headers["cache-status"].startswith(HIT)
+            assert again.json() == first.json()
+        second = client.get("/products?page=2&utm_source=a")
+        assert (second.json()["page"], second.headers["cache-status"]) == (2, STORED)
+        assert client.get("/products?x=1&page=2").json() == second.json()
+    assert kept.calls == 2
+
+
+def test_what_a_dependency_declares_is_read_as_what_the_endpoint_declares_is() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/items")
+    @kept.pages.response()
+    async def items(paged: Paging, sort: str = "name") -> list[object]:
+        return [*paged, sort, kept.called()]
+
+    with TestClient(app) as client:
+        assert kept_for(client, "/items", "/items?perPage=5", "/items?sort=price") == [False] * 3
+        assert kept_for(client, "/items?per=5", "/items?perPage=5&ref=mail") == [True, True]
+        assert client.get("/items?perPage=5").json()[:3] == [1, 5, "name"]
+    assert kept.calls == 3
+
+
+def test_a_parameter_given_more_than_once_is_told_by_every_value_in_order() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/tagged")
+    @kept.pages.response()
+    async def tagged(tag: Annotated[list[str], Query()]) -> list[str]:
+        kept.called()
+        return tag
+
+    with TestClient(app) as client:
+        asked = ("/tagged?tag=a&tag=b", "/tagged?tag=b&tag=a", "/tagged?tag=a&x=1&tag=b")
+        assert kept_for(client, *asked) == [False, False, True]
+
+
+def raw(request: Request) -> str | None:
+    return request.query_params.get("sort")
+
+
+def connected(connection: HTTPConnection) -> str | None:
+    return connection.query_params.get("sort")
+
+
+def test_an_endpoint_that_takes_the_request_is_told_by_the_whole_query() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/raw")
+    @kept.pages.response()
+    async def page(request: Request, page: int = 1) -> list[object]:
+        return [page, request.query_params.get("sort")]
+
+    with TestClient(app) as client:
+        assert client.get("/raw?sort=a").json() == [1, "a"]
+        assert client.get("/raw?sort=b").json() == [1, "b"]
+        assert kept_for(client, "/raw?sort=a", "/raw?sort=a&utm=1") == [True, False]
+
+
+@pytest.mark.parametrize("reads", [raw, connected])
+def test_a_dependency_that_takes_the_request_does_the_same(
+    reads: Callable[..., str | None],
+) -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/sorted")
+    @kept.pages.response()
+    async def page(sort: Annotated[str | None, Depends(reads)]) -> str | None:
+        return sort
+
+    with TestClient(app) as client:
+        assert client.get("/sorted?sort=a").json() == "a"
+        assert client.get("/sorted?sort=b").json() == "b"
+
+
+def test_fastapis_own_security_schemes_read_what_they_say_they_read() -> None:
+    kept, app = Kept(), FastAPI()
+    key, bearer = APIKeyQuery(name="api_key", auto_error=False), HTTPBearer(auto_error=False)
+
+    @app.get("/keyed")
+    @kept.pages.response()
+    async def keyed(given: Annotated[str | None, Security(key)]) -> str | None:
+        return given
+
+    @app.get("/open", dependencies=[Depends(bearer)])
+    @kept.pages.response()
+    async def opened() -> int:
+        return kept.called()
+
+    with TestClient(app) as client:
+        assert client.get("/keyed?api_key=one").json() == "one"
+        assert client.get("/keyed?api_key=two").json() == "two"  # the key is in the query
+        assert kept_for(client, "/keyed?api_key=one&utm=1") == [True]
+        # A scheme of FastAPI's takes the request to read a header, and no more of it.
+        assert kept_for(client, "/open", "/open?utm=1") == [False, True]
+
+
+class OwnScheme(SecurityBase):
+    """A scheme of an app's own: what it reads of a request is not known."""
+
+    def __init__(self) -> None:
+        self.model = HTTPBearer().model
+        self.scheme_name = "own"
+
+    async def __call__(self, request: Request) -> str | None:
+        return request.query_params.get("token")
+
+
+def test_a_scheme_of_an_apps_own_may_read_anything() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/own")
+    @kept.pages.response(shared=True)
+    async def own(token: Annotated[str | None, Security(OwnScheme())]) -> str | None:
+        return token
+
+    with TestClient(app) as client:
+        assert client.get("/own?token=a").json() == "a"
+        assert client.get("/own?token=b").json() == "b"
+
+
+def by_header(request: Request, x_user: Annotated[str | None, Header()] = None) -> str | None:
+    """Who a request is from, worked out by FastAPI: it takes the request as well."""
+    return x_user if request.method == "GET" else None
+
+
+def test_what_paceapi_asks_for_itself_is_not_the_endpoint_reading_the_request() -> None:
+    kept, app, limiter = Kept(caller=by_header), FastAPI(), Limiter()
+
+    @app.get("/limited", dependencies=[Depends(limiter.limit("100/minute"))])
+    @kept.pages.response()
+    async def limited() -> int:
+        return kept.called()
+
+    with TestClient(app) as client:
+        # The limit takes the connection and the caller key the request: neither is the
+        # endpoint's, and nothing either reads reaches what the endpoint makes.
+        assert kept_for(client, "/limited", "/limited?utm=1") == [False, True]
+        hers = {"X-User": "ada"}
+        assert client.get("/limited?utm=1", headers=hers).headers["cache-status"] == STORED
+        assert client.get("/limited?utm=2", headers=hers).headers["cache-status"].startswith(HIT)
+
+
+class Filters(BaseModel):
+    q: str | None = None
+
+
+def test_a_model_of_query_parameters_is_told_by_the_whole_query() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/search")
+    @kept.pages.response()
+    async def search(filters: Annotated[Filters, Query()]) -> str | None:
+        return filters.q
+
+    with TestClient(app) as client:
+        # A model may allow parameters it does not name, or read them before it is checked.
+        assert kept_for(client, "/search?q=a", "/search?q=a&utm=1", "/search?q=a") == [
+            False,
+            False,
+            True,
+        ]
+
+
+def test_a_name_a_parameter_is_also_read_under_counts_and_one_that_is_not_text_is_unknown() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/named")
+    @kept.pages.response()
+    async def named(size: Annotated[int, Query(validation_alias="pageSize")] = 10) -> int:
+        kept.called()
+        return size
+
+    @app.get("/either")
+    @kept.pages.response()
+    async def either(
+        size: Annotated[int, Query(validation_alias=AliasChoices("size", "s"))] = 10,
+    ) -> int:
+        return size
+
+    with TestClient(app) as client:
+        named_ones = ("/named?pageSize=5", "/named?pageSize=6", "/named?pageSize=5&utm=1")
+        assert kept_for(client, *named_ones) == [False, False, True]
+        assert kept_for(client, "/either?s=5", "/either?s=5&utm=1") == [False, False]
+
+
+def test_what_an_app_put_in_place_of_a_dependency_is_what_is_read() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/items")
+    @kept.pages.response()
+    async def items(paged: Paging) -> list[int]:
+        return [*paged]
+
+    def other(limit: int = 3) -> tuple[int, int]:
+        return 1, limit
+
+    def reading(request: Request) -> tuple[int, int]:
+        return 1, int(request.query_params.get("n", "0"))
+
+    with TestClient(app) as client:
+        app.dependency_overrides[paging] = other
+        assert client.get("/items?limit=4").json() == [1, 4]
+        assert client.get("/items?limit=5").json() == [1, 5]
+        assert kept_for(client, "/items?limit=4&page=9") == [True]  # `page` is read no more
+        app.dependency_overrides[paging] = reading
+        assert client.get("/items?n=1").json() == [1, 1]
+        assert client.get("/items?n=2").json() == [1, 2]
+
+
+def test_a_scheme_put_in_place_of_a_dependency_reads_what_it_says_it_reads() -> None:
+    kept, app = Kept(), FastAPI()
+
+    def nobody() -> str | None:
+        return None
+
+    @app.get("/who")
+    @kept.pages.response()
+    async def who(given: Annotated[str | None, Depends(nobody)]) -> str | None:
+        return given
+
+    app.dependency_overrides[nobody] = APIKeyQuery(name="token", auto_error=False)
+    with TestClient(app) as client:
+        assert client.get("/who?token=a").json() == "a"
+        assert client.get("/who?token=b").json() == "b"
+        assert kept_for(client, "/who?token=a&utm=1") == [True]
+
+
+def test_a_route_that_is_not_fastapis_is_told_by_the_whole_query() -> None:
+    kept = Kept()
+
+    @kept.pages.response("hello")
+    async def hello(request: Request) -> JSONResponse:
+        return JSONResponse(request.query_params.get("name"))
+
+    with TestClient(Starlette(routes=[Route("/hello", hello)])) as client:
+        assert client.get("/hello?name=ada").json() == "ada"
+        assert client.get("/hello?name=grace").json() == "grace"

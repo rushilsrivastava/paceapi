@@ -19,7 +19,7 @@ On plain Starlette endpoints without FastAPI dependencies, place any auth decora
 Response keys are derived from the HTTP request, not arbitrary endpoint parameters (so DB sessions or clients never pollute keys):
 
 - HTTP method, declared route template, and the declared host of every `Host` route the request's host matches
-- Path parameters and normalized query parameters (order-independent)
+- Path parameters, and the [query parameters the route declares](#query-parameters) (order-independent)
 - Request headers listed in `vary=`
 - For a signed-in request, the values of the credential headers and the Starlette user's identity and scopes, unless the route is `shared=True`. For a caller that [`Cache(caller=)`](#one-copy-per-user) names, the name and the scopes instead
 - Additional dependency values explicitly named via `key=`
@@ -31,6 +31,19 @@ A `Host` route is found through the `routes` of the app's routers and mounts. On
 ```python
 --8<-- "tests/examples/test_cache_options.py:response-key"
 ```
+
+## Query parameters
+
+On a FastAPI route, the key holds only the query parameters that the endpoint and its dependencies declare, under the name a request gives each one (its alias, if it has one). Every other parameter is left out of the key: `?utm_source=mail` is served the response cached for the URL without it, and a caller cannot add entries to the store by adding parameters.
+
+The whole query string is in the key where paceapi cannot tell what is read:
+
+- The endpoint or one of its dependencies takes the `Request` or an `HTTPConnection`.
+- A query parameter is a Pydantic model, or has a `validation_alias` that is not a string.
+- A security scheme is of a class of your own. The schemes in `fastapi.security` are known: `APIKeyQuery` reads the parameter it names, and the others read no part of the query.
+- The route is a plain Starlette route, or the response is cached by [`ResponseCacheMiddleware`](#app-wide-response-cache-middleware).
+
+A query parameter that is read anywhere else, such as in a middleware that sets a context variable, is not in the key. Declare it on the endpoint.
 
 ## Resource names
 
