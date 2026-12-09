@@ -1,8 +1,10 @@
 """A header a FastAPI security scheme reads says who a request is from, told of it or not."""
 
+import functools
 import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Annotated
 
 import pytest
@@ -21,6 +23,7 @@ from starlette.authentication import AuthCredentials, AuthenticationBackend, Bas
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import HTTPConnection, Request
 
+from paceapi.integrations._security import headers_read
 from paceapi.integrations.starlette import ResponseCacheMiddleware
 from tests.integrations.responses import ADA, BY_HEADER, BYPASSED, MADE, STORED, Kept, said
 from tests.integrations.test_response_callers import Member
@@ -36,6 +39,12 @@ type Scheme = Callable[..., object]
 def key_of(key: Annotated[str, Depends(KEY)]) -> str:
     """Who a request is from, as an app's own dependency finds out: by the scheme."""
     return key
+
+
+@functools.wraps(KEY)
+async def traced_key(request: Request) -> str | None:
+    """The scheme as an app wraps one, to log or to time it."""
+    return await KEY(request)
 
 
 def a_site(kept: Kept, security: Scheme = KEY, *, where: str = "route") -> FastAPI:
@@ -76,6 +85,26 @@ def test_what_was_made_for_one_api_key_is_not_sent_to_another(where: str) -> Non
     assert said(answer) == ["private"]
     # A browser two keys were used in is told what the response was answered by.
     assert "x-api-key" in said(answer, "vary")
+
+
+def test_a_scheme_says_who_a_request_is_from_through_what_wraps_it() -> None:
+    kept = Kept()
+    with TestClient(a_site(kept, traced_key)) as client:
+        assert made(client, A, B, A) == [1, 2, 3]
+        assert said(client.get("/me", headers=B)) == ["private"]
+    told = Kept(credentials=[*BY_HEADER, "X-API-Key"])
+    with TestClient(a_site(told, traced_key)) as client:
+        assert made(client, A, B, A, B) == [1, 2, 1, 2]
+    # FastAPI finds a scheme through a partial as well, where it can call one.
+    partly = SimpleNamespace(call=functools.partial(functools.partial(KEY)), dependencies=[])
+    assert headers_read(partly, None) == ("x-api-key",)
+
+    # However many times over, and in whichever order.
+    @functools.wraps(functools.partial(traced_key))
+    async def twice(request: Request) -> str | None:
+        return await KEY(request)
+
+    assert headers_read(SimpleNamespace(call=twice, dependencies=[]), None) == ("x-api-key",)
 
 
 def test_a_cache_told_of_the_header_keeps_each_keys_own() -> None:
@@ -239,7 +268,9 @@ def current_key() -> str:
     raise NotImplementedError
 
 
-@pytest.mark.parametrize("real", [key_of, KEY], ids=["a dependency", "the scheme"])
+@pytest.mark.parametrize(
+    "real", [key_of, KEY, traced_key], ids=["a dependency", "the scheme", "the scheme, wrapped"]
+)
 def test_a_scheme_put_in_place_of_a_dependency_says_who_a_request_is_from(real: Scheme) -> None:
     kept, app = Kept(), FastAPI()
     app.dependency_overrides[current_key] = real

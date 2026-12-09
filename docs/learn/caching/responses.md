@@ -164,7 +164,7 @@ Two things change for a caller the key names:
 
 ### FastAPI security schemes
 
-A security scheme from `fastapi.security` (`APIKeyHeader`, `APIKeyCookie`, `HTTPBearer`, `HTTPBasic`, `OAuth2PasswordBearer`, ...) reads a caller's credentials from a request header. paceapi finds the schemes among a route's dependencies, including those of its routers and of the app and those put in place with `dependency_overrides`, and treats the header each one reads as a credential header on that route, whether or not `credentials=` lists it:
+A security scheme from `fastapi.security` (`APIKeyHeader`, `APIKeyCookie`, `HTTPBearer`, `HTTPBasic`, `OAuth2PasswordBearer`, ...) reads a caller's credentials from a request header. paceapi finds the schemes among a route's dependencies, including those of its routers and of the app, those put in place with `dependency_overrides` and those wrapped with `functools.partial` or `functools.wraps`, and treats the header each one reads as a credential header on that route, whether or not `credentials=` lists it:
 
 - **Listed in `credentials=`:** each caller gets a cached copy, as above.
 - **Not listed:** a request that carries the header is not cached. The endpoint runs, the response is sent `Cache-Control: private` with the header in `Vary`, and a warning names the header once per route. A request without the header (on a route where the scheme is optional) is cached as usual. The exception is a request that Starlette's `AuthenticationMiddleware` has authenticated as a user with an `identity`: it is cached per user as [above](#per-caller-and-shared-responses), and the header's value is part of the key.

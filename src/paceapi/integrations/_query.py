@@ -19,15 +19,14 @@ This module needs FastAPI. Nothing in paceapi imports it until a request
 has matched a route of FastAPI's.
 """
 
-import inspect
 from collections.abc import Callable, Mapping
-from functools import partial
 from typing import cast, get_args
 
 from fastapi.dependencies.utils import get_dependant
 from fastapi.openapi.models import APIKey, APIKeyIn
-from fastapi.security.base import SecurityBase
 from pydantic import BaseModel
+
+from paceapi.integrations._security import scheme_of
 
 # What FastAPI records of an endpoint or a dependency, under the names it records it.
 _RECORDED = ("call", "name", "query_params", "dependencies")
@@ -118,17 +117,10 @@ def _in_query(call: object) -> tuple[str, ...]:
     """The query parameter a dependency reads as a security scheme: a key that is in the query.
 
     FastAPI's `APIKeyQuery` declares no parameter. It reads the one its
-    model names off the request, and so does a class made from it. A
-    scheme is one through a `functools.partial` and through what
-    `functools.wraps` wrapped it in, however many times over: what wraps
-    a scheme calls it, and so reads what the scheme reads.
+    model names off the request, and so does a class made from it,
+    wrapped or not.
     """
-    scheme, under = call, None
-    while under is not scheme:
-        while isinstance(scheme, partial):
-            scheme = scheme.func
-        under, scheme = scheme, inspect.unwrap(cast("Callable[..., object]", scheme))
-    model: object = getattr(scheme, "model", None) if isinstance(scheme, SecurityBase) else None
+    model: object = getattr(scheme_of(call), "model", None)
     return (model.name,) if isinstance(model, APIKey) and model.in_ == APIKeyIn.query else ()
 
 
