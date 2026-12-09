@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.0](https://github.com/rushilsrivastava/paceapi/compare/v0.5.0...v0.6.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* key a route on its declared query parameters even if it takes the request ([#128](https://github.com/rushilsrivastava/paceapi/issues/128))
+
+### Features
+
+* key a route on its declared query parameters even if it takes the request ([#128](https://github.com/rushilsrivastava/paceapi/issues/128)) ([ff772f4](https://github.com/rushilsrivastava/paceapi/commit/ff772f4c7a5a52346fcb8fd6a0223be03a2bc55283b64364eb19da54aa7405c5))
+
+
+### Bug Fixes
+
+* know a security scheme through what wraps it ([#130](https://github.com/rushilsrivastava/paceapi/issues/130)) ([ae428fc](https://github.com/rushilsrivastava/paceapi/commit/ae428fc38a1b6f5ff110706bd5526bcb9f669b9d8b15c56b10d3ddf141cda5c0))
+
 ## [0.5.0](https://github.com/rushilsrivastava/paceapi/compare/v0.4.0...v0.5.0) (2026-12-08)
 
 
