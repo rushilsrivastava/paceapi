@@ -249,14 +249,25 @@ def test_a_scheme_is_read_through_what_wraps_it() -> None:
     async def traced(request: Request) -> str | None:
         return await key(request)
 
+    @functools.wraps(functools.partial(traced))
+    async def twice(request: Request) -> str | None:
+        return await key(request)
+
     @app.get("/traced")
     @kept.pages.response()
     async def traced_page(given: Annotated[str | None, Security(traced)]) -> str | None:
         return given
 
+    @app.get("/twice")
+    @kept.pages.response()
+    async def twice_page(given: Annotated[str | None, Security(twice)]) -> str | None:
+        return given
+
     with TestClient(app) as client:
         assert [client.get(f"/traced?api_key={of}").json() for of in "ab"] == ["a", "b"]
         assert kept_for(client, "/traced?api_key=a&utm=1") == [True]
+        # However many times over, and in whichever order.
+        assert [client.get(f"/twice?api_key={of}").json() for of in "ab"] == ["a", "b"]
     # FastAPI finds a scheme through a partial as well, where it can call one.
     partly = recorded(call=functools.partial(functools.partial(key)))
     assert query_read(partly, None, frozenset()) == frozenset({"q", "api_key"})

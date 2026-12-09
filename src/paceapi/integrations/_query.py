@@ -120,11 +120,14 @@ def _in_query(call: object) -> tuple[str, ...]:
     FastAPI's `APIKeyQuery` declares no parameter. It reads the one its
     model names off the request, and so does a class made from it. A
     scheme is one through a `functools.partial` and through what
-    `functools.wraps` wrapped it in, as FastAPI finds it.
+    `functools.wraps` wrapped it in, however many times over: what wraps
+    a scheme calls it, and so reads what the scheme reads.
     """
-    while isinstance(call, partial):
-        call = call.func
-    scheme: object = inspect.unwrap(cast("Callable[..., object]", call))
+    scheme, under = call, None
+    while under is not scheme:
+        while isinstance(scheme, partial):
+            scheme = scheme.func
+        under, scheme = scheme, inspect.unwrap(cast("Callable[..., object]", scheme))
     model: object = getattr(scheme, "model", None) if isinstance(scheme, SecurityBase) else None
     return (model.name,) if isinstance(model, APIKey) and model.in_ == APIKeyIn.query else ()
 
