@@ -9,7 +9,9 @@ This module needs FastAPI. Nothing in paceapi imports it until a request
 has matched a route of FastAPI's.
 """
 
+import inspect
 from collections.abc import Callable, Mapping
+from functools import partial
 from typing import cast
 
 from fastapi.dependencies.utils import get_dependant
@@ -47,10 +49,26 @@ def headers_read(dependant: object, provider: object) -> tuple[str, ...]:
                 if isinstance(call, SecurityBase)
                 else get_dependant(path="", call=cast("Callable[..., object]", call))
             )
-        if isinstance(call, SecurityBase):
-            found.update(_read_by(call))
+        scheme = scheme_of(call)
+        if scheme is not None:
+            found.update(_read_by(scheme))
         left.extend(cast("list[object]", getattr(each, "dependencies", [])))
     return tuple(sorted(found))
+
+
+def scheme_of(call: object) -> SecurityBase | None:
+    """The security scheme a dependency is, or `None`.
+
+    A scheme is one through a `functools.partial` and through what
+    `functools.wraps` wrapped it in, however many times over: what wraps
+    a scheme calls it, and so reads what the scheme reads.
+    """
+    found, under = call, None
+    while under is not found:
+        while isinstance(found, partial):
+            found = found.func
+        under, found = found, inspect.unwrap(cast("Callable[..., object]", found))
+    return found if isinstance(found, SecurityBase) else None
 
 
 def _read_by(scheme: SecurityBase) -> tuple[str, ...]:
