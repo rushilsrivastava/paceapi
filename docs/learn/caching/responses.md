@@ -36,6 +36,8 @@ A `Host` route is found through the `routes` of the app's routers and mounts. On
 
 On a FastAPI route, the key holds only the query parameters that the endpoint and its dependencies declare, under the name a request gives each one (its alias, if it has one). Every other parameter is left out of the key: `?utm_source=mail` is served the response cached for the URL without it, and a caller cannot add entries to the store by adding parameters.
 
+A Pydantic model of query parameters (`filters: Annotated[Filters, Query()]`) declares what its fields name: the key holds the parameters read under each field's name and aliases.
+
 Taking the `Request` or an `HTTPConnection` changes nothing. A dependency that takes it to reach `request.app.state`, or a library that keeps it for later, leaves the key as it is.
 
 A parameter that is read without being declared is not in the key, and every value of it is served the same cached response. That covers `request.query_params.get("sort")` in an endpoint or a dependency, and a parameter read in a middleware. Declare it on the endpoint or on a dependency. Where the names are not known ahead of time, add the query string with `key=`:
@@ -50,7 +52,9 @@ A security scheme is read by what it says: `APIKeyQuery`, or a class made from i
 
 The whole query string is in the key where paceapi cannot tell what is declared:
 
-- A query parameter is a Pydantic model, or has a `validation_alias` that is not a string.
+- A model of query parameters can read parameters that its fields do not name: it sets `extra="allow"` or `extra="forbid"`, is a `RootModel`, defines `__init__`, or has a model validator with `mode="before"` or `mode="wrap"`. A model with `extra="forbid"` answers `422` to a request that carries any other parameter, and that response is not cached.
+- A query parameter's type has a model beside another type (`Filters | None`, `list[Filters]`).
+- A query parameter, or a field of a model of them, has a `validation_alias` that is not a string.
 - The app runs on Pydantic 1 and the route declares a query parameter.
 - The route is a plain Starlette route, or the response is cached by [`ResponseCacheMiddleware`](#app-wide-response-cache-middleware).
 

@@ -1,10 +1,11 @@
 """Which of a request's query parameters a FastAPI route declares.
 
 FastAPI hands an endpoint and its dependencies the query parameters they
-declare. Those tell one response of a route from another, and a parameter
-that none of them declares does not, so a response is not kept again for
-each value of it: `?utm_source=mail` on a route that declares no such
-parameter asks for the response that is kept already.
+declare, one by one or as the fields of a model. Those tell one response
+of a route from another, and a parameter that none of them declares does
+not, so a response is not kept again for each value of it:
+`?utm_source=mail` on a route that declares no such parameter asks for
+the response that is kept already.
 
 An endpoint or a dependency may take the request as well, to reach what
 an app keeps or to read a header. That changes nothing here: what the
@@ -133,20 +134,59 @@ def _read_by(each: object) -> set[str] | None:
         if not (isinstance(name, str) and hasattr(info, "annotation")):
             # Not as it is recorded with Pydantic 2: Pydantic 1 records no type here.
             return None
-        if _holds_model(getattr(info, "annotation", None)):
-            # A model may allow parameters it does not name, or read them before it checks.
+        annotation: object = getattr(info, "annotation", None)
+        model = _model(annotation)
+        if model is None and _holds_model(annotation):
+            # A model among other types, as `Filters | None` is: whether it is read as a
+            # model is for the FastAPI that reads it.
             return None
+        named = set[str]() if model is None else _named_by(model)
         also: object = getattr(info, "validation_alias", None)
+        if named is None or (also is not None and not isinstance(also, str)):
+            return None
+        names.update(named, {name}, () if also is None else {also})
+    return names
+
+
+def _named_by(model: type[BaseModel]) -> set[str] | None:
+    """The query parameters a model's fields name, or `None` where it may read others.
+
+    FastAPI hands a model every parameter of the query, and the model
+    takes the ones its fields name: under a field's name, its alias or
+    the alias it is checked under, whichever the model's settings and the
+    FastAPI in use make it. A model may read the rest as well, and then
+    any parameter can change what it makes: one that allows or forbids
+    what it does not name, one made from `RootModel`, one with an
+    `__init__` of its own, and one with a validator that runs before or
+    around the check of its fields.
+    """
+    early = (each.info.mode for each in model.__pydantic_decorators__.model_validators.values())
+    if (
+        model.model_config.get("extra") not in (None, "ignore")
+        or model.__pydantic_root_model__
+        or model.__pydantic_custom_init__
+        or any(mode != "after" for mode in early)
+    ):
+        return None
+    names: set[str] = set()
+    for name, info in model.model_fields.items():
+        also = info.validation_alias
         if also is not None and not isinstance(also, str):
             return None
-        names.add(name)
-        if also is not None:
-            names.add(also)
+        names.update({name}, () if info.alias is None else {info.alias})
+        names.update(() if also is None else {also})
     return names
+
+
+def _model(annotation: object) -> type[BaseModel] | None:
+    """The model a parameter's type is, if it is one and nothing else."""
+    return (
+        annotation if isinstance(annotation, type) and issubclass(annotation, BaseModel) else None
+    )
 
 
 def _holds_model(annotation: object) -> bool:
     """Whether a parameter's type is a model, or has one in it, as `Filters | None` has."""
-    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-        return True
-    return any(_holds_model(each) for each in get_args(annotation))
+    return _model(annotation) is not None or any(
+        _holds_model(each) for each in get_args(annotation)
+    )
