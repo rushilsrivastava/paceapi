@@ -147,11 +147,12 @@ class Decorating:
         - **Cache key:** Built from the request: its method, the route as
           it was declared, the path and query parameters, and the headers
           listed in `vary`. On a FastAPI route, the query parameters are
-          those the endpoint and its dependencies declare, and one that
-          none of them declares is left out. Where one of them takes the
-          request itself, and on a plain Starlette route, it is the whole
-          query string. The endpoint's other arguments are not part of
-          the key, so a session or a client among them is harmless.
+          those the endpoint and its dependencies declare. One that none
+          of them declares is left out, also where it is read off the
+          request: declare it, or add it with `key`. On a plain Starlette
+          route, it is the whole query string. The endpoint's other
+          arguments are not part of the key, so a session or a client
+          among them is harmless.
         - **Signed-in requests:** A request is signed in when it carries
           one of the cache's `credentials` headers (`Authorization` or
           `Cookie` when the cache names none), or when Starlette's

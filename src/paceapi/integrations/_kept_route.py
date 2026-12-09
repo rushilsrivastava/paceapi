@@ -337,7 +337,7 @@ class KeptRoute:
     def _told_by(self, request: Request, given: dict[str, object], who: Caller) -> str:
         """What tells one kept response of a route from another, in a few characters.
 
-        The request's path parameters, what the route reads of its query
+        The request's path parameters, what the route declares of its query
         with the names in order, and the headers the route says its
         response depends on. Unless the
         route's responses are shared, also who the request is from: each
@@ -349,7 +349,7 @@ class KeptRoute:
         read = query_asked(request, self.hidden.added)
         asked = request.query_params.multi_items()
         if read is not None:
-            # What no one declares is handed to no one: it asks for nothing else.
+            # What no one declares tells no response from another.
             asked = [pair for pair in asked if pair[0] in read]
         told: list[object] = [
             sorted((name, str(value)) for name, value in request.path_params.items()),

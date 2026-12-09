@@ -422,6 +422,28 @@ def test_a_response_key_tells_apart_what_the_path_and_the_query_do_not() -> None
     assert db.reads == ["shipping to NZ", "shipping to PT"]
 
 
+def test_a_route_that_reads_the_query_off_the_request_adds_the_query_to_its_key() -> None:
+    app = FastAPI()
+    pages = Cache().namespace("page", ttl=60)
+
+    # --8<-- [start:response-key-query]
+    # The filters are whatever the request carries, so no parameter is declared.
+    # `key=` adds the whole query string to the cache key.
+    def query_string(request: Request) -> str:
+        return request.url.query
+
+    @app.get("/search")
+    @pages.response("search", key=query_string)
+    async def search(request: Request) -> dict[str, str]:
+        return dict(request.query_params)
+
+    # --8<-- [end:response-key-query]
+    with TestClient(app) as client:
+        assert client.get("/search?colour=red").json() == {"colour": "red"}
+        assert client.get("/search?colour=blue").json() == {"colour": "blue"}  # not red's
+        assert client.get("/search?colour=red").headers["cache-status"].startswith(HIT)
+
+
 def test_a_route_given_no_resource_is_cached_under_its_endpoints_name() -> None:
     db, app = Database(), FastAPI()
     pages = Cache().namespace("page", ttl=60)
