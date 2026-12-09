@@ -237,5 +237,10 @@ exclude_also = [
     "^\\s*\\.\\.\\.$", # protocol method bodies
 ]
 
+[tool.typos.default]
+# The changelog links each change to its commit, and a short hash is not a word:
+# `daa9360` is no misspelling of "data".
+extend-ignore-re = ['\[[0-9a-f]{7}\]\(https://github\.com/']
+
 [tool.typos.files]
 extend-exclude = ["uv.lock"]
