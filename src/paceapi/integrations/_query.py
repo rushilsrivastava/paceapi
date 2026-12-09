@@ -52,9 +52,10 @@ def query_read(dependant: object, provider: object, added: frozenset[str]) -> fr
 
     Returns:
         The parameters' names, as a request gives them. `None` where
-        they cannot be told: a parameter is a model or is read under
-        names that cannot be told here, or the route is not recorded as
-        the FastAPI and the Pydantic this was written for record it.
+        they cannot be told: a parameter is a model that may read more
+        than its fields name, or is read under names that cannot be
+        told here, or the route is not recorded as the FastAPI and the
+        Pydantic this was written for record it.
     """
     put: object = getattr(provider, "dependency_overrides", None)
     overrides: Mapping[object, object] = (
@@ -140,6 +141,9 @@ def _read_by(each: object) -> set[str] | None:
             # A model among other types, as `Filters | None` is: whether it is read as a
             # model is for the FastAPI that reads it.
             return None
+        if model is not None and getattr(info, "metadata", None):
+            # A validator beside `Query()` is handed the whole query before the model is.
+            return None
         named = set[str]() if model is None else _named_by(model)
         also: object = getattr(info, "validation_alias", None)
         if named is None or (also is not None and not isinstance(also, str)):
@@ -154,19 +158,11 @@ def _named_by(model: type[BaseModel]) -> set[str] | None:
     FastAPI hands a model every parameter of the query, and the model
     takes the ones its fields name: under a field's name, its alias or
     the alias it is checked under, whichever the model's settings and the
-    FastAPI in use make it. A model may read the rest as well, and then
-    any parameter can change what it makes: one that allows or forbids
-    what it does not name, one made from `RootModel`, one with an
-    `__init__` of its own, and one with a validator that runs before or
-    around the check of its fields.
+    FastAPI in use make it. A model that allows or forbids what it does
+    not name is changed by any parameter, and so may one that is not
+    plain, as `_plain` has it.
     """
-    early = (each.info.mode for each in model.__pydantic_decorators__.model_validators.values())
-    if (
-        model.model_config.get("extra") not in (None, "ignore")
-        or model.__pydantic_root_model__
-        or model.__pydantic_custom_init__
-        or any(mode != "after" for mode in early)
-    ):
+    if model.model_config.get("extra") not in (None, "ignore") or not _plain(model):
         return None
     names: set[str] = set()
     for name, info in model.model_fields.items():
@@ -176,6 +172,39 @@ def _named_by(model: type[BaseModel]) -> set[str] | None:
         names.update({name}, () if info.alias is None else {info.alias})
         names.update(() if also is None else {also})
     return names
+
+
+# What Pydantic puts around a model that is still handed its fields and nothing else: the
+# types its fields refer to more than once, and a validator that runs once it is made.
+_AROUND = ("definitions", "function-after")
+
+
+def _plain(model: type[BaseModel]) -> bool:
+    """Whether a model is made of its fields' values and no code of its own sees the rest.
+
+    Told by the core schema Pydantic built for the model, which is where
+    everything that runs before or around the check of its fields shows:
+    a model validator in either mode, one of Pydantic 1's, an `__init__`
+    or a core schema of its own, and a `RootModel`, which is not made of
+    fields. Only the plain shape counts, so a way to see the rest that
+    this does not know of is not taken for plain.
+
+    A model that is not built yet, as one that names a type from further
+    down its module is not, records neither its schema nor its aliases,
+    and is not plain until it is.
+    """
+    if not model.__pydantic_complete__:
+        return False
+    made = cast("Mapping[str, object]", model.__pydantic_core_schema__)
+    while made.get("type") in _AROUND:
+        made = cast("Mapping[str, object]", made["schema"])
+    of_fields: object = made.get("schema")
+    return (
+        made.get("type") == "model"
+        and not made.get("custom_init")
+        and isinstance(of_fields, Mapping)
+        and cast("Mapping[str, object]", of_fields).get("type") == "model-fields"
+    )
 
 
 def _model(annotation: object) -> type[BaseModel] | None:
