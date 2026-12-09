@@ -5,12 +5,24 @@ from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
 from typing import Annotated, cast
 
+import pydantic
 import pytest
 from fastapi import Depends, FastAPI, Header, Query, Request, Response, Security
 from fastapi.security import APIKeyQuery, HTTPBearer
 from fastapi.security.base import SecurityBase
 from fastapi.testclient import TestClient
-from pydantic import AliasChoices, BaseModel
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    GetCoreSchemaHandler,
+    PydanticDeprecatedSince20,
+    RootModel,
+    model_validator,
+)
+from pydantic_core import CoreSchema, core_schema
 from starlette.applications import Starlette
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
@@ -398,9 +410,14 @@ def test_a_route_that_is_not_recorded_as_expected_is_told_by_the_whole_query(
 
 class Filters(BaseModel):
     q: str | None = None
+    sort_by: str = "name"
 
 
-def test_a_model_of_query_parameters_is_told_by_the_whole_query() -> None:
+def filtered(filters: Annotated[Filters, Query()]) -> Filters:
+    return filters
+
+
+def test_a_model_of_query_parameters_is_told_by_what_its_fields_name() -> None:
     kept, app = Kept(), FastAPI()
 
     @app.get("/search")
@@ -408,13 +425,202 @@ def test_a_model_of_query_parameters_is_told_by_the_whole_query() -> None:
     async def search(filters: Annotated[Filters, Query()]) -> str | None:
         return filters.q
 
+    @app.get("/under")
+    @kept.pages.response()
+    async def under(filters: Annotated[Filters, Depends(filtered)], page: int = 1) -> str:
+        return f"{filters.q} on {page}"
+
     with TestClient(app) as client:
-        # A model may allow parameters it does not name, or read them before it is checked.
-        assert kept_for(client, "/search?q=a", "/search?q=a&utm=1", "/search?q=a") == [
-            False,
-            False,
-            True,
-        ]
+        asked = ("/search?q=a", "/search?q=a&utm=1", "/search?q=b", "/search?utm=1&q=b")
+        assert kept_for(client, *asked) == [False, True, False, True]
+        assert client.get("/search?q=a&utm=2").json() == "a"
+        # A model of a dependency's, beside a parameter of the endpoint's.
+        asked = ("/under?q=a", "/under?q=a&utm=1", "/under?q=a&page=2", "/under?q=b&page=2")
+        assert kept_for(client, *asked) == [False, True, False, False]
+
+
+class Titled(BaseModel):
+    model_config = ConfigDict(alias_generator=str.title)
+
+    per_page: int = 10
+    cursor: Annotated[str | None, Field(validation_alias="after")] = None
+
+
+def a_model(model: object, *beside: object) -> SimpleNamespace:
+    """What FastAPI records of an endpoint whose query parameters are a model's.
+
+    Args:
+        model: The parameter's type.
+        *beside: What is written beside `Query()` in the parameter's `Annotated`.
+    """
+    told = SimpleNamespace(annotation=model, validation_alias=None, metadata=list(beside))
+    return recorded(query_params=[SimpleNamespace(alias="filters", field_info=told)])
+
+
+def test_a_field_of_a_model_is_read_under_its_name_and_under_what_it_is_also_called() -> None:
+    # Which of them a request may use is for the model and for the FastAPI that reads it.
+    read = query_read(a_model(Filters), None, frozenset())
+    assert read == frozenset({"filters", "q", "sort_by"})
+    read = query_read(a_model(Titled), None, frozenset())
+    assert read == frozenset({"filters", "per_page", "Per_Page", "cursor", "Cursor", "after"})
+
+
+class Open(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    q: str | None = None
+
+
+class Shut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    q: str | None = None
+
+
+class Renamed(BaseModel):
+    q: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def once_called_query(cls, given: dict[str, object]) -> dict[str, object]:
+        return {"q": given.get("query"), **given}
+
+
+class Around(BaseModel):
+    q: str | None = None
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def once_called_query(
+        cls, given: dict[str, object], check: Callable[[dict[str, object]], "Around"]
+    ) -> "Around":
+        return check({"q": given.get("query"), **given})
+
+
+class Built(BaseModel):
+    q: str | None = None
+
+    def __init__(self, **given: object) -> None:
+        super().__init__(**{"q": given.get("query"), **given})
+
+
+class Checked(Filters):
+    @model_validator(mode="after")
+    def sorted_by_something(self) -> "Checked":
+        assert self.sort_by
+        return self
+
+
+class Anything(RootModel[dict[str, str]]):
+    pass
+
+
+def once_called_query(given: dict[str, object]) -> dict[str, object]:
+    return {"q": given.get("query"), **given}
+
+
+class OwnSchema(BaseModel):
+    q: str | None = None
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: type[BaseModel], handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        return core_schema.no_info_before_validator_function(once_called_query, handler(source))
+
+
+class Unfinished(BaseModel):
+    model_config = ConfigDict(alias_generator=str.title)
+
+    # A name from further down the module: the model is not made until it is first used,
+    # and until then nothing records what its fields are also called.
+    then_by: "Later | None" = None
+
+
+class Later(BaseModel):
+    pass
+
+
+def checked_the_old_way() -> type[BaseModel]:
+    """A model with a validator of Pydantic 1's, which Pydantic 2 still runs."""
+    with pytest.warns(PydanticDeprecatedSince20):
+
+        class Old(BaseModel):
+            q: str | None = None
+
+            # Pydantic 1's, on purpose: Pydantic 2 runs it, and hands it the whole query.
+            @pydantic.root_validator(pre=True)  # pyright: ignore[reportDeprecated]  # ty: ignore[deprecated]
+            def renamed(cls, given: dict[str, object]) -> dict[str, object]:  # noqa: N805
+                return once_called_query(given)
+
+    return Old
+
+
+class Either(BaseModel):
+    q: Annotated[str | None, Field(validation_alias=AliasChoices("q", "query"))] = None
+
+
+@pytest.mark.parametrize(
+    "model",
+    [Open, Shut, Renamed, Around, Built, Anything, OwnSchema, Either, BaseModel, Filters | None],
+    ids=str,
+)
+def test_a_model_that_may_read_what_it_does_not_name_is_told_by_the_whole_query(
+    model: object,
+) -> None:
+    assert query_read(a_model(model), None, frozenset()) is None
+    # A validator that runs once the fields are checked is handed nothing but the fields.
+    assert query_read(a_model(Checked), None, frozenset()) is not None
+
+
+def test_a_model_is_told_by_the_whole_query_wherever_it_is_handed_more_than_its_fields() -> None:
+    assert query_read(a_model(checked_the_old_way()), None, frozenset()) is None
+    # A validator beside `Query()` is handed the whole query before the model is.
+    beside = a_model(Filters, BeforeValidator(once_called_query))
+    assert query_read(beside, None, frozenset()) is None
+    assert not Unfinished.__pydantic_complete__
+    assert query_read(a_model(Unfinished), None, frozenset()) is None
+    # Two fields of one type, which Pydantic records once and refers to twice.
+    assert query_read(a_model(Twice), None, frozenset()) == frozenset({"filters", "a", "b"})
+
+
+class Twice(BaseModel):
+    a: Later | None = None
+    b: Later | None = None
+
+
+def test_a_model_is_not_kept_from_a_parameter_it_reads_without_naming() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/open")
+    @kept.pages.response()
+    async def opened(filters: Annotated[Open, Query()]) -> dict[str, object]:
+        return filters.model_dump()
+
+    @app.get("/renamed")
+    @kept.pages.response()
+    async def renamed(filters: Annotated[Renamed, Query()]) -> str | None:
+        return filters.q
+
+    @app.get("/shut")
+    @kept.pages.response()
+    async def shut(filters: Annotated[Shut, Query()]) -> str | None:
+        return filters.q
+
+    @app.get("/beside")
+    @kept.pages.response()
+    async def beside(
+        filters: Annotated[Filters, BeforeValidator(once_called_query), Query()],
+    ) -> str | None:
+        return filters.q
+
+    with TestClient(app) as client:
+        assert [client.get(f"/beside?query={of}").json() for of in "ab"] == ["a", "b"]
+        assert [client.get(f"/open?q=a&tag={of}").json()["tag"] for of in "xy"] == ["x", "y"]
+        assert [client.get(f"/renamed?query={of}").json() for of in "ab"] == ["a", "b"]
+        # A model that refuses what it does not name refuses it of every request.
+        assert client.get("/shut?q=a").status_code == 200
+        assert client.get("/shut?q=a&utm=1").status_code == 422
 
 
 def test_a_name_a_parameter_is_also_read_under_counts_and_one_that_is_not_text_is_unknown() -> None:
