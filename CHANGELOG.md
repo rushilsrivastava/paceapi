@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.0](https://github.com/rushilsrivastava/paceapi/compare/v0.6.0...v0.7.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* key a route on the fields of its query parameter model ([#132](https://github.com/rushilsrivastava/paceapi/issues/132))
+
+### Features
+
+* key a route on the fields of its query parameter model ([#132](https://github.com/rushilsrivastava/paceapi/issues/132)) ([daa9360](https://github.com/rushilsrivastava/paceapi/commit/daa9360617407bcac7a8d3ae594c6c9af4e1723b0fd8f312444ef55c53905e7f))
+
 ## [0.6.0](https://github.com/rushilsrivastava/paceapi/compare/v0.5.0...v0.6.0) (2026-12-09)
 
 
