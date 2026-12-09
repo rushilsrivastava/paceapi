@@ -1,11 +1,11 @@
 """What of a request's query tells one kept response from another: what the route reads of it."""
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
 from typing import Annotated, cast
 
 import pytest
-from fastapi import Depends, FastAPI, Header, Query, Request, Security
+from fastapi import Depends, FastAPI, Header, Query, Request, Response, Security
 from fastapi.security import APIKeyQuery, HTTPBearer
 from fastapi.security.base import SecurityBase
 from fastapi.testclient import TestClient
@@ -84,42 +84,92 @@ def test_a_parameter_given_more_than_once_is_told_by_every_value_in_order() -> N
         assert kept_for(client, *asked) == [False, False, True]
 
 
-def raw(request: Request) -> str | None:
-    return request.query_params.get("sort")
+def pool(request: Request) -> str:
+    """What an app keeps for its dependencies, reached through the request."""
+    return str(request.app.state.pool)
 
 
-def connected(connection: HTTPConnection) -> str | None:
-    return connection.query_params.get("sort")
+def pool_of(connection: HTTPConnection) -> str:
+    return str(connection.app.state.pool)
 
 
-def test_an_endpoint_that_takes_the_request_is_told_by_the_whole_query() -> None:
+def test_an_endpoint_that_takes_the_request_is_told_by_what_it_declares() -> None:
     kept, app = Kept(), FastAPI()
 
-    @app.get("/raw")
+    @app.get("/orders")
     @kept.pages.response()
-    async def page(request: Request, page: int = 1) -> list[object]:
-        return [page, request.query_params.get("sort")]
+    async def orders(request: Request, page: int = 1) -> list[object]:
+        return [page, request.url.path, kept.called()]
 
     with TestClient(app) as client:
-        assert client.get("/raw?sort=a").json() == [1, "a"]
-        assert client.get("/raw?sort=b").json() == [1, "b"]
-        assert kept_for(client, "/raw?sort=a", "/raw?sort=a&utm=1") == [True, False]
+        asked = ("/orders?page=1", "/orders?page=1&utm_source=mail", "/orders?page=2")
+        assert kept_for(client, *asked) == [False, True, False]
 
 
-@pytest.mark.parametrize("reads", [raw, connected])
-def test_a_dependency_that_takes_the_request_does_the_same(
-    reads: Callable[..., str | None],
+@pytest.mark.parametrize("held", [pool, pool_of])
+def test_a_dependency_that_takes_the_request_is_told_by_what_it_declares(
+    held: Callable[..., str],
 ) -> None:
     kept, app = Kept(), FastAPI()
+    app.state.pool = "pool"
 
-    @app.get("/sorted")
+    @app.get("/orders")
     @kept.pages.response()
-    async def page(sort: Annotated[str | None, Depends(reads)]) -> str | None:
-        return sort
+    async def orders(db: Annotated[str, Depends(held)], page: int = 1) -> list[object]:
+        return [page, db, kept.called()]
 
     with TestClient(app) as client:
-        assert client.get("/sorted?sort=a").json() == "a"
-        assert client.get("/sorted?sort=b").json() == "b"
+        asked = ("/orders?page=1", "/orders?page=1&utm_source=mail", "/orders?page=2")
+        assert kept_for(client, *asked) == [False, True, False]
+
+
+def test_a_dependency_listed_on_a_route_that_keeps_the_request_changes_no_key() -> None:
+    kept, app = Kept(), FastAPI()
+    seen: list[Request] = []
+
+    async def paged(req: Request, res: Response, paging: Paging) -> AsyncIterator[tuple[int, int]]:
+        """As a library that pages a route's results keeps the request, for whoever pages."""
+        seen.append(req)
+        yield paging
+
+    @app.get("/orders", dependencies=[Depends(paged)])
+    @kept.pages.response()
+    async def orders() -> int:
+        return kept.called()
+
+    with TestClient(app) as client:
+        asked = ("/orders?page=1", "/orders?page=1&utm=1", "/orders?page=2", "/orders?perPage=5")
+        assert kept_for(client, *asked) == [False, True, False, False]
+    assert len(seen) == len(asked)
+
+
+def whole_query(request: Request) -> str:
+    return request.url.query
+
+
+def test_a_parameter_read_off_the_request_is_in_no_key_until_it_is_declared_or_named() -> None:
+    kept, app = Kept(), FastAPI()
+
+    @app.get("/undeclared")
+    @kept.pages.response()
+    async def undeclared(request: Request) -> str | None:
+        return request.query_params.get("sort")
+
+    @app.get("/declared")
+    @kept.pages.response()
+    async def declared(request: Request, sort: str | None = None) -> list[str | None]:
+        return [sort, request.query_params.get("sort")]
+
+    @app.get("/named")
+    @kept.pages.response(key=whole_query)
+    async def named(request: Request) -> str | None:
+        return request.query_params.get("sort")
+
+    with TestClient(app) as client:
+        # Nothing says that `sort` is read, so its two values are one response.
+        assert [client.get(f"/undeclared?sort={by}").json() for by in "ab"] == ["a", "a"]
+        assert [client.get(f"/declared?sort={by}").json() for by in "ab"] == [["a"] * 2, ["b"] * 2]
+        assert [client.get(f"/named?sort={by}").json() for by in "ab"] == ["a", "b"]
 
 
 def test_fastapis_own_security_schemes_read_what_they_say_they_read() -> None:
@@ -144,28 +194,50 @@ def test_fastapis_own_security_schemes_read_what_they_say_they_read() -> None:
         assert kept_for(client, "/open", "/open?utm=1") == [False, True]
 
 
-class OwnScheme(SecurityBase):
-    """A scheme of an app's own: what it reads of a request is not known."""
+class OwnBearer(HTTPBearer):
+    """A scheme of an app's own, made from one of FastAPI's as apps make them."""
+
+
+class OwnKey(APIKeyQuery):
+    """A key in the query, read by a class of an app's own."""
+
+
+class Declaring(SecurityBase):
+    """A scheme of an app's own that declares the parameter it reads."""
 
     def __init__(self) -> None:
         self.model = HTTPBearer().model
-        self.scheme_name = "own"
+        self.scheme_name = "declaring"
 
-    async def __call__(self, request: Request) -> str | None:
-        return request.query_params.get("token")
+    async def __call__(self, token: Annotated[str | None, Query()] = None) -> str | None:
+        return token
 
 
-def test_a_scheme_of_an_apps_own_may_read_anything() -> None:
+def test_a_scheme_of_an_apps_own_reads_what_it_says_and_what_it_declares() -> None:
     kept, app = Kept(), FastAPI()
 
-    @app.get("/own")
+    @app.get("/own", dependencies=[Depends(OwnBearer(auto_error=False))])
+    @kept.pages.response()
+    async def own() -> int:
+        return kept.called()
+
+    @app.get("/keyed")
+    @kept.pages.response()
+    async def keyed(
+        given: Annotated[str | None, Security(OwnKey(name="api_key", auto_error=False))],
+    ) -> str | None:
+        return given
+
+    @app.get("/declaring")
     @kept.pages.response(shared=True)
-    async def own(token: Annotated[str | None, Security(OwnScheme())]) -> str | None:
+    async def declaring(token: Annotated[str | None, Security(Declaring())]) -> str | None:
         return token
 
     with TestClient(app) as client:
-        assert client.get("/own?token=a").json() == "a"
-        assert client.get("/own?token=b").json() == "b"
+        assert kept_for(client, "/own", "/own?utm=1") == [False, True]
+        for path, name in (("/keyed", "api_key"), ("/declaring", "token")):
+            assert [client.get(f"{path}?{name}={of}").json() for of in "ab"] == ["a", "b"]
+            assert kept_for(client, f"{path}?{name}=a&utm=1") == [True]
 
 
 def by_header(request: Request, x_user: Annotated[str | None, Header()] = None) -> str | None:
@@ -246,8 +318,6 @@ def recorded(*, without: str = "", **changed: object) -> SimpleNamespace:
     whole: dict[str, object] = {
         "call": by_api_key,
         "name": None,
-        "request_param_name": None,
-        "http_connection_param_name": None,
         "query_params": [SimpleNamespace(alias="q", field_info=told)],
         "dependencies": [],
     }
@@ -264,8 +334,6 @@ def recorded(*, without: str = "", **changed: object) -> SimpleNamespace:
             for name in (
                 "call",
                 "name",
-                "request_param_name",
-                "http_connection_param_name",
                 "query_params",
                 "dependencies",
             )
@@ -338,17 +406,11 @@ def test_what_an_app_put_in_place_of_a_dependency_is_what_is_read() -> None:
     def other(limit: int = 3) -> tuple[int, int]:
         return 1, limit
 
-    def reading(request: Request) -> tuple[int, int]:
-        return 1, int(request.query_params.get("n", "0"))
-
     with TestClient(app) as client:
         app.dependency_overrides[paging] = other
         assert client.get("/items?limit=4").json() == [1, 4]
         assert client.get("/items?limit=5").json() == [1, 5]
         assert kept_for(client, "/items?limit=4&page=9") == [True]  # `page` is read no more
-        app.dependency_overrides[paging] = reading
-        assert client.get("/items?n=1").json() == [1, 1]
-        assert client.get("/items?n=2").json() == [1, 2]
 
 
 def test_an_endpoint_that_is_a_dependency_elsewhere_still_reads_what_it_declares() -> None:
@@ -369,26 +431,12 @@ def test_an_endpoint_that_is_a_dependency_elsewhere_still_reads_what_it_declares
         assert client.get("/items?q=b").json() == "b"
 
 
-def sorted_by(_pace_request: Request) -> str | None:
-    return _pace_request.query_params.get("sort")
-
-
 def paged_to(page: int = 1) -> int:
     return page
 
 
 def test_a_name_of_paceapis_on_a_parameter_of_the_apps_own_is_no_more_than_a_name() -> None:
     kept, app = Kept(), FastAPI()
-
-    @app.get("/raw")
-    @kept.pages.response()
-    async def raw_page(_pace_request: Request) -> str | None:
-        return _pace_request.query_params.get("sort")
-
-    @app.get("/sorted")
-    @kept.pages.response()
-    async def sorted_page(sort: Annotated[str | None, Depends(sorted_by)]) -> str | None:
-        return sort
 
     @app.get("/paged")
     @kept.pages.response()
@@ -404,8 +452,6 @@ def test_a_name_of_paceapis_on_a_parameter_of_the_apps_own_is_no_more_than_a_nam
         return page
 
     with TestClient(app) as client:
-        for path in ("/raw", "/sorted"):
-            assert [client.get(f"{path}?sort={by}").json() for by in "ab"] == ["a", "b"]
         for path in ("/paged", "/further"):
             assert [client.get(f"{path}?page={n}").json() for n in (1, 2)] == [1, 2]
 
