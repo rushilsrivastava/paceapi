@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0](https://github.com/rushilsrivastava/paceapi/compare/v0.4.0...v0.5.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* cache a FastAPI route by the query parameters it declares ([#125](https://github.com/rushilsrivastava/paceapi/issues/125))
+
+### Features
+
+* cache a FastAPI route by the query parameters it declares ([#125](https://github.com/rushilsrivastava/paceapi/issues/125)) ([e2f6fcd](https://github.com/rushilsrivastava/paceapi/commit/e2f6fcddbf805474c661048de5474d99fe01c7154f256ac6f3a9d4c2dcf3511f))
+* remove the values other releases cached ([#120](https://github.com/rushilsrivastava/paceapi/issues/120)) ([3efc844](https://github.com/rushilsrivastava/paceapi/commit/3efc8441b59c5b48850f31655144b55200bf540b4be63daeb74f03bbcf2f683c))
+
+
+### Bug Fixes
+
+* keep cached responses apart for routes under different hosts ([#119](https://github.com/rushilsrivastava/paceapi/issues/119)) ([8c4c234](https://github.com/rushilsrivastava/paceapi/commit/8c4c2347af06bd3384783ca3a16981f5733575f97a14eae8a8fcf34c96e9d03c))
+
 ## [0.4.0](https://github.com/rushilsrivastava/paceapi/compare/v0.3.0...v0.4.0) (2026-12-08)
 
 
