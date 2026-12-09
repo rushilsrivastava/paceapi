@@ -44,6 +44,8 @@ A parameter that is read without being declared is not in the key, and every val
 --8<-- "tests/examples/test_cache_options.py:response-key-query"
 ```
 
+On a route with `key=`, a response that is not `private` is sent no `max-age` unless [`client_ttl=`](#client-ttl) is set.
+
 A security scheme is read by what it says: `APIKeyQuery`, or a class made from it, reads the parameter it names, and the other schemes in `fastapi.security` read no part of the query. A query parameter that only the cache's `caller=` key or a limit listed in `dependencies=[...]` declares is not in the key: neither changes what the endpoint returns.
 
 The whole query string is in the key where paceapi cannot tell what is declared:

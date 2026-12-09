@@ -1,10 +1,10 @@
-"""Which of a request's query parameters a FastAPI route reads.
+"""Which of a request's query parameters a FastAPI route declares.
 
 FastAPI hands an endpoint and its dependencies the query parameters they
-declare, and nothing else of the query. A parameter that none of them
-declares cannot change what the endpoint makes, so a response is not kept
-again for each value of it: `?utm_source=mail` on a route that declares no
-such parameter asks for the response that is kept already.
+declare. Those tell one response of a route from another, and a parameter
+that none of them declares does not, so a response is not kept again for
+each value of it: `?utm_source=mail` on a route that declares no such
+parameter asks for the response that is kept already.
 
 An endpoint or a dependency may take the request as well, to reach what
 an app keeps or to read a header. That changes nothing here: what the
@@ -19,7 +19,9 @@ This module needs FastAPI. Nothing in paceapi imports it until a request
 has matched a route of FastAPI's.
 """
 
+import inspect
 from collections.abc import Callable, Mapping
+from functools import partial
 from typing import cast, get_args
 
 from fastapi.dependencies.utils import get_dependant
@@ -79,8 +81,7 @@ def query_read(dependant: object, provider: object, added: frozenset[str]) -> fr
                     path=path if isinstance(path, str) else "",
                     call=cast("Callable[..., object]", call),
                 )
-        if isinstance(call, SecurityBase):
-            names.update(_in_query(call))
+        names.update(_in_query(call))
         read = _read_by(each)
         if read is None:
             return None
@@ -113,13 +114,18 @@ def _own(each: object, call: object, added: frozenset[str]) -> bool:
     return name is None and str(type(call).__module__).startswith("paceapi.")
 
 
-def _in_query(scheme: SecurityBase) -> tuple[str, ...]:
-    """The query parameter a scheme says it reads: only a key that is in the query.
+def _in_query(call: object) -> tuple[str, ...]:
+    """The query parameter a dependency reads as a security scheme: a key that is in the query.
 
     FastAPI's `APIKeyQuery` declares no parameter. It reads the one its
-    model names off the request, and so does a class made from it.
+    model names off the request, and so does a class made from it. A
+    scheme is one through a `functools.partial` and through what
+    `functools.wraps` wrapped it in, as FastAPI finds it.
     """
-    model: object = getattr(scheme, "model", None)
+    while isinstance(call, partial):
+        call = call.func
+    scheme: object = inspect.unwrap(cast("Callable[..., object]", call))
+    model: object = getattr(scheme, "model", None) if isinstance(scheme, SecurityBase) else None
     return (model.name,) if isinstance(model, APIKey) and model.in_ == APIKeyIn.query else ()
 
 

@@ -1,5 +1,6 @@
-"""What of a request's query tells one kept response from another: what the route reads of it."""
+"""What of a request's query tells one kept response from another: what the route declares."""
 
+import functools
 from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
 from typing import Annotated, cast
@@ -240,26 +241,57 @@ def test_a_scheme_of_an_apps_own_reads_what_it_says_and_what_it_declares() -> No
             assert kept_for(client, f"{path}?{name}=a&utm=1") == [True]
 
 
+def test_a_scheme_is_read_through_what_wraps_it() -> None:
+    kept, app = Kept(), FastAPI()
+    key = APIKeyQuery(name="api_key", auto_error=False)
+
+    @functools.wraps(key)
+    async def traced(request: Request) -> str | None:
+        return await key(request)
+
+    @app.get("/traced")
+    @kept.pages.response()
+    async def traced_page(given: Annotated[str | None, Security(traced)]) -> str | None:
+        return given
+
+    with TestClient(app) as client:
+        assert [client.get(f"/traced?api_key={of}").json() for of in "ab"] == ["a", "b"]
+        assert kept_for(client, "/traced?api_key=a&utm=1") == [True]
+    # FastAPI finds a scheme through a partial as well, where it can call one.
+    partly = recorded(call=functools.partial(functools.partial(key)))
+    assert query_read(partly, None, frozenset()) == frozenset({"q", "api_key"})
+
+
 def by_header(request: Request, x_user: Annotated[str | None, Header()] = None) -> str | None:
     """Who a request is from, worked out by FastAPI: it takes the request as well."""
     return x_user if request.method == "GET" else None
 
 
-def test_what_paceapi_asks_for_itself_is_not_the_endpoint_reading_the_request() -> None:
-    kept, app, limiter = Kept(caller=by_header), FastAPI(), Limiter()
+def by_tenant(tenant: Annotated[str | None, Query()] = None) -> str | None:
+    return tenant
 
-    @app.get("/limited", dependencies=[Depends(limiter.limit("100/minute"))])
-    @kept.pages.response()
+
+def test_what_only_a_caller_key_or_a_listed_limit_declares_is_in_no_key() -> None:
+    kept, app, limiter = Kept(caller=by_api_key), FastAPI(), Limiter()
+    limit = limiter.limit("100/minute", key=first_of(by_tenant, client_ip))
+
+    @app.get("/limited", dependencies=[Depends(limit)])
+    @kept.pages.response(shared=True)
     async def limited() -> int:
         return kept.called()
 
+    @app.get("/apart")
+    @kept.pages.response()
+    async def apart() -> int:
+        return kept.called()
+
     with TestClient(app) as client:
-        # The limit takes the connection and the caller key the request: neither is the
-        # endpoint's, and nothing either reads reaches what the endpoint makes.
-        assert kept_for(client, "/limited", "/limited?utm=1") == [False, True]
-        hers = {"X-User": "ada"}
-        assert client.get("/limited?utm=1", headers=hers).headers["cache-status"] == STORED
-        assert client.get("/limited?utm=2", headers=hers).headers["cache-status"].startswith(HIT)
+        # Neither changes what the endpoint makes: a route that is shared keeps one response.
+        asked = ("/limited", "/limited?api_key=ada", "/limited?tenant=acme", "/limited?utm=1")
+        assert kept_for(client, *asked) == [False, True, True, True]
+        # Who the caller is tells responses apart by itself, where they are kept apart.
+        apart_ones = ("/apart?api_key=ada", "/apart?api_key=grace", "/apart?api_key=ada&utm=1")
+        assert kept_for(client, *apart_ones) == [False, False, True]
 
 
 def by_api_key(api_key: Annotated[str | None, Query()] = None) -> str | None:
@@ -446,8 +478,11 @@ def test_a_name_of_paceapis_on_a_parameter_of_the_apps_own_is_no_more_than_a_nam
     def further(_pace_caller: Annotated[int, Depends(paged_to)]) -> int:
         return _pace_caller
 
+    # The wrapper of this one adds a parameter of that name, for the caller key.
+    with_caller = Kept(caller=by_header)
+
     @app.get("/further")
-    @kept.pages.response()
+    @with_caller.pages.response()
     async def paged_further(page: Annotated[int, Depends(further)]) -> int:
         return page
 
@@ -493,6 +528,23 @@ def test_a_scheme_put_in_place_of_a_dependency_reads_what_it_says_it_reads() -> 
     with TestClient(app) as client:
         assert client.get("/who?token=a").json() == "a"
         assert client.get("/who?token=b").json() == "b"
+        assert kept_for(client, "/who?token=a&utm=1") == [True]
+
+
+def test_what_a_scheme_put_in_place_of_a_dependency_declares_is_read() -> None:
+    kept, app = Kept(), FastAPI()
+
+    def nobody() -> str | None:
+        return None
+
+    @app.get("/who")
+    @kept.pages.response()
+    async def who(given: Annotated[str | None, Depends(nobody)]) -> str | None:
+        return given
+
+    app.dependency_overrides[nobody] = Declaring()
+    with TestClient(app) as client:
+        assert [client.get(f"/who?token={of}").json() for of in "ab"] == ["a", "b"]
         assert kept_for(client, "/who?token=a&utm=1") == [True]
 
 

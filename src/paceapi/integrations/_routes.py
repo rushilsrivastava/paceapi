@@ -65,15 +65,15 @@ def route_kept(connection: HTTPConnection) -> str:
 
 
 def query_asked(connection: HTTPConnection, added: frozenset[str]) -> frozenset[str] | None:
-    """The query parameters the route a request matched reads, or `None` for any of them.
+    """The query parameters the route a request matched declares, or `None` for any of them.
 
     A route of FastAPI's hands its endpoint and its dependencies the
     parameters they declare, and those are the ones. Any other route, and
     a request that has matched none yet, as in a middleware on its way
-    in, may read the whole query.
+    in, declares none: the whole query tells its responses apart.
 
     What the wrapper of the endpoint added to what the endpoint takes,
-    `added`, is not the endpoint's to read.
+    `added`, is not the endpoint's to declare.
     """
     route = matched(connection.scope)
     dependant: object = getattr(route, "dependant", None)
