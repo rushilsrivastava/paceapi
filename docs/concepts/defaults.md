@@ -8,7 +8,7 @@
 - **A key that returns nothing fails the request:** `on_missing_key="raise"` raises `MissingKeyError`, so a broken key cannot switch a limit off unnoticed. Pass `"skip"` to exempt such requests.
 - **Each route has its own bucket:** Pass `scope=` to share one bucket across routes ([Multiple limits](../learn/rate-limiting/several-limits.md)).
 - **Sliding window:** The default algorithm. `FixedWindow` and `TokenBucket` are opt-in ([Algorithms](algorithms.md)).
-- **Store failures fail open:** `on_store_error="allow"` lets requests through, logs the failure, and sends no rate limit headers. Pass `"deny"` or `"raise"` to change it ([Failure modes](../learn/rate-limiting/failure-modes.md)).
+- **Store failures fail open:** `on_store_error="allow"` lets requests through, logs a warning, and sends no rate limit headers. Pass `"deny"` or `"raise"` to change it ([Failure modes](../learn/rate-limiting/failure-modes.md)).
 - **`X-RateLimit-*` headers are sent:** Pass `header_style=None` to omit them ([Headers and errors](../learn/rate-limiting/headers-and-errors.md)).
 
 ## Caching

@@ -48,7 +48,7 @@ class Compressed:
             plain = zlib.decompress(data)
         except zlib.error as error:
             # ValueError is treated as an ordinary miss; any other exception is a
-            # miss that is also logged as an error.
+            # miss that is also logged as a warning.
             msg = "not compressed JSON"
             raise ValueError(msg) from error
         return self._json.loads(plain, kind)

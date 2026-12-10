@@ -110,7 +110,7 @@ async def test_a_pickle_of_a_class_that_has_gone_is_a_miss(
         await things.set("it", module.Thing())
         assert type(await things.get("it")).__name__ == "Thing"
         module.__dict__.pop("Thing")
-        with caplog.at_level(logging.ERROR, logger="paceapi"):
+        with caplog.at_level(logging.INFO, logger="paceapi"):
             assert await things.get("it", default="missing") == "missing"
         assert caplog.records == []  # what a deploy does every day, and no failure
     finally:
@@ -241,8 +241,9 @@ async def test_a_value_that_cannot_be_read_for_any_reason_is_a_miss_and_is_told(
     listening = Listening()
     things = Cache(ttl=60, serializer=Breaking(), observers=[listening]).namespace("thing")
     await things.set("it", "whole")
-    with caplog.at_level(logging.ERROR, logger="paceapi"):
+    with caplog.at_level(logging.INFO, logger="paceapi"):
         assert await things.get("it", "missing") == "missing"
+    assert [record.levelname for record in caplog.records] == ["WARNING"]  # a miss, as any is
     assert "The cache's serializer failed on get." in caplog.records[0].getMessage()
     assert listening.outcomes == ["set", "miss"]
     (told,) = listening.errors

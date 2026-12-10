@@ -79,7 +79,7 @@ Full example: [`examples/from_fastapi_cache.py`](https://github.com/rushilsrivas
 - **Responses cached as sent:** `@ns.response` stores the response FastAPI builds, with `response_model=` applied, and a hit serializes nothing. A namespace's `serializer=` applies to `@ns.cached`, `get` and `set` values, which must match their declared return type (or `type=`).
 - **O(1) invalidation:** Replaces a single generation token instead of running blocking `KEYS` + `DEL` Lua loops, and prevents in-flight stale loads from overwriting fresh invalidations.
 - **Additional HTTP methods:** Supports `GET`, `HEAD`, and custom `methods=` (with `key=` for body-bearing methods).
-- **Store error handling:** Reads fail open with rate-limited logging (once/minute) and observer events; invalidations/writes raise store errors.
+- **Store error handling:** Reads fail open with rate-limited `WARNING` logging (once/minute) and observer events; invalidations/writes raise store errors.
 - **Clean keyspace on cutover:** Old `fastapi-cache2` keys without an expiry remain in Redis until you delete their prefix after migration.
 
 ## Not supported

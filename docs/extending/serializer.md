@@ -35,7 +35,7 @@ See [`Serializer`][paceapi.cache.serializers.Serializer]:
 
 - **`fingerprint()` runs on every read and write:** Compute it once per type and memoize.
 - **`dumps()` raises `TypeError`** for a value it cannot write or that does not match the declared type. The error propagates to the caller, since it is a bug in the program rather than in the cache.
-- **`loads()` raises `ValueError`** for bytes that are not a value of the declared type; the cache treats that as an ordinary miss. Any other exception is also a miss, and is reported to cache observers as an error and logged.
+- **`loads()` raises `ValueError`** for bytes that are not a value of the declared type; the cache treats that as an ordinary miss. Any other exception is also a miss, and is reported to cache observers as an error and logged at `WARNING`.
 - **`kind` is not always a class:** It is whatever was passed as `type=`, so `list[Order]` is as likely as `Order`, and it is `None` when no type was declared.
 
 !!! warning "Deserialization executes store contents"

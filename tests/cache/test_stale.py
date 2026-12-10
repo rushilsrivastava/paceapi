@@ -190,7 +190,7 @@ async def test_a_load_behind_that_fails_leaves_the_old_value_and_is_told(
     await count(7)
     clock.advance(70)
     source.broken = True
-    with caplog.at_level(logging.ERROR, logger="paceapi"):
+    with caplog.at_level(logging.INFO, logger="paceapi"):
         assert await count(7) == 1  # nobody who was served the old value hears of it
         await cache.drain()
         assert source.loads == 2
@@ -212,6 +212,7 @@ async def test_a_load_behind_that_fails_leaves_the_old_value_and_is_told(
     assert told.source == again.source == "function"
     assert isinstance(told.error, ConnectionError)
     assert len(caplog.records) == 1  # logged once, however often it fails in a minute
+    assert caplog.records[0].levelname == "WARNING"  # the old value was served: nothing failed
     assert "(namespace 'user', entity '7', resource 'count') could not be loaded again" in (
         caplog.text
     )

@@ -392,7 +392,7 @@ async def test_the_lock_is_held_for_as_long_as_the_cache_says() -> None:
 
 @pytest.mark.parametrize("broken", ["acquire", "release"])
 async def test_a_lock_that_cannot_be_taken_or_let_go_is_never_the_callers_problem(
-    broken: str,
+    broken: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     store, listening = Inside(), Listening()
     store.at[broken] = cannot
@@ -408,6 +408,7 @@ async def test_a_lock_that_cannot_be_taken_or_let_go_is_never_the_callers_proble
     assert (told.namespace, told.entity, told.resource) == ("user", "1", "profile")
     assert (told.operation, told.source) == ("lock", "store")
     assert isinstance(told.error, ConnectionError)
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
 
 
 @pytest.mark.parametrize("slow", ["acquire", "release"])

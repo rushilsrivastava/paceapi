@@ -55,7 +55,7 @@ Serve cached values immediately while refreshing in the background:
 **Important constraints:**
 
 - Background refreshes run after the HTTP response returns, so the decorated function must not depend on request-scoped resources (like a closed DB session dependency).
-- Background refresh errors are logged and emitted to observers; the existing value continues serving while valid, and refresh retries after a brief backoff.
+- Background refresh errors are logged at `WARNING` and emitted to observers; the existing value continues serving while valid, and refresh retries after a brief backoff.
 - Await `cache.drain()` during application shutdown so in-flight background refreshes complete cleanly:
 
 ```python

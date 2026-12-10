@@ -306,9 +306,9 @@ async def test_a_store_that_fails_is_logged_now_and_then_with_nobody_watching(
     # miss, and nothing else says why.
     moment = 1000.0
     monkeypatch.setattr("paceapi.cache._backend.monotonic", lambda: moment)
-    cache = Cache(cast("MemoryStore", Failing("read", "replace")), clock=FrozenClock(), ttl=60)
+    cache = Cache(cast("MemoryStore", Failing("read")), clock=FrozenClock(), ttl=60)
     users = cache.namespace("user")
-    with caplog.at_level(logging.ERROR, logger="paceapi"):
+    with caplog.at_level(logging.INFO, logger="paceapi"):
         for _ in range(5):
             assert await users.get("count") is None
         assert len(caplog.records) == 1
@@ -316,14 +316,106 @@ async def test_a_store_that_fails_is_logged_now_and_then_with_nobody_watching(
         assert isinstance(caplog.records[0].exc_info, tuple)
         assert isinstance(caplog.records[0].exc_info[1], ConnectionError)
         moment += 59
-        with pytest.raises(ConnectionError):
-            await users.invalidate()
+        assert await users.get("count") is None
         assert len(caplog.records) == 1
         moment += 1
-        with pytest.raises(ConnectionError):
-            await users.invalidate()
+        assert await users.get("count") is None
         assert len(caplog.records) == 2
-        assert "The cache's store failed on invalidate." in caplog.records[1].getMessage()
+
+
+async def a_read(cache: Cache) -> None:
+    assert await cache.namespace("user").get("count") is None
+
+
+async def a_value_made(cache: Cache) -> None:
+    @cache.namespace("user").cached("count")
+    async def count() -> int:
+        return 1
+
+    assert await count() == 1  # made, handed over, and not kept
+
+
+async def a_set(cache: Cache) -> None:
+    await cache.namespace("user").set("count", 1)
+
+
+async def a_delete(cache: Cache) -> None:
+    await cache.namespace("user").delete("count")
+
+
+async def an_invalidation(cache: Cache) -> None:
+    await cache.namespace("user").invalidate()
+
+
+async def a_purge(cache: Cache) -> None:
+    await cache.purge()
+
+
+async def a_purge_of_other_releases(cache: Cache) -> None:
+    await cache.purge_other_releases()
+
+
+@pytest.mark.parametrize(("broken", "ask"), [("read", a_read), ("write", a_value_made)])
+async def test_a_failure_the_cache_covers_for_is_logged_as_a_warning(
+    broken: str, ask: Callable[[Cache], Awaitable[None]], caplog: pytest.LogCaptureFixture
+) -> None:
+    # The caller has what it asked for, so nothing has failed that somebody must look at.
+    cache = Cache(cast("MemoryStore", Failing(broken)), clock=FrozenClock(), ttl=60)
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        await ask(cache)
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert "The call went on without it" in caplog.records[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    ("broken", "ask"),
+    [
+        ("write", a_set),
+        ("remove", a_delete),
+        ("replace", an_invalidation),
+        ("sweep", a_purge),
+        ("sweep_if", a_purge_of_other_releases),
+    ],
+)
+async def test_a_failure_the_cache_raises_is_logged_as_an_error(
+    broken: str, ask: Callable[[Cache], Awaitable[None]], caplog: pytest.LogCaptureFixture
+) -> None:
+    # Logged as well as raised: an invalidation is carried through when its caller has
+    # gone, and then the log is the only place it is heard.
+    cache = Cache(cast("MemoryStore", Failing(broken)), clock=FrozenClock(), ttl=60)
+    with caplog.at_level(logging.INFO, logger="paceapi"), pytest.raises(ConnectionError):
+        await ask(cache)
+    assert [record.levelname for record in caplog.records] == ["ERROR"]
+    assert "A change that fails is raised to its caller." in caplog.records[0].getMessage()
+
+
+async def test_a_change_that_keeps_failing_is_logged_again_after_a_while(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    moment = 1000.0
+    monkeypatch.setattr("paceapi.cache._backend.monotonic", lambda: moment)
+    cache = Cache(cast("MemoryStore", Failing("replace")), clock=FrozenClock(), ttl=60)
+    users = cache.namespace("user")
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        for later in (0, 59, 1):
+            moment += later
+            with pytest.raises(ConnectionError):
+                await users.invalidate()
+    assert [record.levelname for record in caplog.records] == ["ERROR", "ERROR"]
+
+
+async def test_a_warning_does_not_keep_an_error_out_of_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cache = Cache(cast("MemoryStore", Failing("read", "replace")), clock=FrozenClock(), ttl=60)
+    users = cache.namespace("user")
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        assert await users.get("count") is None
+        for _ in range(2):  # the same minute: the error is logged, and once
+            with pytest.raises(ConnectionError):
+                await users.invalidate()
+    assert [record.levelname for record in caplog.records] == ["WARNING", "ERROR"]
+    assert "The cache's store failed on invalidate." in caplog.records[1].getMessage()
 
 
 class OnlyCounts:

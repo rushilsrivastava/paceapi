@@ -180,7 +180,9 @@ class Guard:
     def _stopped(self, error: Exception, took: float, *, fallback: bool) -> None:
         """Tell the observers and the log of a request whose deadline passed at a store."""
         self._tell(StoreErrorEvent(error, "raise", store_seconds=took))
-        self._report.store_failed(error, doing="stopped by their deadline", fallback=fallback)
+        self._report.store_failed(
+            error, doing="stopped by their deadline", stops=True, fallback=fallback
+        )
 
     def _heard(
         self, error: Exception, outcome: StoreErrorOutcome, took: float | None, *, fallback: bool
@@ -189,7 +191,9 @@ class Guard:
         self._tell(StoreErrorEvent(error, outcome, store_seconds=took))
         doing = {"allow": "allowed", "deny": "denied", "fallback": "counted by the fallback store"}
         if outcome in doing:
-            self._report.store_failed(error, doing=doing[outcome], fallback=fallback)
+            self._report.store_failed(
+                error, doing=doing[outcome], stops=outcome == "deny", fallback=fallback
+            )
 
     def _instead(
         self, raised: Sequence[Exception | None], known: Exception | None, rate: Rate
