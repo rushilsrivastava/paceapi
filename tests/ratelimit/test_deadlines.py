@@ -121,6 +121,22 @@ async def test_a_deadline_further_out_is_known_to_have_passed_as_well() -> None:
     assert noted == [True]
 
 
+async def test_a_warning_about_a_store_does_not_keep_an_error_about_it_out_of_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Allowed while the store refuses, which is a warning. Then stopped at a store that
+    # hangs, which is an error, and is not held back for the rest of the warning's minute.
+    store = Switchable()
+    store.down = True
+    limiter = Limiter(store, store_timeout=30, store_cooldown=None)
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        assert (await limiter.hit("user:1", "5/minute")).allowed
+        store.down, store.gate = False, asyncio.Event()
+        await stopped_at_the_store(limiter)
+    assert [record.levelname for record in caplog.records] == ["WARNING", "ERROR"]
+    assert "stopped by their deadline" in caplog.records[1].getMessage()
+
+
 async def test_a_deadline_that_passes_at_the_fallback_is_held_against_the_fallback(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

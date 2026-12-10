@@ -176,7 +176,7 @@ async def test_the_log_says_when_the_fallback_is_counting(
     limiter, _, _, _ = failing(fallback=MemoryStore())
     with caplog.at_level(logging.INFO, logger="paceapi"):
         await hit(limiter, 6)
-    assert [record.levelname for record in caplog.records] == ["ERROR"]
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
     assert "counted by the fallback store" in caplog.records[0].getMessage()
 
 

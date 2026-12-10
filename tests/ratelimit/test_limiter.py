@@ -367,7 +367,8 @@ async def test_a_store_outage_is_logged_once_however_many_requests_fail(
     with caplog.at_level(logging.INFO, logger="paceapi"):
         for _ in range(50):
             await limiter.hit("u", "5/minute")
-    assert [record.levelname for record in caplog.records] == ["ERROR"]
+    # A warning: every request was answered, as `on_store_error="allow"` says.
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
     assert caplog.records[0].exc_info is not None
     assert "allowed" in caplog.records[0].getMessage()
 
@@ -381,7 +382,7 @@ async def test_intermittent_store_failures_do_not_flood_the_log(
         for index in range(100):
             store.down = index % 2 == 0
             await limiter.hit("u", "1000/minute")
-    assert [record.levelname for record in caplog.records] == ["ERROR"]
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
 
 
 async def test_an_outage_that_continues_is_logged_again_after_a_while(
@@ -398,6 +399,7 @@ async def test_an_outage_that_continues_is_logged_again_after_a_while(
         await limiter.hit("u", "5/minute")
         uptime.now += 31
         await limiter.hit("u", "5/minute")
+    # An error: requests are turned away, and no exception tells the app of it.
     assert [record.levelname for record in caplog.records] == ["ERROR", "ERROR"]
     assert "denied" in caplog.records[0].getMessage()
 
@@ -412,11 +414,11 @@ async def test_recovery_is_logged_once_the_store_has_stayed_up(
         await limiter.hit("u", "5/minute")
         store.down = False
         await limiter.hit("u", "5/minute")  # too soon to call it recovered
-        assert [record.levelname for record in caplog.records] == ["ERROR"]
+        assert [record.levelname for record in caplog.records] == ["WARNING"]
         uptime.now += 61
         await limiter.hit("u", "5/minute")
         await limiter.hit("u", "5/minute")
-    assert [record.levelname for record in caplog.records] == ["ERROR", "INFO"]
+    assert [record.levelname for record in caplog.records] == ["WARNING", "INFO"]
 
 
 async def test_an_observer_that_keeps_raising_is_not_logged_on_every_request(

@@ -93,7 +93,7 @@ async def test_a_line_of_the_log_says_where_in_the_library_it_was_written(
 ) -> None:
     # And not the one place every line goes through, which would say nothing.
     limiter, _, _, _ = failing()
-    with caplog.at_level(logging.ERROR, logger="paceapi"):
+    with caplog.at_level(logging.WARNING, logger="paceapi"):
         await hit(limiter, 1)
     (record,) = caplog.records
     assert (record.module, record.funcName) == ("_reporting", "store_failed")

@@ -140,9 +140,13 @@ class Backend:
         error: Exception,
         *,
         what: CacheErrorSource = "store",
+        raised: bool = False,
     ) -> None:
-        """Tell the observers that the store, or a serializer, failed, and log it now and then."""
-        self._told.failed(about, doing, error, what=what)
+        """Tell the observers that the store, or a serializer, failed, and log it now and then.
+
+        As a warning, or as an error if it is `raised` to the caller.
+        """
+        self._told.failed(about, doing, error, what=what, raised=raised)
 
     @property
     def enabled(self) -> bool:
@@ -220,7 +224,7 @@ class Backend:
                         renew=renew,
                     )
         except Exception as error:
-            self.failed(where.about, "set", error)
+            self.failed(where.about, "set", error, raised=must)
             if must:
                 raise
             return False
@@ -241,7 +245,7 @@ class Backend:
                 if on:
                     await self._store.remove(where.key, renew=renew)
         except Exception as error:
-            self.failed(where.about, "delete", error)
+            self.failed(where.about, "delete", error, raised=True)
             raise
         if not on:
             self.switch.dropped()
@@ -259,7 +263,7 @@ class Backend:
                 if on:
                     await self._store.replace(token)
         except Exception as error:
-            self.failed(about, doing, error)
+            self.failed(about, doing, error, raised=True)
             raise
         if not on:
             self.switch.dropped()
@@ -288,7 +292,7 @@ class Backend:
         try:
             return await cast("SweepingStore", self._store).sweep(prefix)
         except Exception as error:
-            self.failed(about, "purge", error)
+            self.failed(about, "purge", error, raised=True)
             raise
 
     async def sweep_if(self, prefix: str, gone: Callable[[str], bool], about: About) -> int:
@@ -315,7 +319,7 @@ class Backend:
         try:
             return await cast("SelectiveSweepingStore", self._store).sweep_if(prefix, gone)
         except Exception as error:
-            self.failed(about, "purge", error)
+            self.failed(about, "purge", error, raised=True)
             raise
 
     def spawn(self, work: Coroutine[object, object, None]) -> None:

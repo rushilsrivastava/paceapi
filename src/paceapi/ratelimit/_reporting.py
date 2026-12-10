@@ -21,33 +21,41 @@ class Reporter:
     """Logs store outages, recoveries and observer failures without flooding."""
 
     def __init__(self) -> None:
-        # When each store's outage was last logged: the first, then the fallback.
-        self._outage_logged = [-math.inf, -math.inf]
+        # When each store's outage was last logged, the first's and then the fallback's:
+        # for each, one that requests were answered through, then one that stopped them.
+        self._outage_logged = [[-math.inf, -math.inf], [-math.inf, -math.inf]]
         self._observer_logged = -math.inf
         self._line_logged = -math.inf
         self._unheard_logged = -math.inf
         self._last_failure: float | None = None
 
-    def store_failed(self, error: Exception, *, doing: str, fallback: bool = False) -> None:
+    def store_failed(
+        self, error: Exception, *, doing: str, stops: bool, fallback: bool = False
+    ) -> None:
         """Record a store failure, logging it if that store's outage has not been logged lately.
 
         Args:
             error: What the store raised.
             doing: What is happening to requests meanwhile, such as "allowed".
+            stops: Whether requests are stopped for it: denied, or out of
+                time at the store. That is logged as an error. An outage
+                that requests are answered through, allowed or counted by
+                the fallback store, is a warning. Each is logged in its own
+                time, so that a warning does not keep an error back.
             fallback: Whether it was the fallback store that failed.
         """
         now = monotonic()
         if not fallback:
             self._last_failure = now
-        if now - self._outage_logged[fallback] >= INTERVAL:
-            self._outage_logged[fallback] = now
+        if now - self._outage_logged[fallback][stops] >= INTERVAL:
+            self._outage_logged[fallback][stops] = now
             which = (
                 "fallback rate-limit store failed as well"
                 if fallback
                 else "rate-limit store failed"
             )
             say(
-                logging.ERROR,
+                logging.ERROR if stops else logging.WARNING,
                 "The %s; requests are being %s. "
                 "This is logged at most once every %d seconds while it lasts.",
                 which,
@@ -97,7 +105,7 @@ class Reporter:
         """Record that the first store worked, logging a recovery once it has stayed up."""
         if self._last_failure is not None and monotonic() - self._last_failure >= INTERVAL:
             self._last_failure = None
-            self._outage_logged = [-math.inf, -math.inf]
+            self._outage_logged = [[-math.inf, -math.inf], [-math.inf, -math.inf]]
             say(logging.INFO, "The rate-limit store has recovered.")
 
     def unheard(self, error: Exception) -> None:

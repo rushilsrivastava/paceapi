@@ -145,7 +145,8 @@ A cache is created when its module is imported, so that routes and functions can
 
 - **Reads fail open:** On a store read failure or timeout (`store_timeout=1.0` default), `Cache` treats it as a miss and computes the value so requests succeed.
 - **Writes and invalidations raise:** `set`, `delete`, `invalidate`, and `purge` propagate store errors so lost invalidations do not silently leave stale data behind.
-- **Observability:** Failures are rate-limited logged on `paceapi` and reported to [`CacheObserver`][paceapi.observe.CacheObserver] instances passed via `Cache(observers=[...])` (see [Observability](../observability.md#observing-caches)).
+- **Logging:** Failures are logged on the `paceapi` logger, each kind at most once per minute. A failure the cache covered for is logged at `WARNING`: a read served as a miss, a computed value that could not be stored, a lock that could not be taken, a background refresh. A failure raised to the caller (`set`, `delete`, `invalidate`, `purge`) is logged at `ERROR`.
+- **Observability:** Every failure is also reported to [`CacheObserver`][paceapi.observe.CacheObserver] instances passed via `Cache(observers=[...])` (see [Observability](../observability.md#observing-caches)).
 
 An observer implements `on_cache` and `on_cache_error`:
 
