@@ -1,6 +1,6 @@
 [project]
 name = "paceapi"
-version = "0.7.0"
+version = "0.7.1"
 description = "Rate limiting, caching and traffic management for Starlette and FastAPI."
 readme = "README.md"
 license = "MIT"

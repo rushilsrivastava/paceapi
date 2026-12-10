@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/rushilsrivastava/paceapi/compare/v0.7.0...v0.7.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* log a handled store failure as a warning ([#135](https://github.com/rushilsrivastava/paceapi/issues/135)) ([c8a0a4a](https://github.com/rushilsrivastava/paceapi/commit/c8a0a4a6560bf1cf4e0bee36889c5603d1633a389485b1eea08f24622e43de94))
+
 ## [0.7.0](https://github.com/rushilsrivastava/paceapi/compare/v0.6.0...v0.7.0) (2026-12-09)
 
 
