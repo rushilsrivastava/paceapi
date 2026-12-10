@@ -54,8 +54,10 @@ class Cache:
     lists and dictionaries of those) unless the cache or the namespace is
     given another serializer.
 
-    A store failure is logged on the `paceapi` logger, at most once per
-    minute while it lasts, whether or not the cache has observers.
+    A store failure is logged on the `paceapi` logger, whether or not
+    the cache has observers: as a warning where the cache covered for
+    it, and as an error where it is raised. Each is logged at most once
+    per minute while it lasts.
 
     Args:
         store: The store that holds the values. Defaults to a new

@@ -306,7 +306,7 @@ async def test_a_store_that_fails_is_logged_now_and_then_with_nobody_watching(
     # miss, and nothing else says why.
     moment = 1000.0
     monkeypatch.setattr("paceapi.cache._backend.monotonic", lambda: moment)
-    cache = Cache(cast("MemoryStore", Failing("read", "replace")), clock=FrozenClock(), ttl=60)
+    cache = Cache(cast("MemoryStore", Failing("read")), clock=FrozenClock(), ttl=60)
     users = cache.namespace("user")
     with caplog.at_level(logging.INFO, logger="paceapi"):
         for _ in range(5):
@@ -386,7 +386,22 @@ async def test_a_failure_the_cache_raises_is_logged_as_an_error(
     with caplog.at_level(logging.INFO, logger="paceapi"), pytest.raises(ConnectionError):
         await ask(cache)
     assert [record.levelname for record in caplog.records] == ["ERROR"]
-    assert "The error was raised to the caller" in caplog.records[0].getMessage()
+    assert "A change that fails is raised to its caller." in caplog.records[0].getMessage()
+
+
+async def test_a_change_that_keeps_failing_is_logged_again_after_a_while(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    moment = 1000.0
+    monkeypatch.setattr("paceapi.cache._backend.monotonic", lambda: moment)
+    cache = Cache(cast("MemoryStore", Failing("replace")), clock=FrozenClock(), ttl=60)
+    users = cache.namespace("user")
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        for later in (0, 59, 1):
+            moment += later
+            with pytest.raises(ConnectionError):
+                await users.invalidate()
+    assert [record.levelname for record in caplog.records] == ["ERROR", "ERROR"]
 
 
 async def test_a_warning_does_not_keep_an_error_out_of_the_log(

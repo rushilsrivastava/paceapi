@@ -62,6 +62,7 @@ With `store_timeout=None`, a hung probe allows another probe after `store_cooldo
 
 ## Logging and observers
 
-- Under `"allow"` and `"deny"`, store failures are logged on the `paceapi` logger at most once per minute while failing; recovery is logged after the store stays healthy for a minute.
-- An outage that requests are answered through is logged at `WARNING`: `"allow"`, or a request counted by the fallback store. One that stops requests is logged at `ERROR`: `"deny"`, or a request whose deadline passed during the store call. Under `"raise"`, unhandled failures are not logged (fallback-covered failures still are).
+- Under `"allow"` and `"deny"`, store failures are logged on the `paceapi` logger while failing; recovery is logged after the store stays healthy for a minute. Under `"raise"`, unhandled failures are not logged (fallback-covered failures still are).
+- An outage that requests are answered through is logged at `WARNING`: `"allow"`, or a request counted by the fallback store. One that stops requests is logged at `ERROR`: `"deny"`, or, under any policy, a request whose deadline passed during the store call.
+- Each store's outage is logged at most once per minute at each level, so a warning does not hold back an error.
 - Every failure and circuit-breaker bypass also emits a [`StoreErrorEvent`][paceapi.observe.StoreErrorEvent] to configured observers (with `asked=False` on circuit-breaker bypasses). See [Observability](../observability.md).

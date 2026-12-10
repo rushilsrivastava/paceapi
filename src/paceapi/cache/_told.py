@@ -80,7 +80,7 @@ class Told:
                 "This is logged at most once every %d seconds while it lasts.",
                 what,
                 doing,
-                "The error was raised to the caller."
+                "A change that fails is raised to its caller."
                 if raised
                 else "The call went on without it: a read that fails is a miss, and a value "
                 "that cannot be kept is handed over and not kept.",

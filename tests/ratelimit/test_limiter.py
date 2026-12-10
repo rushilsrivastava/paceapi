@@ -404,6 +404,21 @@ async def test_an_outage_that_continues_is_logged_again_after_a_while(
     assert "denied" in caplog.records[0].getMessage()
 
 
+async def test_an_outage_that_requests_are_answered_through_is_logged_again_after_a_while(
+    caplog: pytest.LogCaptureFixture, uptime: Uptime
+) -> None:
+    store = RelayStore()
+    store.down = True
+    limiter = Limiter(store, clock=FrozenClock(), store_cooldown=None)
+    with caplog.at_level(logging.INFO, logger="paceapi"):
+        await limiter.hit("u", "5/minute")
+        uptime.now += 30
+        await limiter.hit("u", "5/minute")
+        uptime.now += 31
+        await limiter.hit("u", "5/minute")
+    assert [record.levelname for record in caplog.records] == ["WARNING", "WARNING"]
+
+
 async def test_recovery_is_logged_once_the_store_has_stayed_up(
     caplog: pytest.LogCaptureFixture, uptime: Uptime
 ) -> None:
