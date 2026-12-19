@@ -83,16 +83,19 @@ def test_the_readme_cache_example_caches_and_invalidates() -> None:
         first = client.get("/users/1")
         assert first.json() == {"name": "Ada"}
         assert first.headers["cache-status"] == "paceapi; fwd=miss; stored"
+        assert first.headers["cache-control"] == "max-age=0"
 
         second = client.get("/users/1")
         assert second.json() == {"name": "Ada"}
         assert second.headers["cache-status"].startswith("paceapi; hit")
+        assert second.headers["cache-control"] == "max-age=0"
 
         updated = client.put("/users/1", json={"name": "Countess"})
         assert updated.status_code == 200
         assert updated.json() == {"name": "Countess"}
 
-        refreshed = client.get("/users/1")
+        refreshed = client.get("/users/1", headers={"If-None-Match": second.headers["etag"]})
+        assert refreshed.status_code == 200
         assert refreshed.json() == {"name": "Countess"}
         assert refreshed.headers["cache-status"] == "paceapi; fwd=miss; stored"
 

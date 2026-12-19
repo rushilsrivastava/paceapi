@@ -122,7 +122,8 @@ from pydantic import BaseModel
 from paceapi import Cache
 
 cache = Cache(ttl=300)
-users = cache.namespace("user")
+# A PUT invalidates the server's copy. Have browsers revalidate on every GET.
+users = cache.namespace("user", client_ttl=0)
 app = FastAPI()
 
 
