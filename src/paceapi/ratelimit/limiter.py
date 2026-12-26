@@ -85,6 +85,9 @@ class Limiter:
             warning under `"allow"` and as an error under `"deny"`, at
             most once per minute while it lasts, and once more when the
             store has recovered.
+            Under `"raise"`, a failure that propagates is not logged.
+            If the fallback store counts the request, the primary
+            failure is still logged as a warning.
         store_timeout: The maximum time one store call may take, in
             seconds. A call that exceeds it is abandoned and counts as a
             failure. Time spent queued for the store, or while the event
