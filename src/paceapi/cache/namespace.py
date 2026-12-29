@@ -39,7 +39,7 @@ class Namespace(Decorating):
         Raises:
             TypeError: If the entity is none of these types, or this
                 handle already has an entity.
-            ValueError: If the entity is empty.
+            ValueError: If the entity is an empty or whitespace-only string.
         """
         if self._handle.entity is not None:
             msg = f"{self!r} already has an entity; call entity() on the namespace itself."

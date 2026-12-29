@@ -25,7 +25,9 @@ Any parameter omitted from `key=` is excluded from the cache key.
 
 Pass `entity=` (a parameter name or a callable over the function's parameters) to associate entries with an entity so `users.entity(42).invalidate()` invalidates all cached functions for that entity.
 
-If `entity=` evaluates to `None` or to blank text, the cache is bypassed (neither read nor written) so calls without an entity never collide under a placeholder. Omit `entity=` entirely for global values that belong to no entity.
+If `entity=` evaluates to `None` or to blank text, the decorator bypasses the cache (neither read nor written) so calls without an entity never collide under a placeholder. Omit `entity=` entirely for global values that belong to no entity.
+
+Only decorators bypass the cache for blank IDs. Calling `users.entity(user_id)` directly raises `ValueError` for an empty or whitespace-only string. Validate IDs from requests before calling `entity()`, including when invalidating entries.
 
 ## Return types and strictness
 
